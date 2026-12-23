@@ -251,14 +251,16 @@ async function boot() {
   app.updater.addEventListener('state', () => { if (app.updater.state === 'bereit' && !app.asked) { app.asked = true; updateDa(); } });
 
   // Zuletzt geöffnetes Scribble, danach Dateien aus Link, Teilenmenü oder Dateiverknüpfung
-  const q = new URLSearchParams(location.search), link = location.hash.includes('k=') ? location.hash : null; let greet = false;
+  const q = new URLSearchParams(location.search), link = location.hash.includes('k='); let greet = false, los, links = new Promise((ok) => { los = ok; });
+  // Links der Reihe nach öffnen, auch wenn während des Starts oder eines anderen Links einer dazukommt
+  const openLink = () => { const x = location.hash; if (!x.includes('k=')) return; history.replaceState(null, '', location.pathname); links = links.then(async () => { try { const d = await fromLink(x); if (d) await app.importDocs(d); } catch (e) { app.cmd.fail(e); } }); };
+  addEventListener('hashchange', openLink); openLink();
   try { const st = await storage(), id = app.prefs.lastDoc, d = id && !q.has('neu') && (await load(id)); if (d) show(d); else greet = !(await st.list()).length && !link; } catch (e) { app.cmd.fail(e); }
   if (q.has('neu')) S.doc.name = 'Gekrakel ' + new Date().toLocaleDateString('de', { day: 'numeric', month: 'long' });
-  if (link || location.search) history.replaceState(null, '', location.pathname);
-  const openLink = async (x) => { try { const d = await fromLink(x); if (d) await app.importDocs(d); } catch (e) { app.cmd.fail(e); } }; if (link) await openLink(link);
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+  los(); await links;
   if (q.has('geteilt')) try { const c = await caches.open('krakelo-geteilt'), f = []; for (const r of await c.keys()) { const x = await c.match(r); f.push(new File([await x.blob()], decodeURIComponent(x.headers.get('X-Name') || 'datei'), { type: x.headers.get('Content-Type') })); await c.delete(r); } await app.openFiles(f); } catch (e) { app.cmd.fail(e); }
   window.launchQueue?.setConsumer(async (p) => { if (!p.files?.length) return; try { await app.openFiles(await Promise.all(p.files.map((x) => x.getFile()))); } catch (e) { app.cmd.fail(e); } });
-  addEventListener('hashchange', async () => { if (!location.hash.includes('k=')) return; const x = location.hash; history.replaceState(null, '', location.pathname); await openLink(x); });
   if (greet) app.toast('Einfach loskritzeln. Zwei Finger oder Mausrad zoomen.');
   app.debug.add('start', VERSION); if (app.prefs.debug) app.debug.start(); navigator.storage?.persist?.().catch(() => {}); app.updater.init(); document.documentElement.dataset.bereit = '1';
 }

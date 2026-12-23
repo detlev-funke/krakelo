@@ -1,8 +1,6 @@
 // Dokumentmodell: unveränderliche Elemente, dadurch sind Rückgängig und Zwischenspeicher trivial.
 // Elementtypen: s Strich · p Pfad · f Generator · i Bild · t Text · g Gruppe
-import { mul, uid, I, hits, boxOf } from './geom.js';
-import { localBox } from './scene.js';
-import { brushOf } from './brushes.js';
+import { mul, uid, I } from './geom.js';
 
 export const newLayer = (n = 'Ebene 1') => ({ id: uid(), n, v: true, o: 1, lock: false, b: 'normal', items: [] });
 export const newDoc = (name = 'Neues Gekrakel') => ({
@@ -22,16 +20,6 @@ export function* leaves(el, m = I) {
 }
 /** Tiefe Kopie mit neuen IDs (Geometrie wird geteilt). */
 export const reId = (el) => (el.t === 'g' ? { ...el, id: uid(), c: el.c.map(reId) } : { ...el, id: uid() });
-
-/**
- * Sieht die Ebene als Gruppe mit gleicher Deckkraft genauso aus? Die Gruppe gibt ihre Deckkraft an jedes Element einzeln weiter:
- * Das passt nur, wenn sich nichts überlappt (auch keine Tropfen beim Sprühen) und nichts mit dem Untergrund mischt.
- */
-function foldable(l) {
-  if (l.o >= 1) return true; const B = [];
-  for (const e of l.items) for (const [x, m] of leaves(e)) { const b = x.t === 's' && brushOf(x.b); if (b.comp || b.kind === 'spray' || (x.t !== 's' && x.k && x.f)) return false; B.push(boxOf(m, localBox(x))); }
-  B.sort((a, b) => a[0] - b[0]); return !B.some((a, i) => { for (let j = i + 1; j < B.length && B[j][0] <= a[2]; j++) if (hits(a, B[j])) return true; return false; });
-}
 
 export class Store extends EventTarget {
   constructor(doc) { super(); this.load(doc); }
@@ -168,7 +156,7 @@ export class Store extends EventTarget {
     if (!u || !d) return 'Darunter ist keine Ebene.';
     for (const [l, n] of [[u, 'Diese Ebene'], [d, 'Die Ebene darunter']]) if (l.lock) return n + ' ist gesperrt.'; else if (!l.v) return n + ' ist ausgeblendet. Blende sie zuerst ein.';
     if (!u.items.length || !d.items.length) return '';
-    for (const [l, n] of [[u, 'dieser Ebene'], [d, 'der Ebene darunter']]) if (l.b !== 'normal') return `Vereinen würde das Bild ändern: Stelle das Mischen ${n} zuerst auf „Normal“.`; else if (!foldable(l)) return `Vereinen würde das Bild ändern: Stelle die Deckkraft ${n} zuerst auf 100 %.`;
+    for (const [l, n] of [[u, 'dieser Ebene'], [d, 'der Ebene darunter']]) if (l.b !== 'normal') return `Vereinen würde das Bild ändern: Stelle das Mischen ${n} zuerst auf „Normal“.`;
     return '';
   }
   mergeDown(id) {

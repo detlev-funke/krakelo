@@ -184,12 +184,37 @@ test('Nach unten vereinen ändert das Bild nicht oder nennt den Grund', () => st
     const probe = (name, unten, oben) => { S.commit('x', { layers: [[unten, 'u'], [oben, 'o']].map(([l, id]) => ({ id, n: id, v: true, o: 1, lock: false, b: 'normal', items: [], ...l })) }); S.setActive('o'); const a = bild(), g = S.mergeBlock('o'), ok = S.mergeDown('o'), b = bild(); let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 3) n++; if (n || ok === !!g || S.layers.length !== (ok ? 1 : 2)) out.schlecht.push([name, n]); out[ok ? 'geht' : 'nein'][name] = g; };
     for (const { id } of BRUSHES) { const u = { items: [strich('fine', -10, { c: '#cc3311' }), text(20)] }, o = [strich(id, 0)]; probe(id, u, { items: o }); probe(id + ' halb', u, { items: o, o: 0.5 }); probe(id + ' unten halb', { items: o, o: 0.5 }, u); }
     const A = [strich('fine', 0)], B = [text(-20)], X = [strich('fine', 0), strich('fine', 8)], Y = [strich('fine', -70), strich('fine', 70)];
-    probe('überlappt halb', { items: B }, { items: X, o: 0.5 }); probe('getrennt halb', { items: B, o: 0.6 }, { items: Y, o: 0.5 }); for (const b of ['multiply', 'screen', 'overlay', 'darken', 'lighten']) { probe(b + ' oben', { items: A }, { items: B, b }); probe(b + ' unten', { items: A, b }, { items: B }); probe(b + ' auf leer', {}, { items: X, b, o: 0.4 }); probe('leer auf ' + b, { items: X, b, o: 0.4 }, {}); }
+    probe('überlappt halb', { items: B }, { items: X, o: 0.5 }); probe('beide halb', { items: [...X, ...B], o: 0.6 }, { items: [...Y, ...X, strich('marker', 5)], o: 0.5 }); for (const b of ['multiply', 'screen', 'overlay', 'darken', 'lighten']) { probe(b + ' oben', { items: A }, { items: B, b }); probe(b + ' unten', { items: A, b }, { items: B }); probe(b + ' auf leer', {}, { items: X, b, o: 0.4 }); probe('leer auf ' + b, { items: X, b, o: 0.4 }, {}); }
     probe('oben aus', { items: A }, { items: B, v: false }); probe('unten aus', { items: A, v: false }, { items: B }); probe('gesperrt', { items: A, lock: true }, { items: B }); S.setActive('u'); out.allein = S.mergeBlock('u'); window.krakelo.run('ebenevereinen'); return out;
   });
   assert.deepEqual(r.schlecht, []); await toast(/Darunter ist keine Ebene/);
-  for (const k of ['fine', 'fine halb', 'fine unten halb', 'getrennt halb', 'multiply auf leer', 'leer auf screen']) assert.ok(k in r.geht, k + ' sollte gehen: ' + r.nein[k]);
-  for (const [k, re] of [['überlappt halb', /Deckkraft dieser Ebene/], ['multiply oben', /Mischen dieser Ebene/], ['screen unten', /Mischen der Ebene darunter/], ['oben aus', /Diese Ebene ist ausgeblendet/], ['unten aus', /darunter ist ausgeblendet/], ['gesperrt', /darunter ist gesperrt/]]) assert.match(r.nein[k] || '', re, k);
+  for (const k of ['fine', 'fine halb', 'fine unten halb', 'überlappt halb', 'beide halb', 'spray halb', 'marker unten halb', 'multiply auf leer', 'leer auf screen']) assert.ok(k in r.geht, k + ' sollte gehen: ' + r.nein[k]);
+  for (const [k, re] of [['multiply oben', /Mischen dieser Ebene/], ['screen unten', /Mischen der Ebene darunter/], ['oben aus', /Diese Ebene ist ausgeblendet/], ['unten aus', /darunter ist ausgeblendet/], ['gesperrt', /darunter ist gesperrt/]]) assert.match(r.nein[k] || '', re, k);
+}));
+test('Halbdurchsichtige Gruppen sind auf Leinwand, PNG und SVG ein Ganzes', () => start(async ({ app }) => {
+  const r = await app(async () => {
+    const k = window.krakelo, S = k.store, V = k.view, X = await import('/js/export.js'), s = (id, p, o = {}) => ({ id, t: 's', m: [1, 0, 0, 1, 0, 0], p, b: 'fine', c: '#000000', s: 60, l: 0, g: 0, ...o }), quer = (id, y, o) => s(id, [-100, y, 0.5, 100, y, 0.5], o), hoch = (id, x, o) => s(id, [x, -100, 0.5, x, 100, 0.5], o);
+    const g = (id, o, c, m = [1, 0, 0, 1, 0, 0]) => ({ id, t: 'g', m, o, c }), aus = {}; S.setPaper({ k: 'blank', c: '#ffffff' }); document.body.classList.add('zen');
+    const faelle = { kreuz: [g('g', 0.5, [quer('a', 0), hoch('b', 0)])], verschachtelt: [quer('u', 30, { c: '#ffcc00' }), g('g', 0.5, [quer('a', 0), g('h', 0.5, [hoch('b', 0), quer('c', 20)])])], pinsel: [quer('u', 0, { c: '#ffcc00' }), g('g', 0.6, [quer('a', 0, { b: 'marker', c: '#d23c32' }), hoch('b', 0, { b: 'text', c: '#2255aa' }), hoch('d', 40, { b: 'spray', c: '#0f7f6d' })], [0.8, 0.3, -0.3, 0.8, 0, 0])], einzeln: [{ id: 'p', t: 'p', m: [1, 0, 0, 1, 0, 0], o: 0.5, subs: [{ c: [-80, -80, -80, -80, 80, -80, 80, -80, 80, -80, 80, 80, 80, 80, 80, 80, -80, 80, -80, 80], z: true }], f: '#5fa83b', k: '#000000', s: 20 }, quer('q', 0, { b: 'spray', o: 0.5 })] };
+    for (const [n, items] of Object.entries(faelle)) {
+      S.edit('x', () => null); S.add(items); V.cam = { x: 0, y: 0, z: 1 }; V.redraw(); V.frame(); const d = V.dpr, L = 240 * d, lw = document.createElement('canvas'); lw.width = lw.height = 240; lw.getContext('2d').drawImage(V.canvas, V.canvas.width / 2 - L / 2, V.canvas.height / 2 - L / 2, L, L, 0, 0, 240, 240);
+      const { docBox } = await import('/js/view.js'), b = docBox(S.layers), e = Math.max(b[2] - b[0], b[3] - b[1]) * 0.03, q = [b[0] - e, b[1] - e, b[2] + e, b[3] + e], png = await createImageBitmap(await X.toPNG(k)), im = new Image(); im.src = URL.createObjectURL(new Blob([X.toSVG(S.doc)], { type: 'image/svg+xml' })); await im.decode();
+      const [A, B, C] = [lw, png, im].map((i, j) => { const c = document.createElement('canvas'); c.width = c.height = 240; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 240, 240); if (j) x.drawImage(i, q[0] + 120, q[1] + 120, q[2] - q[0], q[3] - q[1]); else x.drawImage(i, 0, 0); return x.getImageData(0, 0, 240, 240).data; });
+      const diff = (u, v) => { let z = 0; for (let i = 0; i < u.length; i += 4) if (Math.max(Math.abs(u[i] - v[i]), Math.abs(u[i + 1] - v[i + 1]), Math.abs(u[i + 2] - v[i + 2])) > 24) z++; return +((100 * z) / 57600).toFixed(2); }; aus[n] = { png: diff(A, B), svg: diff(A, C), mitte: A[(120 * 240 + 120) * 4], arm: A[(120 * 240 + 60) * 4] };
+    }
+    return aus;
+  });
+  console.log(JSON.stringify(r)); assert.ok(Math.abs(r.kreuz.mitte - 128) <= 2 && Math.abs(r.kreuz.arm - 128) <= 2, 'Kreuzung so hell wie die Arme'); for (const [n, x] of Object.entries(r)) assert.ok(x.png < 1 && x.svg < 1, `${n}: PNG ${x.png} %, SVG ${x.svg} %`);
+}));
+test('Links, die während des Starts dazukommen, gehen nicht verloren', () => start(async ({ app, ctx, base, errors }) => {
+  const link = (n) => app(async (n) => { const { toLink } = await import('/js/format.js'), { newDoc } = await import('/js/model.js'), d = newDoc(n); d.layers[0].items = [{ id: 'a', t: 't', m: [1, 0, 0, 1, 0, 0], tx: n, c: '#000000', s: 20, f: 'sans' }]; return toLink(d, location.origin + '/'); }, n);
+  for (const wann of ['DecompressionStream', 'Ablage']) {
+    const a = await link('A ' + wann), b = await link('B ' + wann), n = await ctx.newPage();
+    await n.addInitScript(([wann, h]) => { let da = false; const jetzt = () => { if (!da) { da = true; location.hash = h; } }; if (wann === 'Ablage') { const o = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...x) { jetzt(); return o.apply(this, x); }; } else window[wann] = new Proxy(window[wann], { construct: (T, x) => { jetzt(); return new T(...x); } }); }, [wann, new URL(b).hash]);
+    await n.goto(a); await n.waitForSelector('html[data-bereit]'); await n.waitForFunction((t) => texte().join() === t, 'B ' + wann); await n.waitForTimeout(200);
+    const l = await n.evaluate(async () => { await window.krakelo.saveNow(); return (await (await (await import('/js/storage.js')).storage()).list()).map((m) => m.name); }); assert.deepEqual(l.filter((x) => x.endsWith(wann)).sort(), ['A ' + wann, 'B ' + wann], 'beide genau einmal'); assert.equal(await n.evaluate(() => location.hash), ''); await n.close();
+  }
+  assert.deepEqual(errors, []);
 }));
 
 describe('Dateien', { concurrency: 2 }, () => reihe.forEach(([n, f]) => einzeln(n, f)));

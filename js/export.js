@@ -20,18 +20,18 @@ let mctx;
 /** Abstand von der Zeilenmitte zur Grundlinie: "dominant-baseline" verstehen viele Zeichenprogramme nicht */
 const baseline = (e) => { mctx ||= document.createElement('canvas').getContext('2d'); mctx.font = `100px ${FONTS[e.f] || FONTS.sans}`; const at = (b) => { mctx.textBaseline = b; return mctx.measureText('x').fontBoundingBoxAscent; }; return ((at('alphabetic') - at('middle')) * e.s) / 100 || e.s * 0.35; };
 
-/** Ein Element als SVG. P: Lage der Eltern, o: geerbte Deckkraft, env: {doc, dark, defs}. Rechnet wie drawEl in scene.js. */
-function elSvg(e, P, o, env) {
-  const S = mul(P, e.m), K = scaleOf(S), a = o * (e.o ?? 1), f = fix(K), op = a < 1 ? ` opacity="${+a.toFixed(3)}"` : '';
+/** Ein Element als SVG. P: Lage der Eltern, env: {doc, dark, defs}. Rechnet wie drawEl in scene.js. */
+function elSvg(e, P, env) {
+  const S = mul(P, e.m), K = scaleOf(S), a = e.o ?? 1, f = fix(K), op = a < 1 ? ` opacity="${+a.toFixed(3)}"` : '';
   if (!(K > 0)) return '';
-  if (e.t === 'g') return e.c.map((c) => elSvg(c, S, a, env)).join('');
+  if (e.t === 'g') { const c = e.c.map((x) => elSvg(x, S, env)).join(''); return op && c ? `<g${op}>${c}</g>` : c; }
   if (e.t === 's') {
     const b = brushOf(e.b), g = strokeGeo(e), mix = b.comp && !env.dark ? ' style="mix-blend-mode:multiply"' : '', al = +((b.alpha ?? 1) * (GRAIN[b.grain] ?? 1)).toFixed(3), fo = al < 1 ? ` fill-opacity="${al}"` : '';
     if (b.flat && e.p.length > 3) return `<path${M(S)}${op}${mix} fill="none" stroke="${e.c}" stroke-width="${f(e.s)}" stroke-linecap="round" stroke-linejoin="round"${al < 1 ? ` stroke-opacity="${al}"` : ''} d="${curveD(g.curves, g.closed, f)}"/>`;
     const tol = 0.2 / K, runs = sample(g, tol, null, Math.max(e.s * 0.8, 3 / K));
     if (b.kind === 'spray') {
       const id = 'spray-' + e.c.slice(1); env.defs.set(id, `<radialGradient id="${id}">${[[0, 0.34], [0.3, 0.2], [0.6, 0.07], [1, 0]].map(([t, q]) => `<stop offset="${t}" stop-color="${e.c}" stop-opacity="${q}"/>`).join('')}</radialGradient>`);
-      return `<g${M(S)}${op} fill="url(#${id})">${runs.flatMap((r) => stations(r, () => e.s * 0.16)).map(([x, y, p]) => `<circle cx="${f(x)}" cy="${f(y)}" r="${f((e.s / 2) * b.w(p) * 1.45)}" opacity="${+(0.35 + 0.65 * p).toFixed(2)}"/>`).join('')}</g>`;
+      return `<g${M(S)} fill="url(#${id})">${runs.flatMap((r) => stations(r, () => e.s * 0.16)).map(([x, y, p]) => `<circle cx="${f(x)}" cy="${f(y)}" r="${f((e.s / 2) * b.w(p) * 1.45)}" opacity="${+(a * (0.35 + 0.65 * p)).toFixed(3)}"/>`).join('')}</g>`;
     }
     if (b.kind === 'wash') {
       const w = e.w ?? 0.5, seed = (e.p[0] * 131 + e.p[1] * 717 + 1) | 0, amp = 0.1 + w * 0.34, n = env.defs.size, id = 'saum-' + n, lay = (q, s) => polyD(washPolys(b, e.s, runs, tol * 1.5, seed + q, amp, s), f), x = localBox(e), r = grow(x, e.s); let fill = e.c;
@@ -44,7 +44,8 @@ function elSvg(e, P, o, env) {
   }
   if (e.t === 'p' || e.t === 'f') {
     const d = subsOf(e).map((s) => { if (!s.pts) return curveD(s.curves, s.closed, f); let q = 'M'; for (let i = 0; i < s.pts.length; i += 2) q += f(s.pts[i]) + ' ' + f(s.pts[i + 1]) + ' '; return q + (s.closed ? 'Z' : ''); }).join('');
-    return `<path${M(S)}${op} fill="${e.f || 'none'}" fill-rule="evenodd"${e.k ? ` stroke="${e.k}" stroke-width="${f(Math.max(e.s, 0.35 / K))}" stroke-linecap="round" stroke-linejoin="round"` : ''} d="${d}"/>`;
+    const op2 = op && e.f && e.k ? ` fill-opacity="${+a.toFixed(3)}" stroke-opacity="${+a.toFixed(3)}"` : op; // Füllung und Linie einzeln, wie auf dem Blatt
+    return `<path${M(S)}${op2} fill="${e.f || 'none'}" fill-rule="evenodd"${e.k ? ` stroke="${e.k}" stroke-width="${f(Math.max(e.s, 0.35 / K))}" stroke-linecap="round" stroke-linejoin="round"` : ''} d="${d}"/>`;
   }
   if (e.t === 'i') { const src = env.doc.assets[e.a]?.src; return src ? `<image${M(S)}${op} width="${f(e.w)}" height="${f(e.h)}" preserveAspectRatio="none" href="${esc(src)}"/>` : ''; }
   const l = textLayout(e), dy = baseline(e);
@@ -70,7 +71,7 @@ function paperSvg(paper, b, z, k) {
 export function toSVG(doc, layers = doc.layers, { bg = true } = {}) {
   // Auf handliche Maße bringen, damit auch winzige oder riesige Zeichnungen exakt bleiben
   const { b, s, z } = frame(layers), k = s < 50 || s > 8000 ? 1000 / s : 1, w = +((b[2] - b[0]) * k).toFixed(2), h = +((b[3] - b[1]) * k).toFixed(2), G = [k, 0, 0, k, -b[0] * k, -b[1] * k], env = { doc, dark: bg && lum(doc.paper.c) < 0.4, defs: new Map() };
-  const body = layers.filter((l) => l.v && l.o > 0).map((l) => `<g${l.o < 1 ? ` opacity="${+l.o.toFixed(3)}"` : ''}${l.b !== 'normal' ? ` style="mix-blend-mode:${l.b}"` : ''} data-ebene="${esc(l.n)}">${l.items.map((e) => elSvg(e, G, 1, env)).join('')}</g>`).join('\n');
+  const body = layers.filter((l) => l.v && l.o > 0).map((l) => `<g${l.o < 1 ? ` opacity="${+l.o.toFixed(3)}"` : ''}${l.b !== 'normal' ? ` style="mix-blend-mode:${l.b}"` : ''} data-ebene="${esc(l.n)}">${l.items.map((e) => elSvg(e, G, env)).join('')}</g>`).join('\n');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><title>${esc(doc.name)}</title>${env.defs.size ? `<defs>${[...env.defs.values()].join('')}</defs>` : ''}${bg ? paperSvg(doc.paper, b, z, k) : ''}\n${body}\n</svg>`;
 }
 export async function toPNG(app, layers = app.store.layers, { bg = true, px = 2400 } = {}) {

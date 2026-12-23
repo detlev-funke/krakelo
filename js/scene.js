@@ -118,6 +118,17 @@ const DEEP = 24000;
 let washA;
 const scratch = (c, w, h) => { c ||= document.createElement('canvas'); if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); } return c; };
 
+const stock = []; let stage = 0;
+/** Halbdurchsichtige Gruppe: erst für sich zeichnen, dann als Ganzes auflegen, damit Überlappungen nicht durchscheinen */
+function drawGroup(ctx, el, S, env, a, sb) {
+  const q = env.clip || [0, 0, env.w, env.h], x = Math.max(q[0], Math.floor(sb[0] - 2)), y = Math.max(q[1], Math.floor(sb[1] - 2)), w = Math.min(q[2], Math.ceil(sb[2] + 2)) - x, h = Math.min(q[3], Math.ceil(sb[3] + 2)) - y;
+  if (w <= 0 || h <= 0 || a <= 0) return;
+  // Nur so groß wie die Gruppe: Eine große Fläche bei jeder kleinen Gruppe zu kopieren wäre langsam
+  const t = (stock[stage] ||= document.createElement('canvas')), fit = (n, m) => (n < m || n > 2 * m + 64 ? m : n), W = fit(t.width, w), H = fit(t.height, h); if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
+  const c = t.getContext('2d'), T = [S[0], S[1], S[2], S[3], S[4] - x, S[5] - y]; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.rect(0, 0, w, h); c.clip(); c.clearRect(0, 0, w, h);
+  stage++; try { for (const e of el.c) drawEl(c, e, T, { ...env, w, h, clip: null }); } finally { stage--; c.restore(); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.drawImage(t, 0, 0, w, h, x, y, w, h); ctx.globalAlpha = 1;
+}
 /**
  * Zeichnet ein Element. S: lokale -> Gerätepixel. env: {w,h (Gerätepixel), assets, dark, grob (Kamera bewegt sich)}
  */
@@ -128,7 +139,7 @@ export function drawEl(ctx, el, S0, env, alpha = 1) {
   const sb = boxOf(S, lb), view = [0, 0, env.w, env.h];
   if (!hits(sb, view) || Math.max(sb[2] - sb[0], sb[3] - sb[1]) < 0.25) return;
   const a = alpha * (el.o ?? 1);
-  if (el.t === 'g') { for (const c of el.c) drawEl(ctx, c, S, env, a); return; }
+  if (el.t === 'g') { if (a < 1) drawGroup(ctx, el, S, env, a, sb); else for (const c of el.c) drawEl(ctx, c, S, env); return; }
   ctx.globalAlpha = a;
   const deep = Math.max(sb[2] - sb[0], sb[3] - sb[1]) > DEEP;
   if (el.t === 's') drawStroke(ctx, el, S, k, env, deep, sb, a);
