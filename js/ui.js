@@ -62,11 +62,11 @@ export const ui = {
     const undo = btn('undo', 'Rückgängig', () => C.run('undo')), redo = btn('redo', 'Wiederholen', () => C.run('redo'));
     this.els = { name, undo, redo };
     add(root, [
-      h('div', { id: 'kopf', class: 'bar' }, h('button', { class: 'marke', 'aria-label': 'Krakelo: alle Scribbles', title: C.hint('galerie'), onclick: () => C.run('galerie') }, wordmark()), name),
-      h('div', { id: 'aktion', class: 'bar' }, undo, redo, btn('suche', C.hint('palette'), () => C.run('palette')), btn('ebenen', C.hint('ebenen'), () => C.run('ebenen'), { id: 'b-ebenen' }), btn('teilen', C.hint('teilen'), () => C.run('teilen')), btn('mehr', 'Menü', (e) => this.mainMenu(e.currentTarget), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' })),
-      h('div', { id: 'werkzeug', class: 'bar', role: 'toolbar', 'aria-label': 'Werkzeuge' }, TOOLS.map((t) => (t ? btn(t[0], C.hint('w-' + t[0]) || t[1], () => C.run('w-' + t[0]), { id: 't-' + t[0] }) : h('hr')))),
+      h('div', { id: 'kopf', class: 'bar' }, h('button', { class: 'marke', 'aria-label': 'Krakelo: alle Scribbles', 'data-kurz': 'galerie', onclick: () => C.run('galerie') }, wordmark()), name),
+      h('div', { id: 'aktion', class: 'bar' }, undo, redo, btn('suche', '', () => C.run('palette'), { 'data-kurz': 'palette' }), btn('ebenen', '', () => C.run('ebenen'), { id: 'b-ebenen', 'data-kurz': 'ebenen' }), btn('teilen', '', () => C.run('teilen'), { 'data-kurz': 'teilen' }), btn('mehr', 'Menü', (e) => this.mainMenu(e.currentTarget), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' })),
+      h('div', { id: 'werkzeug', class: 'bar', role: 'toolbar', 'aria-label': 'Werkzeuge' }, TOOLS.map((t) => (t ? btn(t[0], t[1], () => C.run('w-' + t[0]), { id: 't-' + t[0], 'data-kurz': 'w-' + t[0] }) : h('hr')))),
       h('div', { id: 'dock', class: 'bar', role: 'toolbar', 'aria-label': 'Einstellungen des Werkzeugs' }),
-      h('div', { id: 'zoom', class: 'bar' }, h('button', { 'aria-label': 'Verkleinern', onclick: () => app.view.zoomAt(1 / 1.4) }, '−'), h('button', { id: 'zoomwert', title: C.hint('zoom100'), onclick: () => C.run('zoom100') }, '100 %'), h('button', { 'aria-label': 'Vergrößern', onclick: () => app.view.zoomAt(1.4) }, '+')),
+      h('div', { id: 'zoom', class: 'bar' }, h('button', { 'aria-label': 'Verkleinern', onclick: () => app.view.zoomAt(1 / 1.4) }, '−'), h('button', { id: 'zoomwert', 'data-kurz': 'zoom100', onclick: () => C.run('zoom100') }, '100 %'), h('button', { 'aria-label': 'Vergrößern', onclick: () => app.view.zoomAt(1.4) }, '+')),
       h('button', { id: 'zenaus', class: 'bar tb', onclick: () => C.run('zen') }, 'Oberfläche zeigen'),
       h('section', { id: 'panel', hidden: true, tabindex: '-1' }),
     ]);
@@ -76,8 +76,8 @@ export const ui = {
     S.addEventListener('layers', () => neu('ebenen'));
     S.addEventListener('load', () => { this.syncHead(); this.dock(); if (this.open) this.panel(this.open, true); });
     S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette'); });
-    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool'], glaette: ['level', 'smooth', 'tool'] };
-    app.addEventListener('pref', (e) => { if (!this.lock) { this.dock(); if (zeigt[this.open]?.includes(e.detail)) this.panel(this.open, true); } if (e.detail === 'tool') { this.syncTools(); app.tools.updateCursor(); app.view.request(); } });
+    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'] };
+    app.addEventListener('pref', (e) => { if (!this.lock) { this.dock(); if (zeigt[this.open]?.includes(e.detail)) this.panel(this.open, true); } if (e.detail === 'tool') { this.syncTools(); app.tools.updateCursor(); app.view.request(); } if (e.detail === 'keys') this.syncKeys(); });
     app.view.addEventListener('cam', () => this.syncZoom());
     app.addEventListener('live', (e) => document.body.classList.toggle('malt', !!e.detail));
     // „Tab“ blendet sonst die Oberfläche aus; steht der Fokus in ihr, wandert er wie gewohnt weiter
@@ -87,7 +87,7 @@ export const ui = {
       const b = [...$(id).querySelectorAll('button')]; e.preventDefault(); e.stopPropagation(); b[(b.indexOf(e.target) + d + b.length) % b.length].focus();
     });
     new ResizeObserver(() => document.documentElement.style.setProperty('--dock', $('dock').offsetHeight + 'px')).observe($('dock'));
-    this.syncHead(); this.syncTools(); this.syncZoom(); this.dock();
+    this.syncHead(); this.syncKeys(); this.syncTools(); this.syncZoom(); this.dock();
   },
   /** Regler ändern Werte laufend: solange die Anzeige nicht neu aufbauen, sonst reißt das Ziehen ab */
   still(f) { this.lock = true; try { f(); } finally { this.lock = false; } },
@@ -99,6 +99,8 @@ export const ui = {
   },
   syncHead() { const S = app.store; this.els.name.textContent = S.doc.name; this.els.undo.disabled = !S.undoStack.length; this.els.redo.disabled = !S.redoStack.length; document.title = S.doc.name + ' – Krakelo'; },
   syncTools() { for (const t of TOOLS) if (t) $('t-' + t[0]).setAttribute('aria-pressed', String(app.prefs.tool === t[0] || this.open === t[0])); $('b-ebenen').setAttribute('aria-pressed', String(this.open === 'ebenen')); },
+  /** Tooltips der festen Leisten nennen das Tastenkürzel, das gerade gilt */
+  syncKeys() { for (const b of document.querySelectorAll('#ui [data-kurz]')) { const t = app.cmd.hint(b.dataset.kurz); if (!t) continue; b.title = t; if (b.classList.contains('ib')) b.setAttribute('aria-label', t); } },
   syncZoom() {
     const z = app.view.cam.z * 100; let t;
     if (z >= 1e5 || z < 0.1) { const e = Math.floor(Math.log10(z)), m = (z / 10 ** e).toFixed(1).replace('.', ','); t = `${m}·10${[...String(e)].map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[c] ?? '⁻').join('')} %`; } else t = `${z < 10 ? z.toFixed(1).replace('.', ',') : Math.round(z)} %`;

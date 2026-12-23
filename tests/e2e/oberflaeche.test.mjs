@@ -153,6 +153,19 @@ describe('Oberfläche', { concurrency: 4 }, () => {
     await page.click('#t-stift'); assert.equal(await page.getAttribute('#dock input[aria-label=Dicke]', 'aria-valuetext'), '4');
   }));
 
+  it('Tooltips zeigen geänderte Tastenkürzel sofort', () => mitApp(async ({ page, app, errors }) => {
+    const ORTE = { palette: '#aktion button >> nth=2', ebenen: '#b-ebenen', teilen: '#aktion button >> nth=4', galerie: '.marke', 'w-stift': '#t-stift', 'w-radierer': '#t-radierer', zoom100: '#zoomwert', farbe: '#dock .dot', ebeneneu: '#panel .leiste button >> nth=0' };
+    const lies = async () => { const r = {}; for (const [id, q] of Object.entries(ORTE)) r[id] = await page.locator(q).evaluate((b) => [b.title, b.classList.contains('ib') ? b.getAttribute('aria-label') : b.title]); return r; };
+    const soll = () => app((ids) => Object.fromEntries(ids.map((id) => [id, Array(2).fill(window.krakelo.cmd.hint(id))])), Object.keys(ORTE));
+    await befehl(app, 'ebenen'); const vor = await lies(); assert.deepEqual(vor, await soll());
+    await app((ids) => ids.forEach((id, i) => window.krakelo.cmd.setKeys(id, ['Alt+' + (i + 1)])), Object.keys(ORTE));
+    const nach = await lies(); assert.deepEqual(nach, await soll()); for (const id in ORTE) assert.match(nach[id][0], /\(.*\d\)$/, id);
+    assert.equal(await page.getAttribute('.marke', 'aria-label'), 'Krakelo: alle Scribbles');
+    await app(() => window.krakelo.cmd.setKeys('ebenen', [])); assert.equal(await page.getAttribute('#b-ebenen', 'title'), 'Ebenen', 'ohne Kürzel keine leere Klammer');
+    await app(() => window.krakelo.set('keys', {})); assert.deepEqual(await lies(), vor, 'Zurücksetzen wirkt ebenso');
+    await befehl(app, 'farbe'); await app(() => window.krakelo.cmd.setKeys('pipette', ['Alt+9'])); assert.match(await page.getAttribute('#panel .farbe button', 'title'), /9\)$/); assert.deepEqual(errors, []);
+  }));
+
   it('Schrift hebt sich in beiden Themen ab', () => mitApp(async ({ app, set }) => {
     for (const theme of ['light', 'dark']) {
       await set({ theme }); const v = await app(() => Object.fromEntries(['panel', 'raise', 'soft', 'ink', 'muted', 'accent', 'on', 'red'].map((k) => [k, getComputedStyle(document.documentElement).getPropertyValue('--' + k).trim()])));
