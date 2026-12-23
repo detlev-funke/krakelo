@@ -1,0 +1,162 @@
+// Dokumentmodell: unveränderliche Elemente, dadurch sind Rückgängig und Zwischenspeicher trivial.
+// Elementtypen: s Strich · p Pfad · f Generator · i Bild · t Text · g Gruppe
+import { mul, uid, I } from './geom.js';
+
+export const newLayer = (n = 'Ebene 1') => ({ id: uid(), n, v: true, o: 1, lock: false, b: 'normal', items: [] });
+export const newDoc = (name = 'Neues Gekrakel') => ({
+  id: uid(), name, created: Date.now(), modified: Date.now(), paper: { k: 'kariert', c: '#ffffff' },
+  layers: [newLayer()], assets: {}, cam: { x: 0, y: 0, z: 1 },
+});
+
+/** Wendet f auf alle Blätter (keine Gruppen) an; gibt bei Unverändertheit dasselbe Objekt zurück. */
+export function mapLeaves(el, f) {
+  if (el.t !== 'g') return f(el);
+  let ch = false;
+  const c = el.c.map((x) => { const y = mapLeaves(x, f); if (y !== x) ch = true; return y; });
+  return ch ? { ...el, c } : el;
+}
+export function* leaves(el, m = I) {
+  if (el.t === 'g') { const M = mul(m, el.m); for (const c of el.c) yield* leaves(c, M); } else yield [el, mul(m, el.m)];
+}
+/** Tiefe Kopie mit neuen IDs (Geometrie wird geteilt). */
+export const reId = (el) => (el.t === 'g' ? { ...el, id: uid(), c: el.c.map(reId) } : { ...el, id: uid() });
+
+export class Store extends EventTarget {
+  constructor(doc) { super(); this.load(doc); }
+  load(doc) {
+    this.doc = doc; this.undoStack = []; this.redoStack = []; this.sel = new Set();
+    this.active = doc.layers[doc.layers.length - 1].id; this.dirty = false; this.key = null;
+    this.emit('load');
+  }
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+  get layers() { return this.doc.layers; }
+  get layer() { return this.layers.find((l) => l.id === this.active) || this.layers[this.layers.length - 1]; }
+
+  /** Neuer Zustand. key fasst schnelle Folgeänderungen (z. B. Regler) zu einem Schritt zusammen. */
+  commit(label, { layers = this.doc.layers, paper = this.doc.paper }, key = null, info = {}) {
+    if (!(key && key === this.key)) {
+      this.undoStack.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label });
+      if (this.undoStack.length > 300) this.undoStack.shift();
+    }
+    this.key = key; this.redoStack = [];
+    this.doc.layers = layers; this.doc.paper = paper;
+    this.touch(); this.emit('change', { label, ...info });
+  }
+  touch() { this.doc.modified = Date.now(); this.dirty = true; }
+  #swap(from, to) {
+    const s = from.pop(); if (!s) return null;
+    to.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label: s.label });
+    this.doc.layers = s.layers; this.doc.paper = s.paper; this.key = null;
+    if (s.layers.some((l) => l.id === s.active)) this.active = s.active; else this.active = s.layers[s.layers.length - 1].id;
+    this.prune(); this.touch(); this.emit('change', { label: s.label }); return s.label;
+  }
+  undo() { return this.#swap(this.undoStack, this.redoStack); }
+  redo() { return this.#swap(this.redoStack, this.undoStack); }
+
+  // ---------- Elemente ----------
+  add(items, label = 'Zeichnen') {
+    const L = this.layer;
+    this.commit(label, { layers: this.layers.map((l) => (l === L ? { ...l, items: l.items.concat(items) } : l)) }, null, { added: items, layer: L.id });
+  }
+  /** fn(el, layer) -> el | null (löschen) | Array (ersetzen). Gesperrte/unsichtbare Ebenen bleiben unberührt. */
+  edit(label, fn, key = null) {
+    let any = false;
+    const layers = this.layers.map((l) => {
+      if (l.lock || !l.v) return l;
+      let ch = false; const items = [];
+      for (const el of l.items) {
+        const r = fn(el, l);
+        if (r === el) { items.push(el); continue; }
+        ch = true; if (Array.isArray(r)) items.push(...r); else if (r) items.push(r);
+      }
+      if (ch) { any = true; return { ...l, items }; }
+      return l;
+    });
+    if (any) { this.commit(label, { layers }, key); this.prune(); }
+    return any;
+  }
+  editSel(label, fn, key) { return this.edit(label, (el, l) => (this.sel.has(el.id) ? fn(el, l) : el), key); }
+  setProps(label, props, key, test = () => true) { return this.editSel(label, (el) => mapLeaves(el, (x) => (test(x) ? { ...x, ...(typeof props === 'function' ? props(x) : props) } : x)), key); }
+  selected() {
+    const o = [];
+    for (const l of this.layers) if (l.v && !l.lock) for (const el of l.items) if (this.sel.has(el.id)) o.push(el);
+    return o;
+  }
+  select(ids) { this.sel = new Set(ids); this.key = null; this.emit('select'); }
+  prune() {
+    if (!this.sel.size) return;
+    const live = new Set(this.selected().map((e) => e.id));
+    if (live.size !== this.sel.size) { this.sel = live; this.emit('select'); }
+  }
+  transformSel(M, label = 'Transformieren', key) { return this.editSel(label, (el) => ({ ...el, m: mul(M, el.m) }), key); }
+  removeSel() { return this.editSel('Löschen', () => null); }
+  group() {
+    const s = this.selected(); if (s.length < 2) return false;
+    // Gruppe landet auf der Ebene des obersten gewählten Elements
+    const top = s[s.length - 1], g = { id: uid(), t: 'g', m: I, c: s };
+    this.edit('Gruppieren', (el) => (el === top ? g : this.sel.has(el.id) ? null : el));
+    this.select([g.id]); return true;
+  }
+  ungroup() {
+    const ids = [];
+    const ok = this.editSel('Gruppe auflösen', (el) => {
+      if (el.t !== 'g') { ids.push(el.id); return el; }
+      return el.c.map((c) => { const n = { ...c, id: uid(), m: mul(el.m, c.m) }; if (el.o != null) n.o = (c.o ?? 1) * el.o; ids.push(n.id); return n; });
+    });
+    if (ok) this.select(ids);
+    return ok;
+  }
+  order(dir) {
+    const S = this.sel;
+    const layers = this.layers.map((l) => {
+      if (l.lock || !l.v || !l.items.some((e) => S.has(e.id))) return l;
+      let it = l.items.slice();
+      if (dir === 'top') it = [...it.filter((e) => !S.has(e.id)), ...it.filter((e) => S.has(e.id))];
+      else if (dir === 'bottom') it = [...it.filter((e) => S.has(e.id)), ...it.filter((e) => !S.has(e.id))];
+      else if (dir === 'up') { for (let i = it.length - 2; i >= 0; i--) if (S.has(it[i].id) && !S.has(it[i + 1].id)) [it[i], it[i + 1]] = [it[i + 1], it[i]]; }
+      else for (let i = 1; i < it.length; i++) if (S.has(it[i].id) && !S.has(it[i - 1].id)) [it[i], it[i - 1]] = [it[i - 1], it[i]];
+      return { ...l, items: it };
+    });
+    this.commit('Reihenfolge', { layers });
+  }
+  moveToLayer(id) {
+    const s = this.selected(), T = this.layers.find((l) => l.id === id);
+    if (!s.length || !T || T.lock) return false;
+    const src = new Set(s);
+    this.commit('Auf Ebene verschieben', { layers: this.layers.map((l) => { const it = l.items.filter((e) => !src.has(e)); return l.id === id ? { ...l, items: it.concat(s) } : it.length === l.items.length ? l : { ...l, items: it }; }) });
+    this.prune(); return true;
+  }
+
+  // ---------- Ebenen ----------
+  setActive(id) { this.active = id; this.emit('layers'); }
+  addLayer() {
+    const n = newLayer('Ebene ' + (this.layers.length + 1)), i = this.layers.findIndex((l) => l.id === this.layer.id), a = this.layers.slice();
+    a.splice(i + 1, 0, n); this.commit('Neue Ebene', { layers: a }); this.setActive(n.id); return n;
+  }
+  patchLayer(id, props, label = 'Ebene ändern', key) { this.commit(label, { layers: this.layers.map((l) => (l.id === id ? { ...l, ...props } : l)) }, key); this.prune(); }
+  removeLayer(id) {
+    if (this.layers.length < 2) return false;
+    const i = this.layers.findIndex((l) => l.id === id), a = this.layers.filter((l) => l.id !== id);
+    this.commit('Ebene löschen', { layers: a });
+    if (this.active === id) this.setActive(a[Math.max(0, i - 1)].id);
+    this.prune(); return true;
+  }
+  moveLayer(id, to) {
+    const a = this.layers.slice(), i = a.findIndex((l) => l.id === id);
+    to = Math.max(0, Math.min(a.length - 1, to)); if (i < 0 || i === to) return;
+    const [l] = a.splice(i, 1); a.splice(to, 0, l); this.commit('Ebenen sortieren', { layers: a });
+  }
+  duplicateLayer(id) {
+    const i = this.layers.findIndex((l) => l.id === id), l = this.layers[i], n = { ...l, id: uid(), n: l.n + ' Kopie', items: l.items.map(reId) }, a = this.layers.slice();
+    a.splice(i + 1, 0, n); this.commit('Ebene duplizieren', { layers: a }); this.setActive(n.id);
+  }
+  mergeDown(id) {
+    const i = this.layers.findIndex((l) => l.id === id); if (i < 1) return false;
+    const u = this.layers[i], d = this.layers[i - 1]; if (u.lock || d.lock) return false;
+    // Deckkraft der oberen Ebene bleibt als Gruppen-Deckkraft erhalten
+    const items = u.o < 1 && u.items.length ? [{ id: uid(), t: 'g', m: I, c: u.items, o: u.o }] : u.items;
+    const a = this.layers.slice(); a.splice(i - 1, 2, { ...d, items: d.items.concat(items) });
+    this.commit('Nach unten vereinen', { layers: a }); this.setActive(d.id); return true;
+  }
+  setPaper(p, key) { this.commit('Papier', { paper: { ...this.doc.paper, ...p } }, key); }
+}

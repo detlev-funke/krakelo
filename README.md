@@ -1,1 +1,53 @@
-# krakelo
+# Krakelo
+
+Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus. Läuft offline, ohne Konto, ohne Server.
+
+**App:** https://detlev-funke.github.io/krakelo/
+
+## Was drin ist
+
+- **Vektorstriche** mit sieben Stufen (Auto, Roh bis Minimal, Form) und Glätteregler. Die Stufe gilt beim Zeichnen oder nachträglich, weil die Rohdaten erhalten bleiben.
+- **13 Stifte und Pinsel**, Aquarell mit Mischteller (subtraktive Farbmischung nach Kubelka-Munk)
+- **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
+- **Auswahl** mit Lasso oder Rahmen, Gruppen, Skalieren, Drehen, Kopieren und Einfügen
+- **Zoom** von 10⁻⁵ bis 10¹² Prozent
+- **Ornamente:** Symmetriemodi, Spirograph (auch von Hand gekurbelt), L-Systeme, Fraktale aus eigenen Motiven, Rosetten, Friese
+- **Bilder** einfügen und als Farbflächen oder Linien vektorisieren
+- **Handschrift in Text** auf dem Gerät: für Druckschrift, eigene Zeichen lassen sich anlernen
+- **Befehlspalette** (Strg/⌘+K) mit frei belegbaren Tastenkürzeln
+- **Teilen** als PNG, SVG, `.krakelo` oder als Link, der die ganze Zeichnung enthält
+- **Fehlerbericht** mit rollierendem Debugvideo der letzten 20 bis 40 Sekunden, das nur lokal liegt
+
+## Entwickeln
+
+Reine ES-Module, keine Abhängigkeiten, kein Bundler. Node 22 genügt.
+
+```sh
+npm start        # http://localhost:8080
+npm test         # Kerntests
+npm run e2e      # Browsertests (benötigt Playwright)
+npm run build    # dist/ mit Versionsnummer und Prüfsummen für den Service Worker
+```
+
+Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Einmalig nötig: *Settings → Pages → Source: GitHub Actions*.
+
+| Datei | Aufgabe |
+| --- | --- |
+| `js/vectorize.js` | Glätten, Kurven einpassen, Formen erkennen |
+| `js/brushes.js`, `js/scene.js` | Pinselgeometrie, Zeichnen, Treffertest, Radieren |
+| `js/model.js` | unveränderliches Dokumentmodell, Rückgängig |
+| `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |
+| `js/generators.js` | Ornamente und Symmetrien |
+| `js/trace.js`, `js/recognize.js` | Bildvektorisierung, Handschrift |
+| `js/format.js`, `js/export.js` | Dateiformat, SVG, PNG, Teilen |
+| `js/ui.js`, `js/dialogs.js`, `js/commands.js` | Oberfläche und Befehle |
+
+## Dateiformat `.krakelo`
+
+JSON: `{"format":"krakelo","version":1,"docs":[…]}`. Jedes Dokument hat `layers`, `paper`, `cam`, `assets` (Bilder als Data-URL) und `geo`: Punktlisten, auf die Elemente per Index verweisen, damit Kopien und Ornamente klein bleiben. Elementtypen: `s` Strich, `p` Pfad, `f` Generator, `i` Bild, `t` Text, `g` Gruppe.
+
+Scribbles liegen in IndexedDB, weil localStorage bei etwa 5 MB endet. Einstellungen liegen im localStorage.
+
+## Lizenz
+
+[MIT](LICENSE)

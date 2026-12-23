@@ -1,0 +1,26 @@
+{
+  "id": "./",
+  "name": "Krakelo – frei kritzeln",
+  "short_name": "Krakelo",
+  "description": "Freie Kritzel-App: Vektorstriche, Aquarell, Ornamente, Ebenen. Offline und ohne Konto.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e9edf5",
+  "theme_color": "#e9edf5",
+  "categories": ["graphics", "productivity"],
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [{ "name": "Neues Gekrakel", "url": "./?neu=1", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }],
+  "file_handlers": [{ "action": "./", "accept": { "application/x-krakelo+json": [".krakelo"] } }],
+  "launch_handler": { "client_mode": "focus-existing" },
+  "share_target": {
+    "action": "./teilen", "method": "POST", "enctype": "multipart/form-data",
+    "params": { "files": [{ "name": "dateien", "accept": ["image/*", ".krakelo", "application/json", "text/plain", ".txt"] }] }
+  }
+}

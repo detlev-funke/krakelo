@@ -1,0 +1,360 @@
+// Eingabe: Stift, Finger, Maus, Gesten, Auswahl und Radieren.
+import { mul, inv, apply, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, grow, boxOf, union } from './geom.js';
+import { brushOf } from './brushes.js';
+import { recognizeShape, lengthOf } from './vectorize.js';
+import { hitEl, eraseAt, probe, boxOfAll, worldBox } from './scene.js';
+import { symmetry } from './generators.js';
+import { mixPigments, rgbToHex, lum } from './color.js';
+
+const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
+
+export class Tools {
+  constructor(app) {
+    this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9;
+    const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
+    on('pointerdown', (e) => this.down(e)); on('pointermove', (e) => this.move(e));
+    on('pointerup', (e) => this.up(e)); on('pointercancel', (e) => this.up(e, true));
+    on('pointerleave', (e) => { if (e.pointerType !== 'touch') { this.cursor = null; this.view.request(); } });
+    on('wheel', (e) => this.wheel(e), { passive: false }); on('contextmenu', (e) => e.preventDefault());
+    on('dblclick', (e) => this.dbl(e));
+    // Safari: Doppeltipp-Zoom, Lupe und Scribble auf der Zeichenfläche verhindern
+    for (const t of ['touchstart', 'touchmove', 'gesturestart']) on(t, (e) => e.preventDefault(), { passive: false });
+    this.view.overlay = (x) => this.overlay(x);
+  }
+  get tool() { return this.app.prefs.tool; }
+  pos(e) { return [e.clientX - this.view.left, e.clientY - this.view.top]; }
+  fingerDraws() { const f = this.app.prefs.finger; return f === 'ja' || (f === 'auto' && !this.app.penSeen); }
+
+  // ---------- Zeiger ----------
+  down(e) {
+    const { app, view } = this, [x, y] = this.pos(e);
+    document.activeElement?.blur?.(); app.dispatchEvent(new Event('canvasdown'));
+    if (e.pointerType === 'pen') { this.lastPen = e.timeStamp; if (!app.penSeen) { app.penSeen = true; app.dispatchEvent(new Event('pen')); } }
+    if (e.pointerType === 'touch' && (this.penDown || e.timeStamp - this.lastPen < 400)) return; // Handballen
+    try { view.canvas.setPointerCapture(e.pointerId); } catch { /* Zeiger schon weg */ }
+    this.ptr.set(e.pointerId, { x, y, sx: x, sy: y, type: e.pointerType });
+    if (e.pointerType === 'pen') { this.penDown = e.pointerId; for (const [id, p] of this.ptr) if (p.type === 'touch') this.ptr.delete(id); this.cancel(); }
+    const touches = [...this.ptr.values()].filter((p) => p.type === 'touch').length;
+    if (touches >= 2) {
+      if (this.mode && this.mode.t !== 'pinch') this.cancel();
+      const was = this.mode?.t === 'pinch' ? this.mode : null;
+      this.mode = { t: 'pinch', t0: was?.t0 ?? e.timeStamp, n: Math.max(touches, was?.n || 0), moved: was?.moved || false }; this.pinchBase(); return;
+    }
+    if (this.mode) return;
+    const pan = this.space || e.button === 1 || this.tool === 'hand' || (e.pointerType === 'touch' && !this.fingerDraws() && !['auswahl', 'text', 'pipette'].includes(this.tool) && !this.app.preview);
+    if (pan) { this.mode = { t: 'pan', id: e.pointerId }; view.canvas.style.cursor = 'grabbing'; return; }
+    if (e.button === 2 && e.pointerType !== 'pen') { app.dispatchEvent(new CustomEvent('menu', { detail: { x: e.clientX, y: e.clientY, world: view.toWorld(x, y) } })); return; }
+    const tool = e.buttons & 32 || e.button === 5 ? 'radierer' : this.tool;
+    if (app.preview?.crank) { this.mode = { t: 'crank', id: e.pointerId, a: this.crankAngle(x, y) }; return; }
+    if (app.preview) { this.mode = { t: 'movegen', id: e.pointerId, x, y }; return; }
+    if (tool === 'stift') this.startStroke(e, x, y);
+    else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, x, y, key: 'e' + uid() }; this.erase(x, y, x, y); }
+    else if (tool === 'auswahl') this.startSelect(e, x, y);
+    else if (tool === 'pipette') { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); }
+    else if (tool === 'symmetrie') { const [wx, wy] = view.toWorld(x, y); Object.assign(app.prefs.sym, { x: wx, y: wy }); app.save(); this.mode = { t: 'symc', id: e.pointerId }; view.request(); }
+    else if (tool === 'text') { this.mode = { t: 'text', id: e.pointerId, x, y }; }
+  }
+  move(e) {
+    const [x, y] = this.pos(e), p = this.ptr.get(e.pointerId), m = this.mode, { view } = this;
+    if (e.pointerType !== 'touch') { this.cursor = [x, y]; if (this.tool === 'radierer' || this.tool === 'stift') view.request(); }
+    if (e.pointerType === 'pen') this.lastPen = e.timeStamp;
+    if (!p) { if (this.tool === 'auswahl' && !m) this.hoverCursor(x, y); return; }
+    const ox = p.x, oy = p.y; p.x = x; p.y = y;
+    if (!m) return;
+    if (m.t === 'pinch') { this.pinch(); return; }
+    if (m.id !== e.pointerId) return;
+    if (m.t === 'pan') view.pan(x - ox, y - oy);
+    else if (m.t === 'draw') this.extend(e);
+    else if (m.t === 'erase') { this.erase(ox, oy, x, y); }
+    else if (m.t === 'lasso') { m.pts.push(x, y); view.request(); }
+    else if (m.t === 'rect') { m.x1 = x; m.y1 = y; view.request(); }
+    else if (m.t === 'xf') this.dragTransform(x, y, e);
+    else if (m.t === 'pick') this.pick(x, y);
+    else if (m.t === 'symc') { const [wx, wy] = view.toWorld(x, y); Object.assign(this.app.prefs.sym, { x: wx, y: wy }); view.request(); }
+    else if (m.t === 'crank') { const a = this.crankAngle(x, y); let d = a - m.a; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; m.a = a; this.app.preview.crank(d); }
+    else if (m.t === 'movegen') this.app.preview.move((x - ox) / view.cam.z, (y - oy) / view.cam.z);
+  }
+  up(e, cancelled) {
+    const p = this.ptr.get(e.pointerId), m = this.mode, [x, y] = this.pos(e), { view, app } = this;
+    this.ptr.delete(e.pointerId); if (this.penDown === e.pointerId) { this.penDown = 0; this.lastPen = e.timeStamp; }
+    if (!m || !p) return;
+    if (m.t === 'pinch') {
+      const left = [...this.ptr.values()].filter((q) => q.type === 'touch').length;
+      if (left >= 2) { this.pinchBase(); return; }
+      if (!left) {
+        this.mode = null;
+        if (!cancelled && !m.moved && e.timeStamp - m.t0 < 350 && app.prefs.tapUndo) app.run(m.n >= 3 ? 'redo' : 'undo');
+      } else { m.rest = true; }
+      return;
+    }
+    if (m.id !== e.pointerId) return;
+    if (cancelled) { this.cancel(); return; }
+    this.mode = null;
+    if (m.t === 'pan') this.updateCursor();
+    else if (m.t === 'draw') this.endStroke(m);
+    else if (m.t === 'erase') app.store.key = null;
+    else if (m.t === 'lasso' || m.t === 'rect') this.endSelect(m, x, y, e);
+    else if (m.t === 'xf') this.endTransform(m);
+    else if (m.t === 'pick') { app.set('tool', this.prevTool || 'stift'); }
+    else if (m.t === 'symc') { app.save(); app.set('tool', 'stift'); }
+    else if (m.t === 'text') app.dispatchEvent(new CustomEvent('text', { detail: { world: view.toWorld(x, y) } }));
+    view.request();
+  }
+  cancel() {
+    const m = this.mode; this.mode = null; if (!m) return;
+    clearTimeout(this.hold);
+    if (m.t === 'xf') { this.view.hidden = null; this.view.redraw(); }
+    this.view.live = null; this.app.dispatchEvent(new Event('live')); this.view.request();
+  }
+  wheel(e) {
+    e.preventDefault(); const [x, y] = this.pos(e), k = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+    // Mausrad (grobe, rein senkrechte Schritte) zoomt, Trackpad verschiebt, Strg/Pinch zoomt immer
+    const mouse = !e.deltaX && (e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 100 && Number.isInteger(e.deltaY)));
+    if (e.ctrlKey || e.metaKey || (mouse && !e.shiftKey)) this.view.zoomAt(Math.exp(-clamp(e.deltaY * k, -240, 240) * (mouse ? 0.0022 : 0.01)), x, y);
+    else if (e.shiftKey && !e.deltaX) this.view.pan(-e.deltaY * k, 0); else this.view.pan(-e.deltaX * k, -e.deltaY * k);
+  }
+  pinchBase() {
+    const t = [...this.ptr.values()].filter((p) => p.type === 'touch').slice(0, 2);
+    if (t.length < 2) return;
+    Object.assign(this.mode, { mx: (t[0].x + t[1].x) / 2, my: (t[0].y + t[1].y) / 2, d: Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y), rest: false });
+  }
+  pinch() {
+    const m = this.mode, t = [...this.ptr.values()].filter((p) => p.type === 'touch').slice(0, 2);
+    if (t.length < 2 || m.rest) return;
+    if (!m.moved) { if (!t.some((p) => Math.hypot(p.x - p.sx, p.y - p.sy) > 9)) return; m.moved = true; this.pinchBase(); return; }
+    const mx = (t[0].x + t[1].x) / 2, my = (t[0].y + t[1].y) / 2, d = Math.max(10, Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y));
+    this.view.pan(mx - m.mx, my - m.my); this.view.zoomAt(d / Math.max(10, m.d), mx, my);
+    m.mx = mx; m.my = my; m.d = d;
+  }
+  updateCursor() {
+    const c = { hand: 'grab', stift: 'crosshair', radierer: 'none', auswahl: 'default', text: 'text', pipette: 'crosshair', symmetrie: 'move' };
+    this.view.canvas.style.cursor = this.space ? 'grab' : c[this.tool] || 'crosshair';
+  }
+
+  // ---------- Zeichnen ----------
+  startStroke(e, x, y) {
+    const { app, view } = this, P = app.prefs, z = view.cam.z, L = app.store.layer;
+    if (L.lock || !L.v) { app.toast(L.lock ? 'Diese Ebene ist gesperrt.' : 'Diese Ebene ist ausgeblendet.'); return; }
+    const [wx, wy] = view.toWorld(x, y), br = brushOf(P.brush);
+    const el = { id: uid(), t: 's', m: [1 / z, 0, 0, 1 / z, wx, wy], p: [], b: P.brush, c: P.color, s: app.size, l: P.level, g: P.smooth };
+    if (P.opacity < 1) el.o = P.opacity;
+    if (br.kind === 'wash') {
+      el.w = P.wet;
+      // Nass in nass: der Pinsel nimmt am Ansatz die schon vorhandene Farbe auf
+      if (P.wetMix) { const u = this.pixel(x, y), paper = app.store.doc.paper.c; if (u && Math.abs(lum(u) - lum(paper)) > 0.05) { const c = mixPigments([[P.color, 1], [u, 0.35 + P.wet * 0.9]]); if (c !== P.color) el.c2 = c; } }
+    }
+    this.mode = { t: 'draw', id: e.pointerId, el, x0: x, y0: y, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
+    this.point(e, x, y); this.showLive();
+  }
+  point(e, x, y) {
+    const m = this.mode, p = m.el.p, px = x - m.x0, py = y - m.y0; let pr;
+    if (m.pen && e.pressure > 0) { m.press += (Math.min(1, e.pressure ** 0.85) - m.press) * (p.length ? 0.6 : 1); pr = m.press; }
+    else {
+      const t = e.timeStamp;
+      if (m.last) {
+        const d = Math.hypot(px - m.last[0], py - m.last[1]), dt = Math.max(1, t - m.last[2]);
+        m.v += (d / dt - m.v) * 0.25; m.press += (clamp(0.82 - m.v * 0.28, 0.22, 0.82) - m.press) * clamp(d / 14, 0.03, 0.5);
+      }
+      m.last = [px, py, t]; pr = m.press;
+    }
+    const n = p.length;
+    if (n && Math.hypot(px - p[n - 3], py - p[n - 2]) < 0.4) { p[n - 1] = Math.max(p[n - 1], pr); return; }
+    p.push(Math.round(px * 100) / 100, Math.round(py * 100) / 100, Math.round(pr * 1000) / 1000);
+  }
+  extend(e) {
+    const m = this.mode; if (m.snap) return;
+    const ev = e.getCoalescedEvents?.(); for (const c of ev?.length ? ev : [e]) this.point(c, ...this.pos(c));
+    const p = m.el.p, n = p.length;
+    if (this.app.prefs.holdShape) {
+      if (!m.hx || Math.hypot(p[n - 3] - m.hx[0], p[n - 2] - m.hx[1]) > 5) {
+        m.hx = [p[n - 3], p[n - 2]]; clearTimeout(this.hold);
+        this.hold = setTimeout(() => {
+          if (this.mode !== m || m.snap || lengthOf(p) < 45) return;
+          if (recognizeShape(p)) { m.snap = true; m.el.l = 5; navigator.vibrate?.(12); this.showLive(); }
+        }, 550);
+      }
+    }
+    this.showLive();
+  }
+  showLive() {
+    const m = this.mode, el = { ...m.el, p: m.el.p.slice() }, long = el.p.length > 2700;
+    if (el.l === 5 && !m.snap) el.l = 2; // Form rastet erst beim Loslassen ein
+    if (this.app.prefs.brush === 'tusche' && el.p.length > 9) taper(el.p, true, false);
+    this.view.live = { items: (m.sym || [I]).map((T) => [el, T]), fast: long };
+    this.app.dispatchEvent(new CustomEvent('live', { detail: el })); this.view.request();
+  }
+  endStroke(m) {
+    clearTimeout(this.hold); const { app, view } = this, el = m.el; view.live = null;
+    if (brushOf(el.b).taper && el.p.length > 9) taper(el.p, true, !m.pen);
+    if (el.p.length === 3) el.p[2] = Math.max(el.p[2], 0.5);
+    app.dispatchEvent(new Event('live'));
+    if (!m.sym) { app.store.add([el]); return; }
+    app.store.add([{ id: uid(), t: 'g', m: I, c: m.sym.map((T) => ({ ...el, id: uid(), m: mul(T, el.m) })) }], 'Ornament');
+  }
+  pixel(x, y) {
+    const v = this.view, d = v.dpr; if (v.dirty) return null;
+    try { const q = v.below.getContext('2d').getImageData(clamp(Math.round(x * d), 0, v.below.width - 1), clamp(Math.round(y * d), 0, v.below.height - 1), 1, 1).data; return rgbToHex(q[0], q[1], q[2]); } catch { return null; }
+  }
+  pick(x, y) {
+    const v = this.view, d = v.dpr, q = v.ctx.getImageData(clamp(Math.round(x * d), 0, v.canvas.width - 1), clamp(Math.round(y * d), 0, v.canvas.height - 1), 1, 1).data;
+    this.app.set('color', rgbToHex(q[0], q[1], q[2]));
+  }
+
+  // ---------- Radieren ----------
+  erase(x0, y0, x1, y1) {
+    const { app, view } = this, r = app.prefs.eraserSize / 2 / view.cam.z, whole = app.prefs.eraser === 'objekt';
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (app.prefs.eraserSize / 3))); let box = null;
+    const pts = []; for (let i = n === 1 ? 1 : 0; i <= n; i++) pts.push(view.toWorld(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n));
+    app.quiet = true;
+    app.store.edit('Radieren', (el) => {
+      let list = [el];
+      for (const [x, y] of pts) list = list.flatMap((q) => {
+        if (whole) return hitEl(q, x, y, r) ? [] : [q];
+        const s = eraseAt(q, x, y, r); return s === q ? [q] : s;
+      });
+      if (list.length === 1 && list[0] === el) return el;
+      const b = worldBox(el); box = box ? union(box, b) : b;
+      return list;
+    }, this.mode.key);
+    app.quiet = false;
+    if (box) view.redrawBox(box);
+    view.request();
+  }
+
+  // ---------- Auswahl ----------
+  selBox() { const s = this.app.store.selected(); return s.length ? boxOfAll(s) : null; }
+  screenBox() {
+    const b = this.mode?.t === 'xf' ? this.mode.box : this.selBox(); if (!b || isEmpty(b)) return null;
+    const [x0, y0] = this.view.toScreen(b[0], b[1]), [x1, y1] = this.view.toScreen(b[2], b[3]);
+    return [x0 - 6, y0 - 6, x1 + 6, y1 + 6];
+  }
+  handleAt(x, y, touch) {
+    const b = this.screenBox(); if (!b) return null; const R = touch ? 24 : 12;
+    if (Math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] - 28)) < R) return 'rot';
+    const small = b[2] - b[0] < 50 || b[3] - b[1] < 50;
+    for (let i = 0; i < 8; i++) { if (small && i % 2) continue; const [u, v] = HANDLES[i]; if (Math.hypot(x - (b[0] + (b[2] - b[0]) * u), y - (b[1] + (b[3] - b[1]) * v)) < R) return i; }
+    return x > b[0] && x < b[2] && y > b[1] && y < b[3] ? 'move' : null;
+  }
+  hoverCursor(x, y) {
+    const h = this.handleAt(x, y); this.view.canvas.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h == null ? 'default' : ['nwse', 'ns', 'nesw', 'ew'][h % 4] + '-resize';
+  }
+  startSelect(e, x, y) {
+    const h = this.handleAt(x, y, e.pointerType === 'touch'), { app } = this;
+    if (h != null && !(e.shiftKey && h === 'move')) {
+      this.mode = { t: 'xf', id: e.pointerId, h, x, y, box: this.selBox(), M: I, els: app.store.selected(), dup: e.altKey }; return;
+    }
+    // Direkt auf einem Element ansetzen und ziehen verschiebt es sofort
+    if (!e.shiftKey && app.prefs.selMode === 'rect') {
+      const hit = this.topHit(x, y, 6);
+      if (hit) { app.store.select([hit.id]); this.mode = { t: 'xf', id: e.pointerId, h: 'move', x, y, box: this.selBox(), M: I, els: [hit], fresh: true }; return; }
+    }
+    this.mode = app.prefs.selMode === 'rect' ? { t: 'rect', id: e.pointerId, x0: x, y0: y, x1: x, y1: y, add: e.shiftKey } : { t: 'lasso', id: e.pointerId, pts: [x, y], add: e.shiftKey };
+  }
+  topHit(x, y, r) {
+    const [wx, wy] = this.view.toWorld(x, y), R = r / this.view.cam.z, L = this.app.store.layers;
+    for (let i = L.length - 1; i >= 0; i--) { if (!L[i].v || L[i].lock) continue; for (let j = L[i].items.length - 1; j >= 0; j--) if (hitEl(L[i].items[j], wx, wy, R)) return L[i].items[j]; }
+    return null;
+  }
+  endSelect(m, x, y, e) {
+    const { app, view } = this, S = app.store; let poly;
+    if (m.t === 'lasso') poly = m.pts; else poly = [m.x0, m.y0, x, m.y0, x, y, m.x0, y];
+    let ext = 0; for (let i = 0; i < poly.length; i += 2) ext = Math.max(ext, Math.hypot(poly[i] - poly[0], poly[i + 1] - poly[1]));
+    const cur = new Set(m.add ? S.sel : []);
+    if (ext < 7) {
+      const h = this.topHit(x, y, e.pointerType === 'touch' ? 14 : 6);
+      if (h) { if (m.add && cur.has(h.id)) cur.delete(h.id); else cur.add(h.id); }
+    } else {
+      const w = []; const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < poly.length; i += 2) { const [a, c] = view.toWorld(poly[i], poly[i + 1]); w.push(a, c); b[0] = Math.min(b[0], a); b[1] = Math.min(b[1], c); b[2] = Math.max(b[2], a); b[3] = Math.max(b[3], c); }
+      for (const l of S.layers) if (l.v && !l.lock) for (const el of l.items) {
+        if (!hits(worldBox(el), b)) continue;
+        const q = probe(el); let n = 0; for (const [a, c] of q) if (inPoly(w, a, c)) n++;
+        if (n >= q.length * 0.5) cur.add(el.id);
+      }
+    }
+    S.select(cur);
+  }
+  dragTransform(x, y, e) {
+    const m = this.mode, b = m.box, z = this.view.cam.z; let M;
+    if (!m.on) { if (Math.hypot(x - m.x, y - m.y) < 4) return; m.on = true; this.view.hidden = m.dup ? null : new Set(m.els.map((q) => q.id)); this.view.redraw(); }
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    if (m.h === 'move') { let dx = x - m.x, dy = y - m.y; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } M = translate(dx / z, dy / z); }
+    else if (m.h === 'rot') {
+      const [sx, sy] = this.view.toScreen(cx, cy); let a = Math.atan2(y - sy, x - sx) - Math.atan2(m.y - sy, m.x - sx);
+      const s = Math.PI / 12, q = Math.round(a / s) * s; if (e.shiftKey || Math.abs(a - q) < 0.03) a = q;
+      m.label = Math.round((a * 180) / Math.PI) + '°'; M = rotation(a, cx, cy);
+    } else {
+      const [u, v] = HANDLES[m.h], ax = e.altKey ? cx : b[0] + (b[2] - b[0]) * (1 - u), ay = e.altKey ? cy : b[1] + (b[3] - b[1]) * (1 - v);
+      const px = b[0] + (b[2] - b[0]) * u, py = b[1] + (b[3] - b[1]) * v, dx = (x - m.x) / z, dy = (y - m.y) / z;
+      let kx = u === 0.5 ? 1 : (px + dx - ax) / (px - ax || 1e-9), ky = v === 0.5 ? 1 : (py + dy - ay) / (py - ay || 1e-9);
+      if (m.h % 2 === 0 && !e.shiftKey) { // Ecken: proportional, Umschalt = frei
+        const vx = px - ax, vy = py - ay; kx = ky = ((px + dx - ax) * vx + (py + dy - ay) * vy) / (vx * vx + vy * vy || 1);
+      }
+      const f = (k) => (Math.abs(k) < 0.01 ? 0.01 * (Math.sign(k) || 1) : k); kx = f(kx); ky = f(ky);
+      m.label = kx === ky ? Math.round(kx * 100) + ' %' : `${Math.round(kx * 100)} × ${Math.round(ky * 100)} %`;
+      M = scaling(kx, ky, ax, ay);
+    }
+    m.M = M; this.view.live = { items: m.els.map((q) => [q, M]) }; this.view.request();
+  }
+  endTransform(m) {
+    const { app, view } = this; view.live = null; view.hidden = null;
+    if (!m.on) { // Tippen auf die Auswahl: anderes Element darunter wählen
+      if (!m.fresh && m.h === 'move') { const h = this.topHit(m.x, m.y, 6); app.store.select(h ? [h.id] : []); }
+      view.redraw(); return;
+    }
+    if (m.dup) app.duplicate(m.M); else app.store.transformSel(m.M);
+    view.redraw();
+  }
+  dbl(e) {
+    const [x, y] = this.pos(e); if (this.tool !== 'auswahl') return;
+    const h = this.topHit(x, y, 8); if (h) this.app.dispatchEvent(new CustomEvent('editel', { detail: h }));
+  }
+  crankAngle(x, y) { const p = this.app.preview.el.m, [sx, sy] = this.view.toScreen(p[4], p[5]); return Math.atan2(y - sy, x - sx); }
+
+  // ---------- Überlagerung ----------
+  overlay(x) {
+    const { app, view } = this, m = this.mode, blue = '#2f55d4', P = app.prefs;
+    const both = (f, c = blue) => { x.lineWidth = 3; x.strokeStyle = 'rgba(255,255,255,.8)'; f(); x.stroke(); x.lineWidth = 1.4; x.strokeStyle = c; f(); x.stroke(); };
+    if (P.sym.art !== 'aus' && (this.tool === 'stift' || this.tool === 'symmetrie')) this.symGuide(x);
+    app.preview?.overlay?.(x, view);
+    if (m?.t === 'lasso' && m.pts.length > 4) { x.beginPath(); x.moveTo(m.pts[0], m.pts[1]); for (let i = 2; i < m.pts.length; i += 2) x.lineTo(m.pts[i], m.pts[i + 1]); x.closePath(); x.fillStyle = 'rgba(47,85,212,.09)'; x.fill(); x.setLineDash([5, 4]); x.strokeStyle = blue; x.lineWidth = 1.5; x.stroke(); x.setLineDash([]); }
+    if (m?.t === 'rect') { x.fillStyle = 'rgba(47,85,212,.09)'; x.fillRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); x.strokeStyle = blue; x.strokeRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); }
+    if (app.store.sel.size) {
+      const b = this.screenBox();
+      if (b) {
+        x.save();
+        if (m?.t === 'xf' && m.on) { const V = view.matrix(), M = mul(mul(V, m.M), inv(V)); x.transform(...M); x.beginPath(); x.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); x.restore(); x.save(); x.strokeStyle = blue; x.lineWidth = 1.5; x.stroke(); if (m.label) this.tag(x, m.label); }
+        else {
+          both(() => { x.beginPath(); x.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); });
+          if (this.tool === 'auswahl') {
+            const small = b[2] - b[0] < 50 || b[3] - b[1] < 50, mx = (b[0] + b[2]) / 2;
+            both(() => { x.beginPath(); x.moveTo(mx, b[1]); x.lineTo(mx, b[1] - 21); });
+            x.fillStyle = '#fff'; both(() => { x.beginPath(); x.arc(mx, b[1] - 28, 7, 0, 7); x.fill(); });
+            HANDLES.forEach(([u, v], i) => { if (small && i % 2) return; const X = b[0] + (b[2] - b[0]) * u, Y = b[1] + (b[3] - b[1]) * v, r = i % 2 ? 4 : 5.5; both(() => { x.beginPath(); x.rect(X - r, Y - r, 2 * r, 2 * r); x.fillStyle = '#fff'; x.fill(); }); });
+          }
+        }
+        x.restore();
+      }
+    }
+    const c = m?.t === 'erase' ? [m.cx ?? this.ptr.get(m.id)?.x, this.ptr.get(m.id)?.y] : this.cursor;
+    if (this.tool === 'radierer' && c && c[0] != null && !this.space) both(() => { x.beginPath(); x.arc(c[0], c[1], P.eraserSize / 2, 0, 7); }, '#444');
+  }
+  tag(x, t) {
+    const p = this.ptr.get(this.mode.id); if (!p) return; x.font = '600 13px system-ui,sans-serif'; const w = x.measureText(t).width + 16;
+    x.fillStyle = '#1c2340'; x.beginPath(); x.roundRect ? x.roundRect(p.x + 16, p.y - 34, w, 24, 6) : x.rect(p.x + 16, p.y - 34, w, 24); x.fill(); x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(t, p.x + 24, p.y - 21.5);
+  }
+  symGuide(x) {
+    const s = this.app.prefs.sym, [cx, cy] = this.view.toScreen(s.x, s.y), L = this.view.W + this.view.H, z = this.view.cam.z;
+    x.strokeStyle = 'rgba(210,60,50,.38)'; x.lineWidth = 1; x.beginPath();
+    if (s.art === 'spiegel') { x.moveTo(cx, cy - L); x.lineTo(cx, cy + L); }
+    else if (s.art === 'kachel' || s.art === 'hex') {
+      const w = s.weite * z; if (w > 6) for (let i = -s.tiefe; i <= s.tiefe; i++) for (let j = -s.tiefe; j <= s.tiefe; j++) { const X = cx + (i + (s.art === 'hex' ? j / 2 : 0)) * w, Y = cy + j * w * (s.art === 'hex' ? 0.866 : 1); if (s.art === 'hex' && Math.abs(i + j) > s.tiefe) continue; x.moveTo(X + 2.5, Y); x.arc(X, Y, 2.5, 0, 7); }
+    } else { const n = s.n * (s.art === 'kaleido' ? 2 : 1); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i / n) * 2 * Math.PI; x.moveTo(cx, cy); x.lineTo(cx + Math.cos(a) * L, cy + Math.sin(a) * L); } }
+    x.stroke(); x.fillStyle = '#d23c32'; x.beginPath(); x.arc(cx, cy, 4, 0, 7); x.fill();
+  }
+}
+/** Spitz auslaufende Enden bei simuliertem Druck */
+function taper(p, a, b) {
+  const n = p.length / 3, k = Math.min(9, Math.floor(n / 3));
+  for (let i = 0; i < k; i++) { const f = Math.sin(((i + 0.4) / k) * (Math.PI / 2)); if (a) p[i * 3 + 2] *= f; if (b) p[(n - 1 - i) * 3 + 2] *= f; }
+}
