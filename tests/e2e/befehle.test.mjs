@@ -70,7 +70,8 @@ const bericht = (app) => app(() => window.krakelo.debug.bericht()), elemente = (
 const span = (app, ms) => app((s) => { const k = window.krakelo; k.set('debug', false); k.debug.span = s; k.set('debug', true); }, ms);
 
 test('Aus Zustand und Aktionsliste lässt sich die Sitzung nachstellen', () => mitApp(async ({ page, app, draw, set, ctx, base, errors }) => {
-  await draw((t) => [300 + t * 200, 250]); await set({ debug: false }); await set({ debug: true });
+  await draw((t) => [300 + t * 200, 250]); await page.keyboard.press('Control+a'); await set({ debug: false }); await set({ debug: true }); assert.deepEqual((await bericht(app)).zustand.auswahl, [[0, 0]]);
+  await page.keyboard.press('Escape'); await set({ tool: 'stift', debug: false }); await set({ debug: true });
   await draw((t) => [300 + t * 300, 400 + Math.sin(t * 9) * 60]); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+Shift+z'); await set({ smooth: 0.8 }); await page.keyboard.press('+'); await draw((t) => [500, 300 + t * 200]);
   const b = await bericht(app), soll = await elemente(app); assert.equal(b.zustand.dokument.docs[0].layers[0].items.length, 1); assert.equal(soll[0].length, 3);
   assert.deepEqual(b.aktionen.filter((a) => a.art === 'befehl').map((a) => a.wert), ['undo', 'redo', 'zoomrein']); assert.ok(b.aktionen.some((a) => a.name === 'smooth' && a.wert === 0.8));

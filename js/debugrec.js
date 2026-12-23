@@ -31,7 +31,7 @@ export class DebugRec {
   /** Beginnt einen Abschnitt mit dem jetzigen Zustand und verwirft Abschnitte, die nicht mehr gebraucht werden */
   teil(geladen = false) {
     const { store: S, view: v, prefs } = this.app, { trainer, recent, recentCmd, lastDoc, ...einstellungen } = prefs, t = Date.now();
-    this.teile.push({ t, n: 0, geladen, aktionen: [], zustand: { doc: { ...S.doc, cam: { ...v.cam }, assets: { ...S.doc.assets } }, ebene: S.layers.indexOf(S.layer), auswahl: [...S.sel], fenster: [innerWidth, innerHeight, devicePixelRatio], einstellungen: structuredClone(einstellungen) } });
+    this.teile.push({ t, n: 0, geladen, aktionen: [], zustand: { doc: { ...S.doc, cam: { ...v.cam }, assets: { ...S.doc.assets } }, ebene: S.layers.indexOf(S.layer), auswahl: S.layers.flatMap((l, i) => l.items.flatMap((e, j) => (S.sel.has(e.id) ? [[i, j]] : []))), fenster: [innerWidth, innerHeight, devicePixelRatio], einstellungen: structuredClone(einstellungen) } });
     while (this.teile.length > 2 && (this.teile[1].t <= t - this.span || this.teile.length > 8)) this.teile.shift();
   }
   /** Hängt eine Aktion an. folge: schnelle Wiederholungen derselben Art (Zoomen, Regler) ergeben einen Eintrag. */
@@ -47,7 +47,7 @@ export class DebugRec {
     let p = this.ptr.get(e.pointerId);
     if (art === 'down') {
       this.add0(art, e); if (!this.on) return;
-      const k = e.target?.closest?.('button,label,a,li,summary,[role]'), a = this.aktion('zeiger', { typ: e.pointerType, taste: e.button, ...(e.shiftKey && { umschalt: true }), ...(e.altKey && { alt: true }), ziel: e.target?.id === 'blatt' ? 'blatt' : k?.id || k?.getAttribute('aria-label') || k?.className || e.target?.tagName?.toLowerCase() || '', punkte: [] });
+      const k = e.target?.closest?.('button,label,a,li,summary,[role]'), a = this.aktion('zeiger', { typ: e.pointerType, taste: e.button, ...(e.shiftKey && { umschalt: true }), ...(e.altKey && { alt: true }), ziel: e.target?.id === 'blatt' ? 'blatt' : k?.id || k?.getAttribute('aria-label')?.replace(/„.*“/s, '„…“') || k?.className || e.target?.tagName?.toLowerCase() || '', punkte: [] });
       p = { a, t0: e.timeStamp, punkte: a.punkte }; this.ptr.set(e.pointerId, p); punkt(p, e); return;
     }
     if (art !== 'move') this.add0(art, e); if (!p) return;
@@ -63,8 +63,15 @@ export class DebugRec {
     return structuredClone({ format: 'krakelo-aufzeichnung', version: 1, krakelo: VERSION, beginn: a.t - this.t0, zustand: fest(a.zustand), aktionen: [...a.aktionen, ...rest.flatMap((r) => [...(r.geladen ? [{ t: r.t - this.t0, art: 'geladen', zustand: fest(r.zustand) }] : []), ...r.aktionen])] });
   }
 }
+const LEER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+/** Kopie des Berichts ohne Texte, Bilder und Namen. Striche bleiben, sonst ließe sich nichts nachstellen. */
+export function neutral(bericht) {
+  const b = structuredClone(bericht), el = (e) => { if (e.t === 't') e.tx = e.tx.replace(/\S/gu, 'x'); e.c?.forEach?.(el); };
+  for (const z of [b.zustand, ...b.aktionen.map((a) => a.zustand).filter(Boolean)]) for (const d of z.dokument.docs) { d.name = 'Scribble'; d.layers.forEach((l, i) => { l.n = `Ebene ${i + 1}`; l.items.forEach(el); }); for (const a of Object.values(d.assets)) a.src = LEER; }
+  return b;
+}
 /** Aktion als lesbare Zeile */
 export const zeile = (a) => {
-  const w = a.art === 'zeiger' ? `${a.typ} auf ${a.ziel || '?'}, ${a.punkte.length / 4} Punkte` : a.art === 'blick' ? `Zoom ${(a.z * 100).toPrecision(3)} %` : a.art === 'einstellung' ? `${a.name} = ${JSON.stringify(a.wert)}` : a.art === 'geladen' ? a.zustand.dokument.docs[0].name : a.art === 'größe' ? `${a.W} × ${a.H}` : a.art === 'ebene' ? a.aktiv + 1 : a.art === 'sichtbar' ? (a.ja ? 'ja' : 'nein') : a.wert ?? '';
+  const w = a.art === 'zeiger' ? `${a.typ} auf ${a.ziel || '?'}, ${a.punkte.length / 4} Punkte` : a.art === 'blick' ? `Zoom ${(a.z * 100).toPrecision(3)} %` : a.art === 'einstellung' ? `${a.name} = ${JSON.stringify(a.wert)}` : a.art === 'geladen' ? 'anderes Scribble' : a.art === 'größe' ? `${a.W} × ${a.H}` : a.art === 'ebene' ? a.aktiv + 1 : a.art === 'sichtbar' ? (a.ja ? 'ja' : 'nein') : a.wert ?? '';
   return `${(a.t / 1000).toFixed(1).replace('.', ',')} s  ${a.art}  ${w}`.slice(0, 200);
 };

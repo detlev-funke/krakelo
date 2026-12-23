@@ -69,8 +69,10 @@ test('Unvollständige Veröffentlichung schadet nicht und heilt beim nächsten V
   neu('vier'); await befehl(p, 'Nach Updates suchen'); await Promise.all([p.waitForEvent('load'), p.getByRole('button', { name: 'Aktualisieren' }).click()]); await bereit(p); assert.match(await version(p), /\+vier/);
 }));
 
-test('Scheitert schon die erste Installation, heilt „Nach Updates suchen“ ohne Neuladen', () => mitPwa(async ({ tab, neu, www, aus }) => {
-  await appendFile(join(www, 'js/ui.js'), '\n// gemischt'); const p = await tab(); await p.waitForFunction(async () => !(await navigator.serviceWorker.getRegistration()));
+test('Scheitert schon die erste Installation, heilt „Nach Updates suchen“ ohne Neuladen', () => mitPwa(async ({ ctx, tab, neu, www, aus }) => {
+  // Auf das Scheitern selbst warten: vor der Anmeldung gibt es ebenfalls noch keine Registrierung
+  await ctx.addInitScript(() => { const c = navigator.serviceWorker, f = c.register.bind(c); c.register = async (...a) => (window.reg = await f(...a)); });
+  await appendFile(join(www, 'js/ui.js'), '\n// gemischt'); const p = await tab(); await p.waitForFunction(() => window.reg && !(window.reg.installing || window.reg.waiting || window.reg.active));
   neu('eins'); assert.match(await suchen(p), /neuesten Stand/); await gesteuert(p); await aus(); await p.reload(); await bereit(p);
 }));
 
