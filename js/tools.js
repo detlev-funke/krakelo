@@ -1,16 +1,17 @@
 // Eingabe: Stift, Finger, Maus, Gesten, Auswahl und Radieren.
-import { mul, inv, apply, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, grow, boxOf, union } from './geom.js';
+import { mul, inv, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
-import { hitEl, eraseAt, probe, boxOfAll, worldBox } from './scene.js';
+import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox } from './scene.js';
+import { drawLayers } from './view.js';
 import { symmetry } from './generators.js';
-import { mixPigments, rgbToHex, lum } from './color.js';
+import { mixPigments, rgbToHex } from './color.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
 
 export class Tools {
   constructor(app) {
-    this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9;
+    this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9; this.penDown = null;
     const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
     on('pointerdown', (e) => this.down(e)); on('pointermove', (e) => this.move(e));
     on('pointerup', (e) => this.up(e)); on('pointercancel', (e) => this.up(e, true));
@@ -30,13 +31,13 @@ export class Tools {
     const { app, view } = this, [x, y] = this.pos(e);
     document.activeElement?.blur?.(); app.dispatchEvent(new Event('canvasdown'));
     if (e.pointerType === 'pen') { this.lastPen = e.timeStamp; if (!app.penSeen) { app.penSeen = true; app.dispatchEvent(new Event('pen')); } }
-    if (e.pointerType === 'touch' && (this.penDown || e.timeStamp - this.lastPen < 400)) return; // Handballen
+    if (e.pointerType === 'touch' && (this.penDown != null || e.timeStamp - this.lastPen < 400)) return; // Handballen
     try { view.canvas.setPointerCapture(e.pointerId); } catch { /* Zeiger schon weg */ }
     this.ptr.set(e.pointerId, { x, y, sx: x, sy: y, type: e.pointerType });
     if (e.pointerType === 'pen') { this.penDown = e.pointerId; for (const [id, p] of this.ptr) if (p.type === 'touch') this.ptr.delete(id); this.cancel(); }
     const touches = [...this.ptr.values()].filter((p) => p.type === 'touch').length;
     if (touches >= 2) {
-      if (this.mode && this.mode.t !== 'pinch') this.cancel();
+      if (this.mode && this.mode.t !== 'pinch') this.interrupt(e);
       const was = this.mode?.t === 'pinch' ? this.mode : null;
       this.mode = { t: 'pinch', t0: was?.t0 ?? e.timeStamp, n: Math.max(touches, was?.n || 0), moved: was?.moved || false }; this.pinchBase(); return;
     }
@@ -48,7 +49,7 @@ export class Tools {
     if (app.preview?.crank) { this.mode = { t: 'crank', id: e.pointerId, a: this.crankAngle(x, y) }; return; }
     if (app.preview) { this.mode = { t: 'movegen', id: e.pointerId, x, y }; return; }
     if (tool === 'stift') this.startStroke(e, x, y);
-    else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, x, y, key: 'e' + uid() }; this.erase(x, y, x, y); }
+    else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, key: 'e' + uid(), at: e.timeStamp }; this.erase(x, y, x, y); }
     else if (tool === 'auswahl') this.startSelect(e, x, y);
     else if (tool === 'pipette') { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); }
     else if (tool === 'symmetrie') { const [wx, wy] = view.toWorld(x, y); Object.assign(app.prefs.sym, { x: wx, y: wy }); app.save(); this.mode = { t: 'symc', id: e.pointerId }; view.request(); }
@@ -76,7 +77,7 @@ export class Tools {
   }
   up(e, cancelled) {
     const p = this.ptr.get(e.pointerId), m = this.mode, [x, y] = this.pos(e), { view, app } = this;
-    this.ptr.delete(e.pointerId); if (this.penDown === e.pointerId) { this.penDown = 0; this.lastPen = e.timeStamp; }
+    this.ptr.delete(e.pointerId); if (this.penDown === e.pointerId) { this.penDown = null; this.lastPen = e.timeStamp; }
     if (!m || !p) return;
     if (m.t === 'pinch') {
       const left = [...this.ptr.values()].filter((q) => q.type === 'touch').length;
@@ -100,14 +101,23 @@ export class Tools {
     else if (m.t === 'text') app.dispatchEvent(new CustomEvent('text', { detail: { world: view.toWorld(x, y) } }));
     view.request();
   }
+  /** Ein zweiter Finger beginnt eine Geste. Kaum Begonnenes war ein Versehen, längeres Zeichnen oder Radieren bleibt erhalten. */
+  interrupt(e) {
+    const m = this.mode, long = e.timeStamp - m.at > 400;
+    if (m.t === 'draw' && long) { this.mode = null; this.endStroke(m); return; }
+    if (m.t === 'erase' && !long && m.did) { this.app.store.undo(); this.app.store.redoStack.pop(); }
+    this.cancel();
+  }
   cancel() {
     const m = this.mode; this.mode = null; if (!m) return;
     clearTimeout(this.hold);
-    if (m.t === 'xf') { this.view.hidden = null; this.view.redraw(); }
+    if (m.t === 'xf') this.view.drag(null);
+    if (m.t === 'erase') this.app.store.key = null;
     this.view.live = null; this.app.dispatchEvent(new Event('live')); this.view.request();
   }
   wheel(e) {
-    e.preventDefault(); const [x, y] = this.pos(e), k = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+    e.preventDefault(); if (this.mode && !['pan', 'pinch'].includes(this.mode.t)) return; // sonst verrutscht, was gerade gezeichnet wird
+    const [x, y] = this.pos(e), k = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
     // Mausrad (grobe, rein senkrechte Schritte) zoomt, Trackpad verschiebt, Strg/Pinch zoomt immer
     const mouse = !e.deltaX && (e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 100 && Number.isInteger(e.deltaY)));
     if (e.ctrlKey || e.metaKey || (mouse && !e.shiftKey)) this.view.zoomAt(Math.exp(-clamp(e.deltaY * k, -240, 240) * (mouse ? 0.0022 : 0.01)), x, y);
@@ -141,9 +151,9 @@ export class Tools {
     if (br.kind === 'wash') {
       el.w = P.wet;
       // Nass in nass: der Pinsel nimmt am Ansatz die schon vorhandene Farbe auf
-      if (P.wetMix) { const u = this.pixel(x, y), paper = app.store.doc.paper.c; if (u && Math.abs(lum(u) - lum(paper)) > 0.05) { const c = mixPigments([[P.color, 1], [u, 0.35 + P.wet * 0.9]]); if (c !== P.color) el.c2 = c; } }
+      if (P.wetMix) { const u = this.pigment(x, y); if (u) { const c = mixPigments([[P.color, 1], [u[0], (0.35 + P.wet * 0.9) * u[1]]]); if (c !== P.color) el.c2 = c; } }
     }
-    this.mode = { t: 'draw', id: e.pointerId, el, x0: x, y0: y, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
+    this.mode = { t: 'draw', id: e.pointerId, el, x0: x, y0: y, at: e.timeStamp, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
     this.point(e, x, y); this.showLive();
   }
   point(e, x, y) {
@@ -177,10 +187,10 @@ export class Tools {
     this.showLive();
   }
   showLive() {
-    const m = this.mode, el = { ...m.el, p: m.el.p.slice() }, long = el.p.length > 2700;
+    const m = this.mode, el = { ...m.el, p: m.el.p.slice() };
     if (el.l === 5 && !m.snap) el.l = 2; // Form rastet erst beim Loslassen ein
-    if (this.app.prefs.brush === 'tusche' && el.p.length > 9) taper(el.p, true, false);
-    this.view.live = { items: (m.sym || [I]).map((T) => [el, T]), fast: long };
+    if (brushOf(el.b).taper && el.p.length > 9) taper(el.p, true, !m.pen); // wie nach dem Loslassen, sonst springt das Ende
+    this.view.live = { items: (m.sym || [I]).map((T) => [el, T]) };
     this.app.dispatchEvent(new CustomEvent('live', { detail: el })); this.view.request();
   }
   endStroke(m) {
@@ -191,9 +201,14 @@ export class Tools {
     if (!m.sym) { app.store.add([el]); return; }
     app.store.add([{ id: uid(), t: 'g', m: I, c: m.sym.map((T) => ({ ...el, id: uid(), m: mul(T, el.m) })) }], 'Ornament');
   }
-  pixel(x, y) {
-    const v = this.view, d = v.dpr; if (v.dirty) return null;
-    try { const q = v.below.getContext('2d').getImageData(clamp(Math.round(x * d), 0, v.below.width - 1), clamp(Math.round(y * d), 0, v.below.height - 1), 1, 1).data; return rgbToHex(q[0], q[1], q[2]); } catch { return null; }
+  /** Farbe und Deckung der Zeichnung unter dem Pinsel, ohne Papier und Kästchen. null = trockenes Blatt */
+  pigment(x, y) {
+    const n = 5, { view, app } = this, make = () => Object.assign(document.createElement('canvas'), { width: n, height: n }), c = make().getContext('2d', { willReadFrequently: true }), S = view.matrix();
+    let t; S[4] -= x - n / 2; S[5] -= y - n / 2;
+    drawLayers(c, app.store.layers, S, { ...view.env(), w: n, h: n, dpr: 1, clip: [0, 0, n, n] }, null, () => (t ||= make()));
+    const d = c.getImageData(0, 0, n, n).data, s = [0, 0, 0]; let w = 0;
+    for (let i = 0; i < d.length; i += 4) { for (let j = 0; j < 3; j++) s[j] += d[i + j] * d[i + 3]; w += d[i + 3]; }
+    return w > 255 * n * n * 0.06 ? [rgbToHex(...s.map((v) => v / w)), Math.min(1, w / (255 * n * n) + 0.2)] : null;
   }
   pick(x, y) {
     const v = this.view, d = v.dpr, q = v.ctx.getImageData(clamp(Math.round(x * d), 0, v.canvas.width - 1), clamp(Math.round(y * d), 0, v.canvas.height - 1), 1, 1).data;
@@ -209,15 +224,14 @@ export class Tools {
     app.store.edit('Radieren', (el) => {
       let list = [el];
       for (const [x, y] of pts) list = list.flatMap((q) => {
-        if (whole) return hitEl(q, x, y, r) ? [] : [q];
-        const s = eraseAt(q, x, y, r); return s === q ? [q] : s;
+        const s = (whole ? eraseWhole : eraseAt)(q, x, y, r); return s === q ? [q] : s;
       });
       if (list.length === 1 && list[0] === el) return el;
       const b = worldBox(el); box = box ? union(box, b) : b;
       return list;
     }, this.mode.key);
     app.quiet = false;
-    if (box) view.redrawBox(box);
+    if (box) { this.mode.did = true; view.redrawBox(box); }
     view.request();
   }
 
@@ -230,10 +244,11 @@ export class Tools {
   }
   handleAt(x, y, touch) {
     const b = this.screenBox(); if (!b) return null; const R = touch ? 24 : 12;
-    if (Math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] - 28)) < R) return 'rot';
-    const small = b[2] - b[0] < 50 || b[3] - b[1] < 50;
+    if (Math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] - 28)) < Math.min(R, 20)) return 'rot';
+    const small = b[2] - b[0] < 50 || b[3] - b[1] < 50, inside = x > b[0] && x < b[2] && y > b[1] && y < b[3];
+    if (small && inside) return 'move'; // sonst ließen sich kleine Elemente nur skalieren
     for (let i = 0; i < 8; i++) { if (small && i % 2) continue; const [u, v] = HANDLES[i]; if (Math.hypot(x - (b[0] + (b[2] - b[0]) * u), y - (b[1] + (b[3] - b[1]) * v)) < R) return i; }
-    return x > b[0] && x < b[2] && y > b[1] && y < b[3] ? 'move' : null;
+    return inside ? 'move' : null;
   }
   hoverCursor(x, y) {
     const h = this.handleAt(x, y); this.view.canvas.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h == null ? 'default' : ['nwse', 'ns', 'nesw', 'ew'][h % 4] + '-resize';
@@ -241,12 +256,12 @@ export class Tools {
   startSelect(e, x, y) {
     const h = this.handleAt(x, y, e.pointerType === 'touch'), { app } = this;
     if (h != null && !(e.shiftKey && h === 'move')) {
-      this.mode = { t: 'xf', id: e.pointerId, h, x, y, box: this.selBox(), M: I, els: app.store.selected(), dup: e.altKey }; return;
+      this.mode = { t: 'xf', id: e.pointerId, h, x, y, box: this.selBox(), M: I, els: app.store.selected(), dup: e.altKey && h === 'move', touch: e.pointerType === 'touch' }; return;
     }
     // Direkt auf einem Element ansetzen und ziehen verschiebt es sofort
     if (!e.shiftKey && app.prefs.selMode === 'rect') {
       const hit = this.topHit(x, y, 6);
-      if (hit) { app.store.select([hit.id]); this.mode = { t: 'xf', id: e.pointerId, h: 'move', x, y, box: this.selBox(), M: I, els: [hit], fresh: true }; return; }
+      if (hit) { app.store.select([hit.id]); this.mode = { t: 'xf', id: e.pointerId, h: 'move', x, y, box: this.selBox(), M: I, els: [hit], fresh: true, dup: e.altKey }; return; }
     }
     this.mode = app.prefs.selMode === 'rect' ? { t: 'rect', id: e.pointerId, x0: x, y0: y, x1: x, y1: y, add: e.shiftKey } : { t: 'lasso', id: e.pointerId, pts: [x, y], add: e.shiftKey };
   }
@@ -276,7 +291,7 @@ export class Tools {
   }
   dragTransform(x, y, e) {
     const m = this.mode, b = m.box, z = this.view.cam.z; let M;
-    if (!m.on) { if (Math.hypot(x - m.x, y - m.y) < 4) return; m.on = true; this.view.hidden = m.dup ? null : new Set(m.els.map((q) => q.id)); this.view.redraw(); }
+    if (!m.on) { if (Math.hypot(x - m.x, y - m.y) < 4) return; m.on = true; }
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     if (m.h === 'move') { let dx = x - m.x, dy = y - m.y; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } M = translate(dx / z, dy / z); }
     else if (m.h === 'rot') {
@@ -294,16 +309,16 @@ export class Tools {
       m.label = kx === ky ? Math.round(kx * 100) + ' %' : `${Math.round(kx * 100)} × ${Math.round(ky * 100)} %`;
       M = scaling(kx, ky, ax, ay);
     }
-    m.M = M; this.view.live = { items: m.els.map((q) => [q, M]) }; this.view.request();
+    m.M = M; this.view.drag(m.els, M, m.dup);
   }
   endTransform(m) {
-    const { app, view } = this; view.live = null; view.hidden = null;
+    const { app, view } = this;
     if (!m.on) { // Tippen auf die Auswahl: anderes Element darunter wählen
-      if (!m.fresh && m.h === 'move') { const h = this.topHit(m.x, m.y, 6); app.store.select(h ? [h.id] : []); }
-      view.redraw(); return;
+      if (!m.fresh && m.h === 'move') { const h = this.topHit(m.x, m.y, m.touch ? 14 : 6); app.store.select(h ? [h.id] : []); }
+      return;
     }
     if (m.dup) app.duplicate(m.M); else app.store.transformSel(m.M);
-    view.redraw();
+    view.drag(null);
   }
   dbl(e) {
     const [x, y] = this.pos(e); if (this.tool !== 'auswahl') return;
@@ -336,7 +351,7 @@ export class Tools {
         x.restore();
       }
     }
-    const c = m?.t === 'erase' ? [m.cx ?? this.ptr.get(m.id)?.x, this.ptr.get(m.id)?.y] : this.cursor;
+    const c = m?.t === 'erase' ? [this.ptr.get(m.id)?.x, this.ptr.get(m.id)?.y] : this.cursor;
     if (this.tool === 'radierer' && c && c[0] != null && !this.space) both(() => { x.beginPath(); x.arc(c[0], c[1], P.eraserSize / 2, 0, 7); }, '#444');
   }
   tag(x, t) {

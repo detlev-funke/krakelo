@@ -1,7 +1,7 @@
 // Geometrie-Zwischenspeicher, Zeichnen, Treffertest und Begrenzungen aller Elementtypen.
-import { mul, inv, apply, scaleOf, emptyBox, addPt, union, grow, hits, boxOf, isEmpty, clipPoly, segDist, inPoly, clamp } from './geom.js';
+import { mul, inv, apply, scaleOf, emptyBox, addPt, union, grow, hits, boxOf, isEmpty, clipPoly, inPoly, clamp } from './geom.js';
 import { vectorize, sample } from './vectorize.js';
-import { brushOf, strokePolys, washPolys, stations, ribbon } from './brushes.js';
+import { brushOf, strokePolys, washPolys, washBand, bandOf, stampStations, ribbon } from './brushes.js';
 import { generate } from './generators.js';
 import { hexToRgb, rgba } from './color.js';
 
@@ -12,7 +12,7 @@ const keep = (map, obj, key, make, max = 5) => {
   if (v === undefined) { v = make(); if (m.size >= max) m.delete(m.keys().next().value); m.set(key, v); }
   return v;
 };
-export const strokeGeo = (el, fast) => (fast ? vectorize(el.p, el.l, el.g, true) : keep(geoCache, el.p, el.l + '|' + el.g, () => vectorize(el.p, el.l, el.g)));
+export const strokeGeo = (el) => keep(geoCache, el.p, el.l + '|' + el.g, () => vectorize(el.p, el.l, el.g));
 
 /** Pfad-Unterzüge als {curves,cum,press,closed} – für Pfade und Generatoren gleich. */
 export function subsOf(el) {
@@ -92,7 +92,7 @@ function spraySprite(hex) {
   let c = sprites.get(hex); if (c) return c;
   c = document.createElement('canvas'); c.width = c.height = 64;
   const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  for (const [t, a] of [[0, 0.34], [0.3, 0.2], [0.6, 0.07], [1, 0]]) g.addColorStop(t, rgba(hex, a));
+  for (const [t, a] of FALL) g.addColorStop(t, rgba(hex, a));
   x.fillStyle = g; x.fillRect(0, 0, 64, 64);
   if (sprites.size > 40) sprites.delete(sprites.keys().next().value);
   sprites.set(hex, c); return c;
@@ -102,11 +102,11 @@ const toPath = (polys) => { const P = new Path2D(); for (const p of polys) { P.m
 const tf = (polys, S, view) => polys.map((p) => { const o = new Array(p.length); for (let i = 0; i < p.length; i += 2) { o[i] = S[0] * p[i] + S[2] * p[i + 1] + S[4]; o[i + 1] = S[1] * p[i] + S[3] * p[i + 1] + S[5]; } return clipPoly(o, view); }).filter((p) => p.length > 5);
 
 const DEEP = 24000;
-let washA, washB;
+let washA;
 const scratch = (c, w, h) => { c ||= document.createElement('canvas'); if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); } return c; };
 
 /**
- * Zeichnet ein Element. S: lokale -> Gerätepixel. env: {w,h (Gerätepixel), assets, dark, fast}
+ * Zeichnet ein Element. S: lokale -> Gerätepixel. env: {w,h (Gerätepixel), assets, dark, grob (Kamera bewegt sich)}
  */
 export function drawEl(ctx, el, S0, env, alpha = 1) {
   const S = mul(S0, el.m), k = scaleOf(S);
@@ -128,53 +128,90 @@ export function drawEl(ctx, el, S0, env, alpha = 1) {
   }
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
 }
-const visLocal = (S, env, pad) => grow(boxOf(inv(S), [0, 0, env.w, env.h]), pad);
+const visLocal = (S, env, pad = 0) => grow(boxOf(inv(S), [-2, -2, env.w + 2, env.h + 2]), pad);
+/** Größte Streckung einer Matrix: maßgeblich für die Feinheit bei ungleich skalierten Elementen */
+const stretch = (m) => { const e = (m[0] + m[3]) / 2, f = (m[0] - m[3]) / 2, g = (m[1] + m[2]) / 2, h = (m[1] - m[2]) / 2; return Math.hypot(e, h) + Math.hypot(f, g); };
+/** Abtasttoleranz bei tiefem Zoom; nie feiner als die Rechengenauigkeit der Koordinaten */
+const deepTol = (K, lb) => Math.max(0.25 / K, Math.max(...lb.map(Math.abs)) * 4e-15);
+const SCREEN = (env) => grow([0, 0, env.w, env.h], 50);
+
+/** Körnung, die am Strich haftet: Musterursprung = Elementursprung, um ganze Kacheln verschoben (Rechengenauigkeit). */
+function grainMatrix(S, q, n) {
+  const A = [S[0] * q, S[1] * q, S[2] * q, S[3] * q], d = (A[0] * A[3] - A[1] * A[2]) * n || 1;
+  const u = Math.round((A[3] * S[4] - A[2] * S[5]) / d) * n, v = Math.round((A[0] * S[5] - A[1] * S[4]) / d) * n;
+  return new DOMMatrix([...A, S[4] - A[0] * u - A[2] * v, S[5] - A[1] * u - A[3] * v]);
+}
 
 function drawStroke(ctx, el, S, k, env, deep, sb, a) {
-  const br = brushOf(el.b), bucket = 2 ** Math.ceil(Math.log2(k)), hw = (el.s / 2) * br.max;
-  const geo = strokeGeo(el, env.fast);
-  const tol = (deep ? 0.25 / k : 0.2 / bucket), maxLen = br.flat ? Infinity : Math.max(el.s * 0.8, 3 / bucket);
-  const runs = () => sample(geo, tol, deep ? visLocal(S, env, hw * 1.4) : null, deep ? Math.max(maxLen, 30 / k) : maxLen);
-  const cached = (key, make) => (env.fast ? make() : keep(pathCache, el.p, [key, el.l, el.g, el.b, el.s, bucket].join('|'), make, 8));
+  const br = brushOf(el.b), K = stretch(S), bucket = 2 ** Math.ceil(Math.log2(K)), lb = localBox(el), geo = strokeGeo(el);
+  const tol = deep ? deepTol(K, lb) : 0.2 / bucket, rect = deep ? visLocal(S, env) : null, scale = br.id === 'ranke' ? 0.45 : 1;
+  const maxLen = br.flat ? Infinity : Math.max(el.s * 0.8, (deep ? 30 : 3) / (deep ? K : bucket));
+  const runs = (len = maxLen, band = bandOf(br, el.s, scale)) => sample(geo, tol, rect, len, deep ? band : null);
+  const cached = (key, make, b = bucket) => {
+    const name = (z) => [key, el.l, el.g, el.b, el.s, z].join('|');
+    // Während des Zoomens reicht ein Umriss der Nachbarstufe, der genaue folgt beim Stillstand
+    if (env.grob && b) { const m = pathCache.get(el.p); for (const z of [b, b / 2, b * 2, b / 4, b * 4]) { const v = m?.get(name(z)); if (v) return v; } }
+    return keep(pathCache, el.p, name(b), make, 8);
+  };
+  // Stempelorte hängen nie vom Zoom ab, sonst wandern Perlen und Blätter beim Verschieben
+  const places = () => cached('st', () => stampStations(br, el.s, sample(geo, Math.min(0.2, el.s * 0.02), null, el.s * 0.8)), 0);
   const mult = br.comp === 'multiply' && !env.dark;
-  if (br.kind === 'spray') {
-    const spr = spraySprite(el.c); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
-    const st = deep ? runs().flatMap((r) => stations(r, () => el.s * 0.16)) : cached('st', () => runs().flatMap((r) => stations(r, () => el.s * 0.16)));
-    for (const [x, y, p] of st) { const r = (el.s / 2) * br.w(p) * 1.45; ctx.globalAlpha = a * (0.35 + 0.65 * p); ctx.drawImage(spr, x - r, y - r, 2 * r, 2 * r); }
-    return;
-  }
-  if (br.kind === 'wash' && !deep) { drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult); return; }
+  if (br.kind === 'spray') { drawSpray(ctx, el, S, K, env, a, br, places()); return; }
+  if (br.kind === 'wash') { drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult, deep ? rect : null, K); return; }
   if (mult) ctx.globalCompositeOperation = 'multiply';
-  let path;
-  if (deep) { path = toPath(tf(strokePolys(br, el.s, runs(), tol), S, grow([0, 0, env.w, env.h], 50))); ctx.setTransform(1, 0, 0, 1, 0, 0); }
-  else { path = cached('p', () => toPath(strokePolys(br, el.s, runs(), tol))); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); }
-  ctx.globalAlpha = a * (br.alpha ?? 1) * (br.kind === 'wash' ? 0.5 : 1);
+  const st = br.kind === 'stamp' ? places() : null; let path;
+  if (deep) { path = toPath(tf(strokePolys(br, el.s, br.id === 'perlen' ? [] : runs(), tol, rect, st), S, SCREEN(env))); ctx.setTransform(1, 0, 0, 1, 0, 0); }
+  else { path = cached('p', () => toPath(strokePolys(br, el.s, runs(), tol, null, st))); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); }
+  ctx.globalAlpha = a * (br.alpha ?? 1);
   if (br.kind === 'grain') {
-    const pat = ctx.createPattern(grainTile(el.c, br.grain), 'repeat'), q = deep ? 1 : (env.dpr || 1) / bucket;
-    pat.setTransform(new DOMMatrix([q, 0, 0, q, 0, 0])); ctx.fillStyle = pat;
+    const pat = ctx.createPattern(grainTile(el.c, br.grain), 'repeat'), q = (env.dpr || 1) / bucket;
+    pat.setTransform(deep ? grainMatrix(S, q, 192) : new DOMMatrix([q, 0, 0, q, 0, 0])); ctx.fillStyle = pat;
   } else ctx.fillStyle = el.c;
   ctx.fill(path);
 }
 
+const FALL = [[0, 0.34], [0.3, 0.2], [0.6, 0.07], [1, 0]];
+const sprayAlpha = (t) => { if (t >= 1) return 0; let i = 0; while (t > FALL[i + 1][0]) i++; const [u, a] = FALL[i], [v, b] = FALL[i + 1]; return a + ((b - a) * (t - u)) / (v - u); };
+let fog;
+function drawSpray(ctx, el, S, K, env, a, br, st) {
+  const rOf = (p) => (el.s / 2) * br.w(p) * 1.45, v = visLocal(S, env);
+  if (rOf(1) * K < 2000) {
+    const spr = spraySprite(el.c); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
+    for (const [x, y, p] of st) { const r = rOf(p); if (x + r < v[0] || x - r > v[2] || y + r < v[1] || y - r > v[3]) continue; ctx.globalAlpha = a * (0.35 + 0.65 * p); ctx.drawImage(spr, x - r, y - r, 2 * r, 2 * r); }
+    return;
+  }
+  // Riesige Sprühpunkte sprengen die Rechengenauigkeit der Grafikkarte: Nebel grob ausrechnen und weich vergrößern
+  const n = 48; fog ||= document.createElement('canvas'); fog.width = fog.height = n;
+  const x = fog.getContext('2d'), d = x.createImageData(n, n), [R, G, B] = hexToRgb(el.c), I = inv(S);
+  const near = st.map(([X, Y, p]) => [X, Y, rOf(p), a * (0.35 + 0.65 * p)]).filter(([X, Y, r]) => X + r > v[0] && X - r < v[2] && Y + r > v[1] && Y - r < v[3]);
+  if (!near.length) return;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const [X, Y] = apply(I, ((i - 0.5) / (n - 2)) * env.w, ((j - 0.5) / (n - 2)) * env.h); let t = 1;
+    for (const [u, w, r, o] of near) { const q = Math.hypot(X - u, Y - w) / r; if (q < 1) t *= 1 - o * sprayAlpha(q); }
+    const o = (j * n + i) * 4; d.data[o] = R; d.data[o + 1] = G; d.data[o + 2] = B; d.data[o + 3] = 255 * (1 - t);
+  }
+  x.putImageData(d, 0, 0); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  ctx.drawImage(fog, 1, 1, n - 2, n - 2, 0, 0, env.w, env.h);
+}
+
 /** Aquarell: Lasurschichten mit ausgefranstem Rand, Pigmentsaum und Körnung. */
-function drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult) {
-  const x0 = Math.max(0, Math.floor(sb[0] - 2)), y0 = Math.max(0, Math.floor(sb[1] - 2));
-  const w = Math.min(env.w, Math.ceil(sb[2] + 2)) - x0, h = Math.min(env.h, Math.ceil(sb[3] + 2)) - y0;
+function drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult, rect, K) {
+  const q0 = env.clip || [0, 0, env.w, env.h], x0 = Math.max(q0[0], Math.floor(sb[0] - 2)), y0 = Math.max(q0[1], Math.floor(sb[1] - 2));
+  const w = Math.min(q0[2], Math.ceil(sb[2] + 2)) - x0, h = Math.min(q0[3], Math.ceil(sb[3] + 2)) - y0;
   if (w <= 0 || h <= 0) return;
-  const wet = el.w ?? 0.5, seed = (el.p[0] * 131 + el.p[1] * 717 + 1) | 0;
-  const paths = cached('w' + wet, () => {
-    const r = runs(), t = tol * 1.5, o = [];
-    for (let i = 0; i < 3; i++) o.push(toPath(washPolys(br, el.s, r, t, seed + i * 13, 0.1 + wet * 0.34, 1.08 - i * 0.1)));
-    o.push(toPath(washPolys(br, el.s, r, t, seed, 0.1 + wet * 0.34, 0.9)));
-    return o;
-  });
+  const wet = el.w ?? 0.5, amp = 0.1 + wet * 0.34, layers = [1.08, 0.98, 0.88, 0.9];
+  // Der Rand braucht Stützstellen passend zur Ausfransung, sonst wird er kantig
+  const len = (z) => Math.max(Math.min(el.s * 0.8, 0.5 * Math.sqrt(el.s / z)), 1.5 / z);
+  const make = (r, g) => washPolys(br, el.s, r, tol * 1.5, 0, amp, g, rect);
+  const paths = rect ? layers.map((g) => toPath(tf(make(runs(len(K), washBand(br, el.s, amp, g)), g), S, SCREEN(env))))
+    : cached('w' + wet, () => { const r = runs(len(0.2 / tol)); return layers.map((g) => toPath(make(r, g))); });
   washA = scratch(washA, w, h);
   const c = washA.getContext('2d');
   c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, w, h);
-  c.setTransform(S[0], S[1], S[2], S[3], S[4] - x0, S[5] - y0);
+  if (rect) c.setTransform(1, 0, 0, 1, -x0, -y0); else c.setTransform(S[0], S[1], S[2], S[3], S[4] - x0, S[5] - y0);
   let fill = el.c;
   if (el.c2) {
-    const n = el.p.length, g = c.createLinearGradient(el.p[0], el.p[1], el.p[n - 3] + 0.01, el.p[n - 2] + 0.01);
+    const n = el.p.length, T = (x, y) => (rect ? apply(S, x, y) : [x, y]), g = c.createLinearGradient(...T(el.p[0], el.p[1]), ...T(el.p[n - 3] + 0.01, el.p[n - 2] + 0.01));
     g.addColorStop(0, el.c2); g.addColorStop(0.75, el.c); fill = g;
   }
   c.fillStyle = fill;
@@ -205,23 +242,18 @@ function drawPath(ctx, el, S, k, env, deep) {
     if (el.k) { ctx.strokeStyle = el.k; ctx.lineWidth = Math.max(el.s, 0.35 / k); ctx.lineCap = ctx.lineJoin = 'round'; ctx.stroke(P); }
     return;
   }
-  const view = grow([0, 0, env.w, env.h], 50), rect = visLocal(S, env, el.s || 0), tol = 0.25 / k;
+  const view = SCREEN(env), rect = visLocal(S, env), tol = deepTol(stretch(S), localBox(el));
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (el.f) { ctx.fillStyle = el.f; ctx.fill(toPath(tf(subs.map((s) => flatFill(subGeo(s), tol, rect)), S, view)), 'evenodd'); }
   if (el.k) {
-    const h = () => Math.max(el.s, 0.35 / k) / 2, polys = [];
-    for (const s of subs) for (const r of sample(subGeo(s), tol, rect)) ribbon(r, h, h, tol, polys);
+    const w = Math.max(el.s, 0.35 / k) / 2, h = () => w, band = () => [w, w, w, w], polys = [];
+    for (const s of subs) for (const r of sample(subGeo(s), tol, rect, Infinity, band)) ribbon(r, h, h, tol, polys, rect);
     ctx.fillStyle = el.k; ctx.fill(toPath(tf(polys, S, view)));
   }
 }
-/** Geschlossener Umriss, außerhalb des Sichtfelds nur grob. */
+/** Geschlossener Umriss, außerhalb des Sichtfelds nur grob (aber lückenlos, sonst schneiden Sehnen durchs Bild). */
 export function flatFill(g, tol, rect) {
-  const o = [], c = g.curves;
-  for (let i = 0; i < c.length; i += 8) {
-    const r = sample({ curves: c.slice(i, i + 8), cum: [0, 1], press: HALF }, tol, rect);
-    o.push(c[i], c[i + 1]);
-    for (const q of r) for (let j = 0; j < q.length; j += 3) o.push(q[j], q[j + 1]);
-  }
+  const o = []; for (const q of sample(g, tol, rect, Infinity, null, true)) for (let j = 0; j < q.length; j += 3) o.push(q[j], q[j + 1]);
   return o;
 }
 function drawImg(ctx, el, S, env) {
@@ -249,67 +281,88 @@ export function probe(el, m, n = 40) {
   } else { const b = localBox(el); for (let i = 0; i <= 3; i++) for (let j = 0; j <= 3; j++) add(b[0] + ((b[2] - b[0]) * i) / 3, b[1] + ((b[3] - b[1]) * j) / 3); }
   return o;
 }
+/** Abstand (Welt) eines Punkts zur Strecke zwischen lokalen Punkten, abzüglich der halben Breite h (lokal) in dieser Richtung */
+function gap(M, x, y, ax, ay, bx, by, h) {
+  const [X, Y] = apply(M, ax, ay), [U, V] = apply(M, bx, by), dx = U - X, dy = V - Y, l = dx * dx + dy * dy;
+  const t = l ? clamp(((x - X) * dx + (y - Y) * dy) / l, 0, 1) : 0, ex = x - X - t * dx, ey = y - Y - t * dy, d = Math.hypot(ex, ey);
+  return d ? d - (h * Math.hypot(M[0] * ex + M[1] * ey, M[2] * ex + M[3] * ey)) / d : 0;
+}
 /** Trifft Punkt (Welt) mit Radius r das Element? */
-export function hitEl(el, x, y, r, m) {
-  const M = m ? mul(m, el.m) : el.m, k = scaleOf(M);
-  if (!k) return false;
-  if (el.t === 'g') return hits(boxOf(M, localBox(el)), [x - r, y - r, x + r, y + r]) && el.c.some((c) => hitEl(c, x, y, r, M));
-  const [lx, ly] = apply(inv(M), x, y), lr = r / k, b = localBox(el);
-  if (!hits(b, [lx - lr, ly - lr, lx + lr, ly + lr])) return false;
+export function hitEl(el, x, y, r, m, wide = 0.7) {
+  const M = m ? mul(m, el.m) : el.m;
+  if (!scaleOf(M)) return false;
+  // Der Kreis der Welt ist im Element bei freier Skalierung eine Ellipse: ihr Rahmen genügt zum Aussortieren
+  const c = boxOf(inv(M), [x - r, y - r, x + r, y + r]), b = localBox(el);
+  if (!hits(b, c)) return false;
+  if (el.t === 'g') return el.c.some((q) => hitEl(q, x, y, r, M));
+  const [lx, ly] = apply(inv(M), x, y);
   if (el.t === 'i' || el.t === 't') return true;
   if (el.t === 's') {
-    const hw = (el.s / 2) * brushOf(el.b).max * 0.7;
-    for (const run of sample(strokeGeo(el), Math.max(0.3, lr * 0.2))) {
-      if (run.length === 3 && Math.hypot(run[0] - lx, run[1] - ly) < lr + hw) return true;
-      for (let i = 3; i < run.length; i += 3) if (segDist(lx, ly, run[i - 3], run[i - 2], run[i], run[i + 1]) < lr + hw) return true;
-    }
+    const hw = (el.s / 2) * brushOf(el.b).max * wide;
+    for (const run of sample(strokeGeo(el), Math.max((c[2] - c[0]) * 0.05, hw * 0.05), grow(c, hw))) for (let i = 3; i < run.length; i += 3) if (gap(M, x, y, run[i - 3], run[i - 2], run[i], run[i + 1], hw) < r) return true;
     return false;
   }
   let inside = false;
   for (const s of subsOf(el)) {
-    const p = s.pts || (s.flat ||= flatFill(subGeo(s), Math.max(b[2] - b[0], b[3] - b[1]) / 800, null));
-    if (el.f && s.closed && inPoly(p, lx, ly)) inside = !inside;
-    const h = lr + (el.k ? el.s / 2 : 0);
-    for (let i = 2; i < p.length; i += 2) if (segDist(lx, ly, p[i - 2], p[i - 1], p[i], p[i + 1]) < h) return true;
+    const p = s.pts || (s.flat ||= flatFill(subGeo(s), Math.max(b[2] - b[0], b[3] - b[1]) / 800, null)), h = el.k ? el.s / 2 : 0;
+    if (el.f && inPoly(p, lx, ly)) inside = !inside;
+    for (let i = 2; i < p.length; i += 2) if (gap(M, x, y, p[i - 2], p[i - 1], p[i], p[i + 1], h) < r) return true;
+    if (s.closed && p.length > 4 && gap(M, x, y, p[p.length - 2], p[p.length - 1], p[0], p[1], h) < r) return true;
   }
   return inside;
 }
 
 // ---------- Radieren ----------
+/** Entfernt ganze Striche, auch einzeln aus Gruppen. Rückgabe wie eraseAt. */
+export function eraseWhole(el, x, y, r, m) {
+  if (!hitEl(el, x, y, r, m)) return el;
+  if (el.t !== 'g') return [];
+  const M = m ? mul(m, el.m) : el.m, c = el.c.flatMap((e) => eraseWhole(e, x, y, r, M));
+  return c.length ? [{ ...el, c }] : [];
+}
 /**
- * Schneidet aus einem Strich alles heraus, was im Kreis (Welt) um (x,y) liegt.
+ * Schneidet aus einem Strich alles heraus, was der Kreis (Welt) um (x,y) berührt.
  * Rückgabe: dasselbe Element (kein Treffer) oder Array der Reststücke.
  */
-export function eraseAt(el, x, y, r) {
+export function eraseAt(el, x, y, r, m) {
+  const M = m ? mul(m, el.m) : el.m;
   if (el.t === 'g') {
-    if (!hits(worldBox(el), [x - r, y - r, x + r, y + r])) return el;
-    const [lx, ly] = apply(inv(el.m), x, y), lr = r / (scaleOf(el.m) || 1); let ch = false; const c = [];
-    for (const e of el.c) { const q = eraseAt(e, lx, ly, lr); if (q === e) c.push(e); else { ch = true; c.push(...q); } }
+    if (!hits(boxOf(M, localBox(el)), [x - r, y - r, x + r, y + r])) return el;
+    let ch = false; const c = [];
+    for (const e of el.c) { const q = eraseAt(e, x, y, r, M); if (q === e) c.push(e); else { ch = true; c.push(...q); } }
     return ch ? (c.length ? [{ ...el, c }] : []) : el;
   }
-  if (el.t !== 's' || !hitEl(el, x, y, r)) return el;
-  const [cx, cy] = apply(inv(el.m), x, y), R = r / scaleOf(el.m);
+  if (el.t !== 's' || !hitEl(el, x, y, r, m, 1)) return el;
   let p = el.p, base = el;
-  if (el.l === 5) { // erkannte Form: erst in ihre sichtbare Kurve umwandeln
-    p = sample(strokeGeo(el), 0.3, null, 6).flat(); base = { ...el, l: 1, g: 0 };
-  }
-  const out = []; let cur = [];
-  const inC = (i) => Math.hypot(p[i] - cx, p[i + 1] - cy) < R;
-  const flush = () => { if (cur.length >= 6 || (cur.length && p.length === 3)) out.push(cur); cur = []; };
-  if (p.length === 3) return inC(0) || Math.hypot(p[0] - cx, p[1] - cy) < R + el.s / 2 ? [] : el;
-  let any = false;
+  // Geschnitten wird, was man sieht: geglättete Striche und Formen zuerst in ihre sichtbare Kurve umwandeln.
+  // Sonst träfe der Radierer die unsichtbaren Rohpunkte und die Reste sprängen beim erneuten Glätten.
+  if (el.l !== 0 && !(el.l === 1 && !el.g)) { p = keep(pathCache, el.p, 'sichtbar|' + el.l + '|' + el.g, () => sample(strokeGeo(el), 0.05, null, 4).flat().map((v) => Math.round(v * 1000) / 1000)); base = { ...el, l: 1, g: 0 }; }
+  const br = brushOf(el.b), half = (i, d) => (br.kind === 'stamp' ? 0.5 : br.w(p[i + 2], ...d)) * (el.s / 2);
+  // Berührt der Radierer wirklich Farbe? Bloßes Streifen der Kante zählt noch nicht.
+  let hit = p.length === 3 && gap(M, x, y, p[0], p[1], p[0], p[1], half(0, [1, 0])) < r;
+  for (let i = 3; i < p.length && !hit; i += 3) hit = gap(M, x, y, p[i - 3], p[i - 2], p[i], p[i + 1], 0.9 * half(i, dirAt(p, i))) < r;
+  if (!hit) return el; if (p.length === 3) return [];
+  // Schnittradius je Punkt = Radierer + halbe Strichbreite in Strichrichtung, damit die runden Enden nicht in die Lücke ragen
+  const hw = (i) => { const d = dirAt(p, i); return half(i, d) * Math.hypot(M[0] * d[0] + M[2] * d[1], M[1] * d[0] + M[3] * d[1]); };
+  const P = (i) => apply(M, p[i], p[i + 1]), inC = (i) => { const [X, Y] = P(i); return Math.hypot(X - x, Y - y) < r + hw(i); };
+  const out = []; let cur = [], any = false;
+  const flush = () => { if (cur.length >= 6) out.push(cur); cur = []; };
   if (!inC(0)) cur.push(p[0], p[1], p[2]); else any = true;
   for (let i = 3; i < p.length; i += 3) {
-    const ax = p[i - 3], ay = p[i - 2], dx = p[i] - ax, dy = p[i + 1] - ay;
-    const A = dx * dx + dy * dy, B = 2 * ((ax - cx) * dx + (ay - cy) * dy), C = (ax - cx) ** 2 + (ay - cy) ** 2 - R * R, D = B * B - 4 * A * C;
+    const [ax, ay] = P(i - 3), [bx, by] = P(i), dx = bx - ax, dy = by - ay, R = r + (hw(i - 3) + hw(i)) / 2;
+    const A = dx * dx + dy * dy, B = 2 * ((ax - x) * dx + (ay - y) * dy), C = (ax - x) ** 2 + (ay - y) ** 2 - R * R, D = B * B - 4 * A * C, was = inC(i - 3), is = inC(i);
+    const at = (t) => { const q = clamp(t, 0, 1), o = []; for (let j = 0; j < 3; j++) o.push(p[i - 3 + j] + (p[i + j] - p[i - 3 + j]) * q); return o; };
     if (A > 0 && D > 0) {
-      const q = Math.sqrt(D), t0 = (-B - q) / (2 * A), t1 = (-B + q) / (2 * A), at = (t) => [ax + dx * t, ay + dy * t, p[i - 1] + (p[i + 2] - p[i - 1]) * t];
-      if (t0 > 0 && t0 < 1) { cur.push(...at(t0)); flush(); any = true; }
-      if (t1 > 0 && t1 < 1) { flush(); cur.push(...at(t1)); any = true; }
+      const q = Math.sqrt(D), t0 = (-B - q) / (2 * A), t1 = (-B + q) / (2 * A);
+      if (!was && (is || (t0 > 0 && t1 < 1))) { cur.push(...at(t0)); flush(); any = true; }
+      if (!is && (was || (t0 > 0 && t1 < 1))) { flush(); cur.push(...at(t1)); any = true; }
     }
-    if (!inC(i)) cur.push(p[i], p[i + 1], p[i + 2]); else { flush(); any = true; }
+    if (!is) cur.push(p[i], p[i + 1], p[i + 2]); else { flush(); any = true; }
   }
   flush();
   if (!any) return el;
   return out.map((q, i) => ({ ...base, id: i ? el.id + 'x' + i + Math.random().toString(36).slice(2, 5) : el.id, p: q }));
+}
+function dirAt(p, i) {
+  const a = Math.max(0, i - 3), b = Math.min(p.length - 3, i + 3), x = p[b] - p[a], y = p[b + 1] - p[a + 1], l = Math.hypot(x, y) || 1; return [x / l, y / l];
 }

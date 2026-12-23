@@ -1,6 +1,8 @@
 // Kamera, Ebenen-Zusammensetzung und Bildaufbau.
-import { mul, apply, clamp, scaling, translate, boxOf, grow, isEmpty, hits, union } from './geom.js';
+import { mul, inv, clamp, boxOf, grow, isEmpty, hits, union } from './geom.js';
 import { drawEl, boxOfAll, worldBox } from './scene.js';
+import { brushOf } from './brushes.js';
+import { leaves } from './model.js';
 import { lum, rgba } from './color.js';
 
 export const ZMIN = 1e-7, ZMAX = 1e10;
@@ -55,22 +57,35 @@ function paperTile(dark) {
   x.putImageData(d, 0, 0); return (pt[dark] = c);
 }
 
+const isPlain = (l) => l.o >= 1 && blendOf(l.b) === 'source-over';
+const visible = (l) => l.v && l.o > 0 && l.items.length > 0;
+/** Mischt ein Element mit dem, was unter ihm liegt? Dann darf seine Ebene nicht vorab getrennt gerendert werden. */
+const mixes = new WeakMap();
+const mixing = (l) => {
+  if (blendOf(l.b) !== 'source-over') return true; if (!isPlain(l)) return false;
+  let v = mixes.get(l.items); if (v === undefined) { v = l.items.some((e) => { for (const [x] of leaves(e)) if (x.t === 's' && brushOf(x.b).comp) return true; return false; }); mixes.set(l.items, v); }
+  return v;
+};
+const clear = (c, q) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(q[0], q[1], q[2] - q[0], q[3] - q[1]); };
+const copy = (ctx, src, q) => { const w = q[2] - q[0], h = q[3] - q[1]; if (w > 0 && h > 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(src, q[0], q[1], w, h, q[0], q[1], w, h); } };
+/** Elemente einer Ebene. xf: {ids, M, dup} verschiebt Ausgewähltes an Ort und Stelle (beim Ziehen) */
+function drawItems(c, l, S, env, skip, xf) {
+  const put = (el, T) => { if (!env.clip || hits(boxOf(T, worldBox(el)), env.clip)) drawEl(c, el, T, env); }, X = xf && mul(S, xf.M);
+  for (const el of l.items) { if (skip?.has(el.id)) continue; put(el, xf && !xf.dup && xf.ids.has(el.id) ? X : S); }
+  if (xf?.dup) for (const el of l.items) if (xf.ids.has(el.id)) put(el, X);
+}
 /** Zeichnet Ebenen auf ctx. */
-export function drawLayers(ctx, layers, S, env, skip, tmp) {
+export function drawLayers(ctx, layers, S, env, skip, tmp, xf = null) {
   for (const l of layers) {
-    if (!l.v || !l.items.length || l.o <= 0) continue;
-    const plain = l.o >= 1 && blendOf(l.b) === 'source-over';
+    if (!visible(l)) continue;
+    const plain = isPlain(l);
     let c = ctx;
     if (!plain) {
       const t = tmp(); c = t.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
       if (env.clip) { const [x, y, X, Y] = env.clip; c.save(); c.beginPath(); c.rect(x, y, X - x, Y - y); c.clip(); }
       c.clearRect(0, 0, env.w, env.h);
     }
-    for (const el of l.items) {
-      if (skip?.has(el.id)) continue;
-      if (env.clip && !hits(boxOf(S, worldBox(el)), env.clip)) continue;
-      drawEl(c, el, S, env);
-    }
+    drawItems(c, l, S, env, skip, l.lock ? null : xf);
     if (!plain) {
       if (env.clip) c.restore();
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = l.o; ctx.globalCompositeOperation = blendOf(l.b);
@@ -84,21 +99,24 @@ export function drawLayers(ctx, layers, S, env, skip, tmp) {
 export class View extends EventTarget {
   constructor(canvas, app) {
     super(); this.canvas = canvas; this.app = app; this.ctx = canvas.getContext('2d', { alpha: false });
-    this.below = document.createElement('canvas'); this.above = document.createElement('canvas');
+    this.below = document.createElement('canvas'); this.extra = {};
     this.cam = { x: 0, y: 0, z: 1 }; this.live = null; this.hidden = null; this.overlay = null; this.W = this.H = 1; this.dpr = 1;
-    this.dirty = true; this.cost = 0; this.at = 0; this.moving = 0; this.raf = 0; this.clip = null;
-    new ResizeObserver(() => this.resize()).observe(canvas); this.resize();
+    this.dirty = true; this.cost = 0; this.at = 0; this.moving = 0; this.raf = 0; this.clip = null; this.xf = null;
+    // Größe ändern leert die Zeichenfläche: im selben Bild neu zeichnen, sonst blitzt es
+    new ResizeObserver(() => { if (this.resize()) this.frame(); }).observe(canvas); this.resize();
   }
   resize() {
-    const r = this.canvas.getBoundingClientRect(); if (!r.width) return;
+    const r = this.canvas.getBoundingClientRect(); if (!r.width) return false;
     this.W = r.width; this.H = r.height; this.left = r.left; this.top = r.top;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const w = Math.round(this.W * this.dpr), h = Math.round(this.H * this.dpr);
-    for (const c of [this.canvas, this.below, this.above]) { c.width = w; c.height = h; }
-    if (this.tmp) { this.tmp.width = w; this.tmp.height = h; }
-    this.redraw();
+    const w = Math.round(this.W * this.dpr), h = Math.round(this.H * this.dpr), same = this.canvas.width === w && this.canvas.height === h && this.below.width === w && this.below.height === h;
+    if (same) return false;
+    for (const c of [this.canvas, this.below]) { c.width = w; c.height = h; }
+    this.extra = {}; this.moving = 0; this.redraw(); return true;
   }
-  tmpCanvas = () => { if (!this.tmp) { this.tmp = document.createElement('canvas'); this.tmp.width = this.below.width; this.tmp.height = this.below.height; } return this.tmp; };
+  /** Zusätzliche Zeichenflächen entstehen erst bei Bedarf (Speicher auf Tablets) */
+  layerCanvas(k) { return (this.extra[k] ||= Object.assign(document.createElement('canvas'), { width: this.below.width, height: this.below.height })); }
+  tmpCanvas = () => this.layerCanvas('tmp');
   matrix(d = 1) { const { x, y, z } = this.cam; return [z * d, 0, 0, z * d, (this.W / 2 - x * z) * d, (this.H / 2 - y * z) * d]; }
   toWorld(sx, sy) { const { x, y, z } = this.cam; return [x + (sx - this.W / 2) / z, y + (sy - this.H / 2) / z]; }
   toScreen(x, y) { const c = this.cam; return [(x - c.x) * c.z + this.W / 2, (y - c.y) * c.z + this.H / 2]; }
@@ -131,49 +149,86 @@ export class View extends EventTarget {
     this.setCam({ x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, z: Math.min(Math.max(this.W - 2 * pad, 80) / w, Math.max(this.H - 2 * pad - 60, 80) / h) });
   }
   env(extra) { return { w: this.below.width, h: this.below.height, dpr: this.dpr, assets: (id) => this.app.image(id), dark: lum(this.app.store.doc.paper.c) < 0.4, ...extra }; }
+  /**
+   * Zwischenbilder: below = Papier und alles bis zur aktiven Ebene. own = aktive Ebene, falls sie Deckkraft oder Mischmodus hat.
+   * above = Ebenen darüber, sofern sie sich nicht mit dem Untergrund mischen. whole = fertiges Bild ohne Live-Strich, falls nötig.
+   */
   renderScene() {
-    const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip });
-    const i = store.layers.indexOf(store.layer), b = this.below.getContext('2d'), a = this.above.getContext('2d');
-    for (const c of [b, a]) { c.setTransform(1, 0, 0, 1, 0, 0); c.save(); if (this.clip) { const [x, y, X, Y] = this.clip; c.beginPath(); c.rect(x, y, X - x, Y - y); c.clip(); } }
-    drawPaper(b, store.doc.paper, this.cam, this.W, this.H, this.dpr);
-    drawLayers(b, store.layers.slice(0, i + 1), S, env, this.hidden, this.tmpCanvas);
-    a.clearRect(0, 0, env.w, env.h);
-    const top = store.layers.slice(i + 1); this.hasAbove = top.some((l) => l.v && l.items.length);
-    if (this.hasAbove) drawLayers(a, top, S, env, this.hidden, this.tmpCanvas);
-    b.restore(); a.restore();
+    const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip, grob: !!this.moving }), full = [0, 0, env.w, env.h], q = this.clip || full;
+    const i = store.layers.indexOf(store.layer), act = store.layer, top = store.layers.slice(i + 1).filter(visible), skip = this.hidden, xf = this.xf?.lift ? null : this.xf;
+    const hide = this.xf?.lift && !this.xf.dup ? new Set([...(skip || []), ...this.xf.ids]) : skip;
+    this.own = !isPlain(act) && act.v && act.o > 0; this.hasAbove = top.length > 0; this.pure = this.hasAbove && !top.some(mixing); this.split = this.own || (this.hasAbove && !this.pure);
+    const open = (cv) => { const c = cv.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.save(); if (this.clip) { c.beginPath(); c.rect(q[0], q[1], q[2] - q[0], q[3] - q[1]); c.clip(); } return c; };
+    const b = open(this.below); drawPaper(b, store.doc.paper, this.cam, this.W, this.H, this.dpr);
+    drawLayers(b, store.layers.slice(0, this.own ? i : i + 1), S, env, hide, this.tmpCanvas, xf); b.restore();
+    if (this.own) { const c = open(this.layerCanvas('own')); clear(c, q); drawItems(c, act, S, env, hide, act.lock ? null : xf); c.restore(); }
+    if (this.pure) { const c = open(this.layerCanvas('above')); clear(c, q); drawLayers(c, top, S, env, hide, this.tmpCanvas, xf); c.restore(); }
+    if (this.split) { const c = open(this.layerCanvas('whole')); copy(c, this.below, q); if (this.own) this.mixOwn(c, this.extra.own, q); this.putAbove(c, q, S, hide, xf); c.restore(); }
     if (!this.clip) this.cost = performance.now() - t;
     this.drawn = { ...this.cam }; this.dirty = false; this.clip = null; this.at = performance.now();
+  }
+  mixOwn(ctx, src, q) { const l = this.app.store.layer; ctx.globalAlpha = l.o; ctx.globalCompositeOperation = blendOf(l.b); copy(ctx, src, q); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
+  putAbove(ctx, q, S, skip = this.hidden, xf = null) {
+    if (this.pure) copy(ctx, this.extra.above, q);
+    else if (this.hasAbove) { const L = this.app.store.layers; drawLayers(ctx, L.slice(L.indexOf(this.app.store.layer) + 1), S, this.env({ clip: q }), skip, this.tmpCanvas, xf); }
   }
   /** Hängt neue Elemente direkt an den Zwischenspeicher an, statt alles neu zu zeichnen */
   append(items) {
     const l = this.app.store.layer;
-    if (this.dirty || !l.v || l.o < 1 || blendOf(l.b) !== 'source-over') { this.redraw(); return; }
+    if (this.dirty && !this.clip) { this.request(); return; }
+    if (this.dirty || this.split || !isPlain(l) || !l.v) { this.redrawBox(boxOfAll(items)); return; }
     const b = this.below.getContext('2d'), S = this.matrix(this.dpr), env = this.env();
     for (const el of items) drawEl(b, el, S, env);
     this.request();
   }
+  /** Beginnt, ändert oder beendet (null) das Ziehen ausgewählter Elemente. Exakt an Ort und Stelle; nur wenn das zu langsam ist, als angehobenes Bild. */
+  drag(els, M, dup = false) {
+    const box = (m) => boxOf(m, this.dragBox);
+    if (!els) { const d = this.xf; this.xf = null; clearTimeout(this.settleXf); if (d) { delete this.extra.lift; this.redraw(); } return; }
+    if (!this.xf) { this.dragBox = boxOfAll(els); this.xf = { ids: new Set(els.map((e) => e.id)), els, M, dup, lift: null }; this.redrawBox(this.dragBox); this.redrawBox(box(M)); return; }
+    const old = this.xf.M; this.xf.M = M;
+    if (this.xf.lift) { clearTimeout(this.settleXf); this.settleXf = setTimeout(() => { if (this.xf) { this.xf.lift = null; this.redraw(); } }, 160); this.request(); return; }
+    // Gemessen ist nur die Rechenzeit, das Füllen der Flächen kommt danach noch dazu
+    if (this.xfCost > 5 || this.xf.els.length > 200) { this.xf.lift = M; this.lift(M); this.redraw(); return; }
+    this.redrawBox(box(old)); this.redrawBox(box(M));
+  }
+  lift(M) {
+    const c = this.layerCanvas('lift').getContext('2d'), env = this.env(), S = mul(this.matrix(this.dpr), M); clear(c, [0, 0, env.w, env.h]);
+    for (const el of this.xf.els) drawEl(c, el, S, env);
+  }
   frame() {
     const { ctx } = this, now = performance.now(), d = this.dpr;
-    if (this.dirty && !(this.moving && this.cost > 14 && now - this.at < Math.min(600, this.cost * 5))) this.renderScene();
+    if (this.dirty && !(this.moving && this.cost > 5 && now - this.at < Math.min(600, this.cost * 20))) { this.renderScene(); if (this.xf && !this.xf.lift) this.xfCost = performance.now() - now; }
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-    const D = this.drawn, c = this.cam, same = !this.dirty || (D && D.x === c.x && D.y === c.y && D.z === c.z);
+    const D = this.drawn, c = this.cam, same = !this.dirty || (D && D.x === c.x && D.y === c.y && D.z === c.z), full = [0, 0, this.below.width, this.below.height];
     const put = (cv) => {
       if (same) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cv, 0, 0); return; }
       const s = c.z / D.z; ctx.setTransform(s, 0, 0, s, (((D.x - c.x) * c.z + this.W / 2) - (this.W / 2) * s) * d, (((D.y - c.y) * c.z + this.H / 2) - (this.H / 2) * s) * d);
       ctx.drawImage(cv, 0, 0);
     };
     if (!same) { ctx.fillStyle = this.app.store.doc.paper.c; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); this.request(); }
-    put(this.below);
-    if (this.live) {
-      const l = this.app.store.layer, S = this.matrix(d), env = this.env({ fast: this.live.fast });
-      const plain = l.o >= 1 && blendOf(l.b) === 'source-over', t = plain ? null : this.tmpCanvas(), x = plain ? ctx : t.getContext('2d');
-      if (t) { x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, t.width, t.height); }
-      for (const [el, M] of this.live.items) drawEl(x, el, M ? mul(S, M) : S, env);
-      if (t) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = l.o; ctx.globalCompositeOperation = blendOf(l.b); ctx.drawImage(t, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
-    }
-    if (this.hasAbove) put(this.above);
+    put(this.split ? this.extra.whole : this.below);
+    if (this.live) this.drawLive(ctx, full, same && !this.dirty);
+    if (this.pure && !this.split && !(this.live && same && !this.dirty)) put(this.extra.above);
+    if (this.xf?.lift && this.extra.lift) { const S = this.matrix(d), T = mul(mul(S, mul(this.xf.M, inv(this.xf.lift))), inv(S)); ctx.setTransform(...T); ctx.drawImage(this.extra.lift, 0, 0); }
     if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); ctx.save(); this.overlay(ctx); ctx.restore(); }
     this.dispatchEvent(new Event('frame'));
+  }
+  /** Live-Strich genau so, wie er nach dem Loslassen aussieht: in seiner Ebene, mit Deckkraft, Mischmodus und allem, was darüber liegt. */
+  drawLive(ctx, full, exact) {
+    const S = this.matrix(this.dpr), env = this.env(), items = this.live.items.map(([el, M]) => [el, M ? mul(S, M) : S]), l = this.app.store.layer;
+    const one = (c, e = env) => { for (const [el, T] of items) if (!e.clip || hits(boxOf(T, worldBox(el)), e.clip)) drawEl(c, el, T, e); };
+    const b = items.reduce((r, [el, T]) => union(r, boxOf(T, worldBox(el))), [Infinity, Infinity, -Infinity, -Infinity]);
+    const q = [Math.max(0, Math.floor(b[0]) - 3), Math.max(0, Math.floor(b[1]) - 3), Math.min(full[2], Math.ceil(b[2]) + 3), Math.min(full[3], Math.ceil(b[3]) + 3)];
+    if (isEmpty(q) || !exact) { if (!isEmpty(q)) one(ctx); if (exact && this.pure && !this.split) copy(ctx, this.extra.above, full); return; }
+    if (!this.split) { one(ctx); if (this.pure) copy(ctx, this.extra.above, full); return; }
+    ctx.save(); ctx.beginPath(); ctx.rect(q[0], q[1], q[2] - q[0], q[3] - q[1]); ctx.clip();
+    copy(ctx, this.below, q);
+    if (this.own) {
+      const t = this.tmpCanvas(), x = t.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(q[0], q[1], q[2] - q[0], q[3] - q[1]); x.clip();
+      x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; clear(x, q); copy(x, this.extra.own, q); one(x, { ...env, clip: q }); x.restore(); this.mixOwn(ctx, t, q);
+    } else if (l.v && l.o > 0) one(ctx, { ...env, clip: q });
+    this.putAbove(ctx, q, S); ctx.restore();
   }
 }
 

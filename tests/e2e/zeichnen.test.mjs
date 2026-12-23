@@ -1,0 +1,219 @@
+// Zeichnen, Gesten, Auswahl, Radieren, Ebenen und tiefer Zoom in der laufenden App.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mitApp } from './helfer.mjs';
+
+/** App mit Helfern in der Seite: zeig (Zeigerereignis), leer, strich, bild, diff (abweichende Pixel) */
+const mit = (f, o) => mitApp(async (a) => {
+  await a.app(() => {
+    const k = window.krakelo, V = k.view, S = k.store; document.body.classList.add('zen'); V.canvas.setPointerCapture = () => {}; V.overlay = null; let zeit = 1e6;
+    const w = window; w.K = k; w.V = V; w.S = S;
+    w.warte = (ms) => { zeit += ms; };
+    w.zeig = (typ, x, y, q = {}) => { const e = new PointerEvent('pointer' + typ, { pointerId: 9, pointerType: 'mouse', clientX: x, clientY: y, button: 0, buttons: 1, bubbles: true, cancelable: true, ...q }); Object.defineProperty(e, 'timeStamp', { value: (zeit += 8) }); V.canvas.dispatchEvent(e); };
+    w.zieh = (pts, q) => { zeig('down', ...pts[0], q); for (const p of pts.slice(1)) zeig('move', ...p, q); zeig('up', ...pts[pts.length - 1], q); };
+    w.weg = (x, y, X, Y, n = 20) => Array.from({ length: n + 1 }, (_, i) => [x + ((X - x) * i) / n, y + ((Y - y) * i) / n]);
+    w.strich = (id, p, q = {}) => ({ id, t: 's', m: [1, 0, 0, 1, 0, 0], p, b: 'fine', c: '#1f5ab0', s: 6, l: 'auto', g: 0.35, ...q });
+    w.linie = (x, y, X, Y, n = 40) => weg(x, y, X, Y, n).flatMap(([a, b]) => [a, b, 0.6]);
+    w.ebenen = (l, aktiv = 0) => { S.select([]); S.commit('Test', { layers: l.map((x, i) => ({ id: 'L' + i, n: 'E' + i, v: true, o: 1, lock: false, b: 'normal', items: [], ...x })) }); S.setActive('L' + aktiv); V.setCam({ x: 0, y: 0, z: 1 }, false); V.frame(); };
+    w.leer = (...items) => ebenen([{ items }]);
+    w.bild = () => { V.frame(); return V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height).data; };
+    w.voll = () => { V.redraw(); return bild(); };
+    w.diff = (a, b, t = 40) => { let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > t) n++; return n; };
+    w.farbe = (x, y) => { const d = V.dpr, q = V.ctx.getImageData(Math.round(x * d), Math.round(y * d), 1, 1).data; return [q[0], q[1], q[2]]; };
+    w.blau = (x, y) => { const [r, , b] = farbe(x, y); return b - r > 60; };
+    k.set('tool', 'stift'); k.set('brush', 'feder'); S.setPaper({ k: 'blank', c: '#ffffff' });
+  });
+  await f(a); assert.deepEqual(a.errors, []);
+}, o);
+
+describe('Zeichnen', { concurrency: 4 }, () => {
+  test('Live-Strich und Ergebnis sind gleich: alle Pinsel, Stufen, lange Striche', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { BRUSHES } = await import('/js/brushes.js'), out = {}, g = (t) => [640 + Math.cos(t * 9) * (120 + t * 150) + 3 * Math.sin(t * 190), 400 + Math.sin(t * 11) * (90 + t * 130)];
+      const lauf = (name, n) => { leer(); zeig('down', ...g(0)); for (let i = 1; i <= n; i++) zeig('move', ...g(i / n)); const a = bild(); zeig('up', ...g(1)); const b = bild(); out[name] = [diff(a, b), diff(b, voll())]; };
+      for (const b of BRUSHES) { K.set('brush', b.id); lauf(b.id, 120); }
+      K.set('brush', 'feder'); for (const l of ['auto', 0, 1, 2, 3, 4]) for (const s of [0, 1]) { K.set('level', l); K.set('smooth', s); lauf(`Stufe ${l}/${s}`, 1000); }
+      return out;
+    });
+    for (const [k, v] of Object.entries(r)) assert.deepEqual(v, [0, 0], k);
+  }));
+
+  test('Ebenen mit Deckkraft, Mischmodus und Ebenen darüber: nichts springt, die aktive Ebene ändert das Bild nicht', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const a = strich('a', linie(-300, -60, 300, 60), { b: 'marker', s: 60, c: '#2255dd' }), b = strich('b', linie(-300, 80, 300, -40), { b: 'marker', s: 60, c: '#22aa44' }), out = {};
+      K.set('brush', 'marker'); K.set('color', '#cc3322'); K.setSize(30);
+      for (const [m, o, m2, o2] of [['normal', 0.5], ['multiply', 1], ['screen', 0.7], ['normal', 1, 'normal', 1], ['normal', 1, 'multiply', 1], ['multiply', 0.6, 'multiply', 0.8], ['normal', 0.5, 'overlay', 0.8]]) {
+        const l = [{ b: m, o, items: [a] }]; if (m2) l.push({ b: m2, o: o2, items: [b] }); const n = [m, o, m2, o2].join(' ');
+        ebenen(l); const p = weg(400, 300, 900, 520); zeig('down', ...p[0]); for (const q of p) zeig('move', ...q); const x = bild(); zeig('up', ...p[20]); const y = bild(); out[n] = [diff(x, y), diff(y, voll())];
+        if (m2) { S.setActive('L1'); out[n + ' Wechsel'] = [diff(y, voll()), 0]; }
+      }
+      return out;
+    });
+    for (const [k, v] of Object.entries(r)) assert.deepEqual(v, [0, 0], k);
+  }));
+
+  test('Stift mit Druck, Handballen, Finger-Modi', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const n = () => S.layer.items.length, f = { pointerType: 'touch', pointerId: 3 }, s = { pointerType: 'pen', pointerId: 0 }, o = {};
+      K.set('finger', 'auto'); leer(); zieh(weg(200, 200, 400, 200), f); o.fingerMalt = n();
+      const p = weg(200, 300, 500, 300); zeig('down', 900, 700, f); // Handballen zuerst
+      zeig('down', ...p[0], { ...s, pressure: 0.1 }); p.forEach((q, i) => zeig('move', ...q, { ...s, pressure: 0.1 + i / 25 })); zeig('move', 905, 640, f); zeig('down', 910, 700, { ...f, pointerId: 4 }); const cam = { ...V.cam }; zeig('up', ...p[20], s); zeig('up', 905, 640, f); zeig('up', 910, 700, { ...f, pointerId: 4 });
+      o.stift = n(); const q = S.layer.items.at(-1).p; o.druck = q[2] < 0.25 && q.at(-1) > 0.7; o.still = cam.x === V.cam.x && cam.z === V.cam.z;
+      warte(1000); const x = V.cam.x; zieh(weg(200, 200, 300, 200), f); o.fingerSchiebt = n() === o.stift && Math.abs(V.cam.x - x + 100) < 1;
+      K.set('finger', 'ja'); warte(1000); zieh(weg(200, 500, 400, 500), f); o.ja = n(); K.set('finger', 'nein'); zieh(weg(200, 520, 400, 520), f); o.nein = n(); return o;
+    });
+    assert.deepEqual(r, { fingerMalt: 1, stift: 2, druck: true, still: true, fingerSchiebt: true, ja: 3, nein: 3 });
+  }));
+
+  test('Zwei-Finger-Zoom, Tippgesten, zweiter Finger beim Zeichnen und Radieren', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const o = {}, n = () => S.layer.items.length, F = (i) => ({ pointerType: 'touch', pointerId: i }); K.set('finger', 'ja');
+      leer(); zieh(weg(200, 200, 400, 200)); zieh(weg(200, 300, 400, 300));
+      const tipp = (k) => { warte(500); for (let i = 1; i <= k; i++) zeig('down', 300 + i * 60, 400, F(i)); for (let i = 1; i <= k; i++) zeig('up', 300 + i * 60, 400, F(i)); };
+      tipp(2); o.zurueck = n(); tipp(3); o.vor = n();
+      zeig('down', 500, 400, F(1)); zeig('down', 700, 400, F(2)); const w0 = V.toWorld(600, 400); for (let i = 1; i <= 20; i++) { zeig('move', 500 - i * 10, 400, F(1)); zeig('move', 700 + i * 10, 400, F(2)); } zeig('up', 300, 400, F(1)); zeig('up', 900, 400, F(2));
+      const w1 = V.toWorld(600, 400); o.zoom = V.cam.z > 2.5 && V.cam.z < 3.1; o.mitte = Math.hypot(w0[0] - w1[0], w0[1] - w1[1]) < 8; o.nachZoom = n();
+      V.setCam({ x: 0, y: 0, z: 1 }, false);
+      // Langer Fingerstrich geht durch einen zweiten Finger nicht verloren, ein kurzer Ansatz schon
+      zeig('down', 200, 600, F(1)); weg(200, 600, 700, 600, 80).forEach((p) => zeig('move', ...p, F(1))); zeig('down', 800, 300, F(2)); zeig('up', 700, 600, F(1)); warte(500); zeig('up', 800, 300, F(2)); o.lang = n();
+      // Rückgängig-Tippen mit Radierer: nimmt die letzte Handlung zurück, nicht das eigene Antippen
+      K.set('tool', 'radierer'); K.set('eraser', 'objekt'); leer(strich('u', linie(-300, 0, -100, 0))); S.add([strich('v', linie(-300, 100, -100, 100))]); warte(500);
+      zeig('down', 400, 400, F(1)); zeig('down', 500, 700, F(2)); zeig('up', 400, 400, F(1)); zeig('up', 500, 700, F(2)); o.radierTipp = S.layer.items.map((e) => e.id).join(); return o;
+    });
+    assert.deepEqual(r, { zurueck: 1, vor: 2, zoom: true, mitte: true, nachZoom: 2, lang: 3, radierTipp: 'u' });
+  }));
+
+  test('Halten rastet eine Form ein, Mausrad stört den laufenden Strich nicht', () => mit(async ({ app, page }) => {
+    await app(() => { leer(); K.set('level', 'auto'); K.set('brush', 'fine'); zeig('down', 740, 400); for (let i = 1; i <= 60; i++) zeig('move', 640 + 100 * Math.cos(i / 9.55) + (i % 2), 400 + 100 * Math.sin(i / 9.55)); V.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: 10, clientY: 10, cancelable: true })); });
+    await page.waitForTimeout(700);
+    const r = await app(async () => { const { strokeGeo } = await import('/js/scene.js'); zeig('move', 760, 420); zeig('up', 760, 420); const e = S.layer.items[0]; return [V.cam.z, e.l, strokeGeo(e).shape]; });
+    assert.deepEqual(r, [1, 5, 'Kreis']);
+  }));
+
+  test('Stufe und Glätte nachträglich auf Auswahl, Rohdaten bleiben', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { strokeGeo } = await import('/js/scene.js'), p = []; for (let i = 0; i < 200; i++) p.push(i * 2 - 200, 60 * Math.sin(i / 14) + 2 * Math.sin(i * 1.7), 0.5); leer(strich('a', p)); S.select(['a']); const n = {};
+      for (const l of [1, 2, 3, 4]) { S.setProps('Stufe', { l, g: 0.2 }); n[l] = strokeGeo(S.layer.items[0]).curves.length; const b = bild(); if (diff(b, voll())) n.rest = l; } if (!n.rest) n.rest = 0;
+      return { fallend: n[1] >= n[2] && n[2] >= n[3] && n[3] >= n[4] && n[4] < n[1], roh: S.layer.items[0].p === p, rest: n.rest };
+    });
+    assert.deepEqual(r, { fallend: true, roh: true, rest: 0 });
+  }));
+
+  test('Auswahl: Tippen, Lasso, Rahmen; Verschieben, Skalieren, Drehen, Alt-Ziehen, Gruppen', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { boxOfAll } = await import('/js/scene.js'), o = {}, ids = () => [...S.sel].join(), sel = () => S.selected(), box = () => boxOfAll(sel()).map(Math.round), reset = () => { leer(strich('a', linie(-200, -100, 0, 0)), strich('b', linie(100, -100, 200, 100)), strich('p', [-300, 200, 0.5])); K.set('tool', 'auswahl'); };
+      K.set('selMode', 'lasso'); reset(); zieh([[540, 350], [540, 350]]); o.tipp = ids(); zieh([[790, 400], [790, 400]], { shiftKey: true }); o.dazu = ids(); zieh([[1100, 700], [1100, 700]]); o.leer = ids();
+      zieh([[400, 270], [660, 270], [660, 420], [400, 420], [400, 275]]); o.lasso = ids();
+      K.set('selMode', 'rect'); S.select([]); zieh(weg(700, 250, 900, 560)); o.rahmen = ids();
+      reset(); S.select(['a']); let b = box(); zeig('down', 540, 350); weg(540, 350, 600, 390).forEach((q) => zeig('move', ...q)); const live = bild(); zeig('up', 600, 390); const fertig = bild(); o.ziehen = box().map((v, i) => v - b[i]).join(); o.ziehSprung = diff(live, fertig) + diff(fertig, voll());
+      const griff = (i, dx, dy, q) => { const s = K.tools.screenBox(), H = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1]][i], x = s[0] + (s[2] - s[0]) * H[0], y = s[1] + (s[3] - s[1]) * H[1]; zieh(weg(x, y, x + dx, y + dy), q); }, mass = () => { const c = box(); return [(c[2] - c[0]) / (b[2] - b[0]), (c[3] - c[1]) / (b[3] - b[1])]; };
+      reset(); S.select(['a']); b = box(); griff(4, 206, 106); o.prop = mass().map((v) => v.toFixed(1)).join();
+      reset(); S.select(['a']); griff(4, 206, 0, { shiftKey: true }); o.frei = mass().map((v) => v.toFixed(1)).join();
+      reset(); S.select(['a']); griff(3, -309, 0); o.spiegel = S.layer.items[0].m[0] < 0;
+      reset(); S.select(['a']); griff(4, 103, 53, { altKey: true }); o.altMitte = [S.layer.items.length, ...mass().map((v) => v.toFixed(1))].join();
+      reset(); S.select(['a']); { const s = K.tools.screenBox(), cx = (s[0] + s[2]) / 2, cy = (s[1] + s[3]) / 2; zieh([[cx, s[1] - 28], [cx + 60, cy - 60], [cx + 200, cy]]); } o.dreh = S.layer.items[0].m.slice(0, 4).map((v) => Math.round(v)).join();
+      reset(); S.select(['a']); zieh(weg(540, 350, 600, 390), { altKey: true }); o.altZiehen = [S.layer.items.length, sel().length, S.layer.items[0].m[4], sel()[0].m[4]].join();
+      reset(); zieh(weg(540, 350, 600, 390), { altKey: true }); o.altDirekt = S.layer.items.length;
+      reset(); S.select(['p']); zieh(weg(340, 600, 400, 640)); o.punkt = S.layer.items[2].m.map(Math.round).join();
+      reset(); S.select(['a', 'b']); const v = voll(); S.group(); o.gruppe = [S.layer.items.length, sel()[0].t, diff(v, bild())].join(); S.transformSel([0, 2, 1, 0, 5, 5]); const w = bild(); S.ungroup(); o.loesen = [S.layer.items.length, sel().length, diff(w, bild())].join(); return o;
+    });
+    assert.deepEqual(r, { tipp: 'a', dazu: 'a,b', leer: '', lasso: 'a', rahmen: 'b', ziehen: '60,40,60,40', ziehSprung: 0, prop: '2.0,2.0', frei: '2.0,1.0', spiegel: true, altMitte: '3,2.0,2.0', dreh: '0,1,-1,0', altZiehen: '4,1,0,60', altDirekt: 4, punkt: '1,0,0,1,60,40', gruppe: '2,g,0', loesen: '3,2,0' });
+  }));
+
+  test('Ziehen zeigt Elemente in ihrer Reihenfolge und Ebene, auch bei vielen Elementen am Ende richtig', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const viele = Array.from({ length: 260 }, (_, i) => strich('v' + i, linie(-400 + i * 3, -200, -380 + i * 3, 200, 6))), o = {}; K.set('tool', 'auswahl');
+      const zug = (n, s) => { S.select(s); const m = K.tools.screenBox(), x = (m[0] + m[2]) / 2, y = (m[1] + m[3]) / 2; zeig('down', x, y); weg(x, y, x + 80, y + 30).forEach((q) => { zeig('move', ...q); V.frame(); }); const a = bild(); zeig('up', x + 80, y + 30); const b = bild(); o[n] = [n === 'viele' ? 0 : diff(a, b), diff(b, voll())]; };
+      ebenen([{ o: 0.5, items: [strich('u', linie(-200, 0, 200, 0), { s: 60 })] }, { b: 'multiply', items: [strich('w', linie(0, -200, 0, 200), { s: 40, c: '#dd3311' }), strich('x', linie(-200, 60, 200, 60), { s: 30, c: '#33aa22' })] }], 1); zug('unten', ['u']); zug('mitte', ['w']); leer(...viele); zug('viele', viele.map((e) => e.id)); return o;
+    });
+    assert.deepEqual(r, { unten: [0, 0], mitte: [0, 0], viele: [0, 0] });
+  }));
+});
+
+describe('Radieren', { concurrency: 4 }, () => {
+  test('Teilweise: schneidet das Sichtbare, Reste springen nicht, keine Bildreste', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { BRUSHES } = await import('/js/brushes.js'), out = {}; K.set('tool', 'radierer'); K.set('eraser', 'teil');
+      const well = () => { const p = []; for (let i = 0; i <= 160; i++) p.push(i * 3 - 240, 70 * Math.sin(i / 14) + 2.5 * Math.sin(i * 1.9), 0.6); return p; };
+      const probe = (n, q, pts) => { leer(strich('a', well(), q)); const v = bild(); zieh(pts || weg(640, 200, 640, 600)); const b = bild(), W = V.canvas.width; let fern = 0, mitte = 0; for (let y = 0; y < V.canvas.height; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, d = Math.abs(b[i] - v[i]); if (Math.abs(x - 640) > 110 && d > 60) fern++; if (Math.abs(x - 640) < 9 && y > 150 && y < 650 && b[i] < 200) mitte++; } out[n] = { fern, mitte, rest: diff(b, voll()), n: S.layer.items.length }; };
+      for (const b of BRUSHES) if (b.kind !== 'stamp') probe(b.id, { b: b.id, s: b.kind === 'wash' || b.kind === 'spray' ? 20 : b.size }); for (const l of [0, 1, 2, 3, 4]) probe('Stufe ' + l, { l, g: 0.8 }); probe('breit', { s: 60 }); return out;
+    });
+    for (const [k, v] of Object.entries(r)) { assert.ok(v.fern < 100, `${k}: Rest springt (${v.fern} Pixel)`); assert.ok(v.mitte < 10, `${k}: ${v.mitte} Pixel in der Radierspur`); assert.deepEqual([v.rest, v.n], [0, 2], k); }
+  }));
+
+  test('In Gruppen, Ornamenten, gedreht, gespiegelt und verzerrt', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { mul, rotation, scaling } = await import('/js/geom.js'), out = {}; K.set('tool', 'radierer');
+      const M = { gedreht: rotation(0.7), gespiegelt: scaling(-1, 1), verzerrt: [4, 0, 0, 0.5, 0, 0], schraeg: mul(rotation(0.5), mul([3, 0, 0, 0.4, 0, 0], rotation(0.9))) };
+      const punkt = () => { let n = 0; for (let y = -6; y <= 6; y += 3) for (let x = -6; x <= 6; x += 3) if (blau(640 + x, 400 + y)) n++; return n; };
+      for (const [k, m] of Object.entries(M)) for (const gruppe of [false, true]) {
+        const a = strich('a', linie(-60, 0, 60, 0)), b = strich('b', linie(-60, 60, 60, 60)); a.m = b.m = gruppe ? [1, 0, 0, 1, 0, 0] : m; const G = { id: 'g', t: 'g', m, c: [a, b] };
+        K.set('eraser', 'teil'); leer(...(gruppe ? [G] : [a, b])); const vor = bild(); let da = punkt(); zieh([[640, 400], [641, 400]]); const c = bild(); out[k + gruppe] = [da > 0, punkt(), diff(c, voll())];
+        K.set('eraser', 'objekt'); leer(...(gruppe ? [G] : [a, b])); zieh([[640, 400], [641, 400]]); const e = S.layer.items; out[k + gruppe + ' ganz'] = [e.length === 1, gruppe ? e[0].c.length - 1 : 0, diff(bild(), voll())];
+      }
+      return out;
+    });
+    for (const [k, v] of Object.entries(r)) assert.deepEqual(v, [true, 0, 0], k);
+  }));
+});
+
+describe('Tiefer Zoom', { concurrency: 4 }, () => {
+  test('Alle Pinsel von 1e-5 bis 1e10: schnell, deckend, gleiches Bild beim Zeichnen', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { BRUSHES } = await import('/js/brushes.js'), { strokeGeo } = await import('/js/scene.js'), { sample } = await import('/js/vectorize.js'), fehler = [], p = [], ref = {};
+      for (let i = 0; i <= 160; i++) { const t = i / 160, a = t * 14; p.push(t * 150 + 22 * Math.cos(a), 26 * Math.sin(a) + t * 20, 0.6); }
+      for (const b of BRUSHES) {
+        for (const z of [1, 1e-5, 1e3, 1e9]) { leer(strich('a', p, { b: b.id, s: b.size, m: [1 / z, 0, 0, 1 / z, 3, 4] })); V.setCam({ x: 3, y: 4, z }, false); const c = bild(); if (z === 1) ref[b.id] = c; else if (diff(c, ref[b.id], 60) > 400) fehler.push(`${b.id}: bei ${z} gezeichnet sieht es anders aus (${diff(c, ref[b.id], 60)})`); }
+        const e = strich('a', p, { b: b.id, s: b.size }); leer(e); const g = sample(strokeGeo(e), 0.001)[0], i = Math.floor(g.length / 6) * 3;
+        for (const z of [50, 1e3, 1e5, 1e9, 1e10]) { V.setCam({ x: g[i], y: g[i + 1], z }, false); const t = performance.now(); const c = bild(), dt = performance.now() - t; if (dt > 900) fehler.push(`${b.id}: ${z} dauert ${Math.round(dt)} ms`); if (['fill', 'wash'].includes(b.kind) && c[(400 * V.canvas.width + 640) * 4] > 235) fehler.push(`${b.id}: Loch bei ${z}`); }
+      }
+      // Winzig gezeichnet und riesig betrachtet: Rechengenauigkeit darf die Abtastung nicht aufblähen
+      const e = strich('a', p, { b: 'kalli', s: 10, m: [1e5, 0, 0, 1e5, 0, 0] }); leer(e); const g = sample(strokeGeo(e), 0.001)[0]; V.setCam({ x: g[300] * 1e5, y: g[301] * 1e5, z: 1e10 }, false); const t = performance.now(); bild(); if (performance.now() - t > 900) fehler.push('Übertiefe'); return fehler;
+    });
+    assert.deepEqual(r, []);
+  }));
+
+  test('Perlen, Blätter und Aquarellrand wandern beim Verschieben nicht', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const out = {}, p = linie(-2000, 0, 2000, 30, 300);
+      for (const b of ['perlen', 'ranke', 'aqua', 'kreide', 'spray']) { leer(strich('a', p, { b, s: 12 })); const at = (x) => { V.setCam({ x, y: 0, z: 20 }, false); return bild(); }, a = at(0), c = at(10), W = V.canvas.width; let n = 0; for (let y = 0; y < 800; y += 2) for (let x = 0; x < W - 200; x += 2) if (Math.abs(a[(y * W + x + 200) * 4] - c[(y * W + x) * 4]) > 40) n++; out[b] = n; } return out;
+    });
+    for (const [k, n] of Object.entries(r)) assert.ok(n < 60, `${k}: ${n} Pixel gewandert`);
+  }));
+
+  test('Zeichnen, Treffen und Radieren bei extremem Zoom', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const out = {}; for (const z of [1e-6, 1e-3, 1e4, 1e9]) { leer(); V.setCam({ x: 12.5, y: -7.25, z }, false); K.set('tool', 'stift'); K.set('brush', 'fine'); zieh(weg(400, 300, 800, 500)); const n = [S.layer.items.length, blau(600, 400) || (bild(), blau(600, 400))]; K.set('tool', 'auswahl'); K.set('selMode', 'lasso'); zieh([[600, 400], [600, 400]]); n.push(S.sel.size); K.set('tool', 'radierer'); K.set('eraser', 'teil'); zieh([[600, 400], [601, 400]]); bild(); n.push(S.layer.items.length, blau(600, 400), blau(500, 350)); out[z] = n.join(); } return out;
+    });
+    for (const [z, v] of Object.entries(r)) assert.equal(v, '1,true,1,2,false,true', z);
+  }));
+
+  test('Gefüllte Pfade: am Bildrand abgeschnittene Kurven ziehen keine Sehnen durchs Bild', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { ellipseCurves } = await import('/js/vectorize.js'), q = ellipseCurves(0, 0, 100, 100), c = [q[0], q[1]]; for (let i = 0; i < q.length; i += 8) c.push(...q.slice(i + 2, i + 8));
+      leer({ id: 'k', t: 'p', m: [1, 0, 0, 1, 0, 0], subs: [{ c, z: true }], f: '#1f5ab0', k: null, s: 0 }); const out = [];
+      for (const z of [300, 3000, 1e6]) for (const w of z > 1e5 ? [Math.PI / 4, Math.PI * 1.25] : [0.2, 0.9, 2.2, 4.1]) { // die Bézierkurve trifft den Kreis nur dort genau
+        const h = 200 / z; for (const [s, soll] of [[-1, true], [1, false]]) { V.setCam({ x: Math.cos(w) * (100 + s * h), y: Math.sin(w) * (100 + s * h), z }, false); bild(); if (blau(640, 400) !== soll) out.push([z, w, s]); } } return out;
+    });
+    assert.deepEqual(r, []);
+  }));
+
+  test('Lange Airbrush-Striche werden nicht abgeschnitten, Aquarell nimmt nur Farbe auf, kein Kästchen', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const p = []; for (let i = 0; i <= 2000; i++) p.push(500 * Math.sin(i / 60), i * 0.3 - 300, 0.8); leer(strich('a', p, { b: 'spray', s: 3, l: 0, g: 0 })); bild(); const e = p.length - 3; const ende = farbe(640 + p[e], 400 + p[e + 1])[0] < 235;
+      S.setPaper({ k: 'kariert', c: '#ffffff' }); K.set('brush', 'aqua'); K.set('color', '#f7e017'); const c2 = []; leer(); for (let x = 600; x < 625; x++) { zeig('down', x, 407); c2.push(K.tools.mode.el.c2); K.tools.cancel(); zeig('up', x, 407); } leer(strich('b', linie(-100, 0, 100, 0), { s: 40 })); zeig('down', 640, 400); const nass = K.tools.mode.el.c2; K.tools.cancel(); return { ende, kaestchen: c2.filter(Boolean).length, nass: !!nass };
+    });
+    assert.deepEqual(r, { ende: true, kaestchen: 0, nass: true });
+  }));
+});
+
+describe('Leistung', () => {
+  test('2000 Striche: Ziehen und Zoomen bleiben bedienbar', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      let s = 7; const z = () => ((s = (s * 16807) % 2147483647) / 2147483647), it = Array.from({ length: 2000 }, (_, i) => { const p = []; let x = z() * 1200 - 600, y = z() * 700 - 350, a = z() * 6; for (let j = 0; j < 40; j++) { a += (z() - 0.5) * 0.9; x += Math.cos(a) * 4; y += Math.sin(a) * 4; p.push(x, y, 0.5); } return strich('s' + i, p, { b: 'feder', s: 4 }); });
+      leer(...it); bild(); const med = (f, n = 15) => { const t = []; for (let i = 0; i < n; i++) { const q = performance.now(); f(i); V.frame(); V.ctx.getImageData(0, 0, 1, 1); t.push(performance.now() - q); } return t.sort((a, b) => a - b)[n >> 1]; };
+      const o = { voll: med(() => V.redraw(), 5) }; K.set('tool', 'auswahl'); S.select(it.map((e) => e.id)); zeig('down', 640, 400); zeig('move', 650, 400); V.frame(); o.ziehen = med((i) => zeig('move', 650 + i * 3, 400)); zeig('up', 700, 400); V.frame(); o.zoomen = med(() => V.zoomAt(1.03)); return o;
+    });
+    console.log('Leistung (ms je Bild)', JSON.stringify(r)); assert.ok(r.ziehen < r.voll * 0.7, 'Ziehen darf nicht jedes Bild alles neu zeichnen'); assert.ok(r.zoomen < r.voll * 0.7, 'Zoomen');
+  }));
+});

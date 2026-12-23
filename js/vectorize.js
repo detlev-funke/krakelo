@@ -342,9 +342,9 @@ function squareUp(q) {
 }
 
 // ---------- Gesamtablauf ----------
-const PN = 128;
-function pressureTable(p) {
-  const r = resample(p, PN), t = new Float32Array(PN);
+/** Druckverlauf in gleichen Wegabständen; lange Striche bekommen mehr Stützstellen, sonst verwischt ihr Druck. */
+function pressureTable(p, len) {
+  const PN = clamp(Math.ceil(len / 5), 128, 2048), r = resample(p, PN), t = new Float32Array(PN);
   for (let i = 0; i < PN; i++) {
     let s = 0, w = 0;
     for (let j = -3; j <= 3; j++) { const k = clamp(i + j, 0, PN - 1), g = 4 - Math.abs(j); s += r[k * 3 + 2] * g; w += g; }
@@ -366,19 +366,19 @@ function finish(curves, press, extra) {
  * level: 'auto'|0..5, smooth: 0..1. Einheiten sind Bildschirmpixel zum Zeichenzeitpunkt,
  * dadurch passt sich die Toleranz automatisch an die Zoomstufe an.
  */
-export function vectorize(raw, level = 'auto', smooth = 0.35, fast = false) {
+export function vectorize(raw, level = 'auto', smooth = 0.35) {
   let p = dedupe(raw);
   if (p.length < 6) {
     const x = p[0] || 0, y = p[1] || 0;
-    return finish([x, y, x, y, x, y, x, y], new Float32Array(PN).fill(p[2] ?? 0.5), { dot: true });
+    return finish([x, y, x, y, x, y, x, y], new Float32Array(2).fill(p[2] ?? 0.5), { dot: true });
   }
-  const press = pressureTable(p);
+  const len = lengthOf(p), press = pressureTable(p, len);
   if (level === 0 && smooth <= 0.001) return finish(lineCurves(p, 3), press);
   if (level === 5) {
     const s = recognizeShape(p);
     if (s) return finish(s.curves, press, { closed: s.closed, shape: s.name });
   }
-  const len = lengthOf(p), box = emptyBox();
+  const box = emptyBox();
   for (let i = 0; i < p.length; i += 3) addPt(box, p[i], p[i + 1]);
   const ext = Math.hypot(box[2] - box[0], box[3] - box[1]);
   let tol;
@@ -402,26 +402,37 @@ export function vectorize(raw, level = 'auto', smooth = 0.35, fast = false) {
       if (m > 1) gauss(q, cs[k], cs[k + 1], Math.min(sigma, m / 5 + 0.3), s);
     }
   }
-  if (level === 0 || fast) return finish(lineCurves(s, 3), press);
+  if (level === 0) return finish(lineCurves(s, 3), press);
   return finish(fitCurves(s, cs, tol), press);
 }
 
 /**
  * Tastet Kurven mit Toleranz ab. Ergebnis: Läufe [x,y,druck,…]; ist rect gegeben,
  * wird nur der sichtbare Teil fein abgetastet (für beliebig tiefen Zoom).
+ * band(druckMin, druckMax, …Kontrollpunkte) nennt die halben Breiten beider Seiten [min,max,min,max]:
+ * dann wird nur dort verfeinert, wo ein Rand durchs Sichtfeld läuft. fill behält Verborgenes grob bei.
  */
-export function sample(g, tol, rect = null, maxLen = Infinity) {
-  const runs = [], { curves, cum, press } = g, total = cum[cum.length - 1] || 1;
+export function sample(g, tol, rect = null, maxLen = Infinity, band = null, fill = false) {
+  const runs = [], { curves, cum, press } = g, total = cum[cum.length - 1] || 1, last = press.length - 1;
   let run = null;
-  const pr = (f) => { const v = clamp(f, 0, 1) * (PN - 1), i = Math.min(PN - 2, v | 0); return press[i] + (press[i + 1] - press[i]) * (v - i); };
+  const pr = (f) => { const v = clamp(f, 0, 1) * last, i = Math.min(last - 1, v | 0); return press[i] + (press[i + 1] - press[i]) * (v - i); };
   const emit = (x, y, f) => { if (!run) runs.push((run = [])); run.push(x, y, pr(f)); };
   const rec = (x0, y0, x1, y1, x2, y2, x3, y3, f0, f1, d) => {
+    let ends = false;
     if (rect) {
-      if (Math.max(x0, x1, x2, x3) < rect[0] || Math.min(x0, x1, x2, x3) > rect[2] ||
-          Math.max(y0, y1, y2, y3) < rect[1] || Math.min(y0, y1, y2, y3) > rect[3]) { run = null; return; }
+      const bx0 = Math.min(x0, x1, x2, x3), bx1 = Math.max(x0, x1, x2, x3), by0 = Math.min(y0, y1, y2, y3), by1 = Math.max(y0, y1, y2, y3);
+      const ox = Math.max(0, bx0 - rect[2], rect[0] - bx1), oy = Math.max(0, by0 - rect[3], rect[1] - by1);
+      if (!band) { if (ox || oy) { if (fill) ends = true; else { run = null; return; } } } else {
+        let lo = pr(f0), hi = pr(f1); if (lo > hi) [lo, hi] = [hi, lo];
+        for (let i = Math.ceil(clamp(f0, 0, 1) * last); i <= f1 * last && i <= last; i++) { if (press[i] < lo) lo = press[i]; if (press[i] > hi) hi = press[i]; }
+        const near = Math.hypot(ox, oy), size = Math.hypot(bx1 - bx0, by1 - by0), b = band(lo, hi, x0, y0, x1, y1, x2, y2, x3, y3);
+        if (near > Math.max(b[1], b[3])) { run = null; return; }
+        const far = Math.hypot(Math.max(bx1 - rect[0], rect[2] - bx0), Math.max(by1 - rect[1], rect[3] - by0)) + size;
+        ends = !((b[0] <= far && b[1] >= near - size) || (b[2] <= far && b[3] >= near - size));
+      }
     }
     const dd = Math.max(Math.hypot(x0 - 2 * x1 + x2, y0 - 2 * y1 + y2), Math.hypot(x1 - 2 * x2 + x3, y1 - 2 * y2 + y3));
-    if (d > 40 || (dd * 0.75 <= tol && Math.hypot(x3 - x0, y3 - y0) <= maxLen)) {
+    if (ends || d > 40 || (dd * 0.75 <= tol && Math.hypot(x3 - x0, y3 - y0) <= maxLen)) {
       if (!run) emit(x0, y0, f0);
       emit(x3, y3, f1); return;
     }
