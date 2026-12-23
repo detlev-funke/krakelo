@@ -8,6 +8,7 @@ import { symmetry } from './generators.js';
 import { mixPigments, rgbToHex } from './color.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
+const RUHE = 8; // so weit (px) darf ein ruhender Finger zittern
 
 export class Tools {
   constructor(app) {
@@ -50,7 +51,7 @@ export class Tools {
     if (app.preview) { this.mode = { t: 'movegen', id: e.pointerId, x, y }; return; }
     if (tool === 'stift') this.startStroke(e, x, y);
     else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, key: 'e' + uid(), at: e.timeStamp }; this.erase(x, y, x, y); }
-    else if (tool === 'auswahl') this.startSelect(e, x, y);
+    else if (tool === 'auswahl') { this.startSelect(e, x, y); if (e.pointerType === 'touch') this.startPress(e, x, y); }
     else if (tool === 'pipette') { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); }
     else if (tool === 'symmetrie') { const [wx, wy] = view.toWorld(x, y); Object.assign(app.prefs.sym, { x: wx, y: wy }); app.save(); this.mode = { t: 'symc', id: e.pointerId }; view.request(); }
     else if (tool === 'text') { this.mode = { t: 'text', id: e.pointerId, x, y }; }
@@ -61,6 +62,7 @@ export class Tools {
     if (e.pointerType === 'pen') this.lastPen = e.timeStamp;
     if (!p) { if (this.tool === 'auswahl' && !m) this.hoverCursor(x, y); return; }
     const ox = p.x, oy = p.y; p.x = x; p.y = y;
+    if (Math.hypot(x - p.sx, y - p.sy) >= RUHE) clearTimeout(this.press);
     if (!m) return;
     if (m.t === 'pinch') { this.pinch(); return; }
     if (m.id !== e.pointerId) return;
@@ -89,6 +91,7 @@ export class Tools {
       return;
     }
     if (m.id !== e.pointerId) return;
+    clearTimeout(this.press);
     if (cancelled) { this.cancel(); return; }
     this.mode = null;
     if (m.t === 'pan') this.updateCursor();
@@ -110,7 +113,7 @@ export class Tools {
   }
   cancel() {
     const m = this.mode; this.mode = null; if (!m) return;
-    clearTimeout(this.hold);
+    clearTimeout(this.hold); clearTimeout(this.press);
     if (m.t === 'xf') this.view.drag(null);
     if (m.t === 'erase') this.app.store.key = null;
     this.view.live = null; this.app.dispatchEvent(new Event('live')); this.view.request();
@@ -253,6 +256,16 @@ export class Tools {
   hoverCursor(x, y) {
     const h = this.handleAt(x, y); this.view.canvas.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h == null ? 'default' : ['nwse', 'ns', 'nesw', 'ew'][h % 4] + '-resize';
   }
+  /** Langes, ruhiges Drücken mit dem Finger öffnet das Kontextmenü, wie der Rechtsklick */
+  startPress(e, x, y) {
+    const m = this.mode, { app, view } = this; clearTimeout(this.press);
+    this.press = setTimeout(() => {
+      if (this.mode !== m) return;
+      this.cancel(); navigator.vibrate?.(12);
+      if (!app.store.sel.size) { const q = this.topHit(x, y, 14); if (q) app.store.select([q.id]); } // Finger treffen ungenauer
+      app.dispatchEvent(new CustomEvent('menu', { detail: { x: e.clientX, y: e.clientY, world: view.toWorld(x, y) } }));
+    }, 500);
+  }
   startSelect(e, x, y) {
     const h = this.handleAt(x, y, e.pointerType === 'touch'), { app } = this;
     if (h != null && !(e.shiftKey && h === 'move')) {
@@ -261,7 +274,7 @@ export class Tools {
     // Direkt auf einem Element ansetzen und ziehen verschiebt es sofort
     if (!e.shiftKey && app.prefs.selMode === 'rect') {
       const hit = this.topHit(x, y, 6);
-      if (hit) { app.store.select([hit.id]); this.mode = { t: 'xf', id: e.pointerId, h: 'move', x, y, box: this.selBox(), M: I, els: [hit], fresh: true, dup: e.altKey }; return; }
+      if (hit) { app.store.select([hit.id]); this.mode = { t: 'xf', id: e.pointerId, h: 'move', x, y, box: this.selBox(), M: I, els: [hit], fresh: true, dup: e.altKey, touch: e.pointerType === 'touch' }; return; }
     }
     this.mode = app.prefs.selMode === 'rect' ? { t: 'rect', id: e.pointerId, x0: x, y0: y, x1: x, y1: y, add: e.shiftKey } : { t: 'lasso', id: e.pointerId, pts: [x, y], add: e.shiftKey };
   }
@@ -291,7 +304,7 @@ export class Tools {
   }
   dragTransform(x, y, e) {
     const m = this.mode, b = m.box, z = this.view.cam.z; let M;
-    if (!m.on) { if (Math.hypot(x - m.x, y - m.y) < 4) return; m.on = true; }
+    if (!m.on) { if (Math.hypot(x - m.x, y - m.y) < (m.touch ? RUHE : 4)) return; m.on = true; }
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     if (m.h === 'move') { let dx = x - m.x, dy = y - m.y; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } M = translate(dx / z, dy / z); }
     else if (m.h === 'rot') {

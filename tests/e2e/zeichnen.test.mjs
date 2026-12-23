@@ -90,6 +90,25 @@ describe('Zeichnen', { concurrency: 4 }, () => {
     assert.deepEqual(r, [1, 5, 'Kreis']);
   }));
 
+  test('Langes Drücken mit dem Finger öffnet das Kontextmenü, stört aber keine andere Geste', () => mit(async ({ app, page }) => {
+    await app(() => { K.set('finger', 'ja'); window.menue = 0; K.addEventListener('menu', () => menue++); window.F = (i = 1) => ({ pointerType: 'touch', pointerId: i }); window.neu = () => leer(strich('a', linie(-200, 0, 200, 0))); });
+    // vor() beginnt eine Geste, nach() beendet sie nach 650 ms; Ergebnis: geöffnete Menüs und Zustand
+    const fall = async (vor, nach) => { await app(vor); await page.waitForTimeout(650); return app(nach); }, ende = () => { zeig('up', 640, 400, F()); const n = menue; menue = 0; return [n, [...S.sel].join(), S.layer.items[0].m[4], S.layer.items.length, K.tools.mode]; };
+    for (const art of ['lasso', 'rect']) {
+      await app((a) => { K.set('tool', 'auswahl'); K.set('selMode', a); }, art);
+      assert.deepEqual(await fall(() => { neu(); zeig('down', 640, 410, F()); zeig('move', 645, 412, F()); }, ende), [1, 'a', 0, 1, null], art + ': Element');
+      assert.equal(await page.locator('.menu').count(), 1, 'Menü bleibt nach dem Loslassen offen'); await page.keyboard.press('Escape');
+      assert.deepEqual(await fall(() => { neu(); S.select(['a']); zeig('down', 640, 400, F()); }, ende), [1, 'a', 0, 1, null], art + ': Auswahl');
+      assert.deepEqual(await fall(() => { neu(); zeig('down', 640, 650, F()); }, ende), [1, '', 0, 1, null], art + ': leeres Blatt');
+      assert.deepEqual(await fall(() => { neu(); S.select(['a']); zeig('down', 600, 400, F()); weg(600, 400, 640, 400).forEach((q) => zeig('move', ...q, F())); }, ende), [0, 'a', 40, 1, null], art + ': Ziehen');
+      assert.deepEqual(await fall(() => { neu(); zeig('down', 400, 300, F()); for (const q of [[900, 300], [900, 500], [400, 500], [400, 310]]) zeig('move', ...q, F()); if (K.prefs.selMode === 'rect') zeig('move', 900, 500, F()); }, () => { const q = K.prefs.selMode === 'rect' ? [900, 500] : [400, 310]; zeig('up', ...q, F()); const n = menue; menue = 0; return [n, [...S.sel].join()]; }), [0, 'a'], art + ': Umranden');
+      assert.equal(await fall(() => { neu(); zeig('down', 500, 600, F(1)); zeig('down', 700, 600, F(2)); }, () => { zeig('up', 500, 600, F(1)); zeig('up', 700, 600, F(2)); const n = menue; menue = 0; return n; }), 0, art + ': zwei Finger');
+      assert.equal(await fall(() => { neu(); zeig('down', 640, 650, F()); zeig('up', 640, 650, F()); }, () => menue), 0, art + ': Tippen');
+      assert.equal(await fall(() => { neu(); zeig('down', 640, 650); }, () => { zeig('up', 640, 650); return menue; }), 0, art + ': Maus');
+    }
+    assert.deepEqual(await fall(() => { neu(); K.set('tool', 'stift'); zeig('down', 640, 650, F()); }, ende).then((r) => [r[0], r[3]]), [0, 2], 'Zeichnen');
+  }));
+
   test('Stufe und Glätte nachträglich auf Auswahl, Rohdaten bleiben', () => mit(async ({ app }) => {
     const r = await app(async () => {
       const { strokeGeo } = await import('/js/scene.js'), p = []; for (let i = 0; i < 200; i++) p.push(i * 2 - 200, 60 * Math.sin(i / 14) + 2 * Math.sin(i * 1.7), 0.5); leer(strich('a', p)); S.select(['a']); const n = {};
