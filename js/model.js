@@ -1,6 +1,8 @@
 // Dokumentmodell: unveränderliche Elemente, dadurch sind Rückgängig und Zwischenspeicher trivial.
 // Elementtypen: s Strich · p Pfad · f Generator · i Bild · t Text · g Gruppe
-import { mul, uid, I } from './geom.js';
+import { mul, uid, I, hits, boxOf } from './geom.js';
+import { localBox } from './scene.js';
+import { brushOf } from './brushes.js';
 
 export const newLayer = (n = 'Ebene 1') => ({ id: uid(), n, v: true, o: 1, lock: false, b: 'normal', items: [] });
 export const newDoc = (name = 'Neues Gekrakel') => ({
@@ -20,6 +22,16 @@ export function* leaves(el, m = I) {
 }
 /** Tiefe Kopie mit neuen IDs (Geometrie wird geteilt). */
 export const reId = (el) => (el.t === 'g' ? { ...el, id: uid(), c: el.c.map(reId) } : { ...el, id: uid() });
+
+/**
+ * Sieht die Ebene als Gruppe mit gleicher Deckkraft genauso aus? Die Gruppe gibt ihre Deckkraft an jedes Element einzeln weiter:
+ * Das passt nur, wenn sich nichts überlappt (auch keine Tropfen beim Sprühen) und nichts mit dem Untergrund mischt.
+ */
+function foldable(l) {
+  if (l.o >= 1) return true; const B = [];
+  for (const e of l.items) for (const [x, m] of leaves(e)) { const b = x.t === 's' && brushOf(x.b); if (b.comp || b.kind === 'spray' || (x.t !== 's' && x.k && x.f)) return false; B.push(boxOf(m, localBox(x))); }
+  B.sort((a, b) => a[0] - b[0]); return !B.some((a, i) => { for (let j = i + 1; j < B.length && B[j][0] <= a[2]; j++) if (hits(a, B[j])) return true; return false; });
+}
 
 export class Store extends EventTarget {
   constructor(doc) { super(); this.load(doc); }
@@ -150,12 +162,21 @@ export class Store extends EventTarget {
     const i = this.layers.findIndex((l) => l.id === id), l = this.layers[i], n = { ...l, id: uid(), n: l.n + ' Kopie', items: l.items.map(reId) }, a = this.layers.slice();
     a.splice(i + 1, 0, n); this.commit('Ebene duplizieren', { layers: a }); this.setActive(n.id);
   }
+  /** Warum sich die Ebene nicht nach unten vereinen lässt, ohne dass sich das Bild ändert; '' wenn es geht */
+  mergeBlock(id) {
+    const i = this.layers.findIndex((l) => l.id === id), u = this.layers[i], d = this.layers[i - 1];
+    if (!u || !d) return 'Darunter ist keine Ebene.';
+    for (const [l, n] of [[u, 'Diese Ebene'], [d, 'Die Ebene darunter']]) if (l.lock) return n + ' ist gesperrt.'; else if (!l.v) return n + ' ist ausgeblendet. Blende sie zuerst ein.';
+    if (!u.items.length || !d.items.length) return '';
+    for (const [l, n] of [[u, 'dieser Ebene'], [d, 'der Ebene darunter']]) if (l.b !== 'normal') return `Vereinen würde das Bild ändern: Stelle das Mischen ${n} zuerst auf „Normal“.`; else if (!foldable(l)) return `Vereinen würde das Bild ändern: Stelle die Deckkraft ${n} zuerst auf 100 %.`;
+    return '';
+  }
   mergeDown(id) {
-    const i = this.layers.findIndex((l) => l.id === id); if (i < 1) return false;
-    const u = this.layers[i], d = this.layers[i - 1]; if (u.lock || d.lock) return false;
-    // Deckkraft der oberen Ebene bleibt als Gruppen-Deckkraft erhalten
-    const items = u.o < 1 && u.items.length ? [{ id: uid(), t: 'g', m: I, c: u.items, o: u.o }] : u.items;
-    const a = this.layers.slice(); a.splice(i - 1, 2, { ...d, items: d.items.concat(items) });
+    if (this.mergeBlock(id)) return false;
+    const i = this.layers.findIndex((l) => l.id === id), u = this.layers[i], d = this.layers[i - 1], a = this.layers.slice();
+    // Ist eine der Ebenen leer, bleibt die andere mit Deckkraft und Mischen, wie sie ist. Sonst wandert die Deckkraft in eine Gruppe.
+    const fold = (l) => (l.o < 1 ? [{ id: uid(), t: 'g', m: I, c: l.items, o: l.o }] : l.items), one = !u.items.length ? d : !d.items.length ? u : null;
+    a.splice(i - 1, 2, one ? { ...d, items: one.items, o: one.o, b: one.b } : { ...d, o: 1, items: [...fold(d), ...fold(u)] });
     this.commit('Nach unten vereinen', { layers: a }); this.setActive(d.id); return true;
   }
   setPaper(p, key) { this.commit('Papier', { paper: { ...this.doc.paper, ...p } }, key); }
