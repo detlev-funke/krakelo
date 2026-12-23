@@ -7,18 +7,25 @@ const base = {
   selMode: 'lasso', eraser: 'teil', eraserSize: 24, debug: true, lastDoc: null, keys: {}, recent: [],
   sym: { art: 'aus', n: 8, tiefe: 4, faktor: 0.72, dreh: 30, weite: 160, x: 0, y: 0 }, trainer: [], intro: false,
 };
+const lesen = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 const load = () => {
   try {
-    const p = JSON.parse(localStorage.getItem(KEY) || '{}');
+    const p = lesen();
     return { ...structuredClone(base), ...p, sizes: { ...base.sizes, ...p.sizes }, sym: { ...base.sym, ...p.sym } };
   } catch { return structuredClone(base); }
 };
-let timer;
+let timer, stand = {}; // stand: JSON je Einstellung beim letzten Abgleich mit dem Speicher
 export const app = new (class extends EventTarget {
   prefs = load(); store = null; view = null; assets = new Map(); preview = null; penSeen = false;
+  constructor() { super(); this.merken(); }
   set(k, v) { this.prefs[k] = v; this.save(); this.dispatchEvent(new CustomEvent('pref', { detail: k })); }
   save() { clearTimeout(timer); timer = setTimeout(() => this.flush(), 200); }
-  flush() { try { localStorage.setItem(KEY, JSON.stringify(this.prefs)); } catch { /* Speicher voll oder gesperrt */ } }
+  merken() { stand = Object.fromEntries(Object.entries(this.prefs).map(([k, v]) => [k, JSON.stringify(v)])); }
+  /** Schreibt nur, was dieser Tab geändert hat, damit er Änderungen aus anderen Tabs nicht zurückdreht */
+  flush() {
+    const p = lesen(); for (const [k, v] of Object.entries(this.prefs)) if (JSON.stringify(v) !== stand[k]) p[k] = v;
+    try { localStorage.setItem(KEY, JSON.stringify(p)); this.merken(); } catch { /* Speicher voll oder gesperrt */ }
+  }
   get size() { return this.prefs.sizes[this.prefs.brush]; }
   setSize(v) { this.prefs.sizes[this.prefs.brush] = v; this.save(); this.dispatchEvent(new CustomEvent('pref', { detail: 'size' })); }
   setColor(c) {
@@ -37,3 +44,9 @@ export const app = new (class extends EventTarget {
     const im = new Image(); im.src = this.store.doc.assets[id].src; await im.decode(); this.assets.set(id, im); return im;
   }
 })();
+// Tastenkürzel gelten sofort in allen offenen Tabs
+addEventListener('storage', (e) => {
+  if (e.key !== KEY || JSON.stringify(app.prefs.keys) !== stand.keys) return;
+  const keys = lesen().keys || {}, j = JSON.stringify(keys); if (j === stand.keys) return;
+  stand.keys = j; app.prefs.keys = keys; app.dispatchEvent(new CustomEvent('pref', { detail: 'keys' }));
+});
