@@ -166,6 +166,29 @@ describe('Oberfläche', { concurrency: 4 }, () => {
     await befehl(app, 'farbe'); await app(() => window.krakelo.cmd.setKeys('pipette', ['Alt+9'])); assert.match(await page.getAttribute('#panel .farbe button', 'title'), /9\)$/); assert.deepEqual(errors, []);
   }));
 
+  it('hidden versteckt jedes Bedienelement, und nur das', () => mitApp(async ({ page, app, draw, errors }) => {
+    const f = [], versteckt = {};
+    const check = async (wo) => {
+      const r = await app(() => {
+        const f = [], da = [], name = (e) => e.id || `${e.tagName.toLowerCase()}.${e.className}`;
+        for (const e of document.body.querySelectorAll('*:not(svg *, script, style, option)')) {
+          if (e.hidden) { da.push(name(e)); if (e.getClientRects().length) f.push(`${name(e)} ist trotz hidden sichtbar`); continue; }
+          const vor = getComputedStyle(e).display; e.setAttribute('hidden', ''); if (getComputedStyle(e).display !== 'none') f.push(`${name(e)} lässt sich nicht verstecken`);
+          e.removeAttribute('hidden'); if (getComputedStyle(e).display !== vor) f.push(`${name(e)} kommt nicht wieder`);
+        }
+        return [[...new Set(f)], da];
+      });
+      versteckt[wo] = r[1]; f.push(...r[0].map((x) => `${wo}: ${x}`));
+    };
+    await check('Blatt'); await draw((t) => [300 + t * 200, 300 + Math.sin(t * 6) * 30]);
+    for (const t of TAFELN) { await befehl(app, t); await check(t); await page.click('#panel header button'); }
+    await page.click('[aria-label=Menü]'); await check('Menü'); await page.keyboard.press('Escape');
+    for (const d of ['palette', 'galerie', 'teilen', 'einstellungen', 'fehlerbericht', 'umbenennen']) { await befehl(app, d); await page.waitForSelector('dialog[open]'); await check(d); await page.keyboard.press('Escape'); await page.waitForSelector('dialog', { state: 'detached' }); }
+    assert.deepEqual(f, []); assert.deepEqual(errors, []);
+    // Ausgeblendet ist nur, was es sein soll: ohne offene Tafel die Tafel, mit offener Tafel nichts
+    assert.deepEqual(versteckt.Blatt, ['panel']); for (const t of TAFELN) assert.deepEqual(versteckt[t], [], t);
+  }));
+
   it('Schrift hebt sich in beiden Themen ab', () => mitApp(async ({ app, set }) => {
     for (const theme of ['light', 'dark']) {
       await set({ theme }); const v = await app(() => Object.fromEntries(['panel', 'raise', 'soft', 'ink', 'muted', 'accent', 'on', 'red'].map((k) => [k, getComputedStyle(document.documentElement).getPropertyValue('--' + k).trim()])));

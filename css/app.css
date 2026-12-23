@@ -9,6 +9,7 @@
   --sh: 0 1px 2px rgb(0 0 0 / .4), 0 8px 26px rgb(0 0 0 / .4); color-scheme: dark;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--desk); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #blatt { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -55,7 +56,7 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 select, input[type=text], input[type=search], textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; min-height: 40px; font-size: 16px; } textarea { width: 100%; resize: vertical; -webkit-user-select: text; user-select: text; } input[type=text] { width: 100%; }
 
 /* Seitliche Tafel */
-#panel { position: fixed; z-index: 6; right: calc(10px + var(--sr)); top: calc(70px + var(--st)); width: 328px; max-height: calc(100dvh - 130px - var(--st) - var(--sb)); background: var(--panel); border-radius: var(--r); box-shadow: var(--sh); display: flex; flex-direction: column; } #panel[hidden] { display: none; } #panel:focus { outline: none; } #panel:focus-visible { outline: 2px solid var(--accent); }
+#panel { position: fixed; z-index: 6; right: calc(10px + var(--sr)); top: calc(70px + var(--st)); width: 328px; max-height: calc(100dvh - 130px - var(--st) - var(--sb)); background: var(--panel); border-radius: var(--r); box-shadow: var(--sh); display: flex; flex-direction: column; } #panel:focus { outline: none; } #panel:focus-visible { outline: 2px solid var(--accent); }
 #panel > header, .dlg > header { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 4px 16px; } h2 { font-size: 16px; margin: 0; } h3 { font-size: 13px; margin: 6px 0 0; color: var(--muted); font-weight: 600; }
 #panel > .body { padding: 4px 16px 16px; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overscroll-behavior: contain; }
 .dot { flex: none; } .note { color: var(--muted); font-size: 13px; margin: 0; } .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .row > .tb { flex: 1; } .muster { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .muster .tb, .row .tb { padding-inline: 5px; text-align: center; font-size: 14px; }
