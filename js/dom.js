@@ -13,7 +13,7 @@ export const fill = (e, ...kids) => { e.replaceChildren(); return add(e, kids); 
 const I = {
   stift: 'M4 20l1-4.5L16.2 4.3a1.8 1.8 0 012.6 0l.9.9a1.8 1.8 0 010 2.6L8.5 19 4 20zM14 6.5l3.5 3.5', radierer: 'M8.5 19.5l-4.3-4.3a1.7 1.7 0 010-2.4l8.6-8.6a1.7 1.7 0 012.4 0l4.6 4.6a1.7 1.7 0 010 2.4l-8.3 8.3zM8.5 8.5l7 7M8 20h12',
   auswahl: 'M12 4.5c5 0 8 2.3 8 5.3s-3.3 5.2-8 5.2c-1 0-2-.1-2.9-.3M5.5 13C4.5 12.1 4 11 4 9.8c0-2.5 2.4-4.6 6-5.1M7.3 13.2a1.9 1.9 0 100 3.8 1.9 1.9 0 000-3.8zM8 17c.3 1.5-.3 2.7-2 3.5', hand: 'M8 12V6.2a1.5 1.5 0 013 0V11V4.7a1.5 1.5 0 013 0V11V6.2a1.5 1.5 0 013 0V13v-3a1.5 1.5 0 013 0v5c0 3.5-2.5 6-6 6h-1.5c-2.2 0-3.5-1-4.7-2.7L4.3 13.8a1.5 1.5 0 012.4-1.8L8 13.5',
-  text: 'M5 7V5h14v2M12 5v14M9 19h6', bild: 'M4 5h16v14H4zM4 16l4.5-4.5 4 4 2.5-2.5 5 5M15.5 9.5h.01', ornament: 'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4M12 7.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9z',
+  text: 'M5 7V5h14v2M12 5v14M9 19h6', bild: 'M4 5h16v14H4zM4 16l4.5-4.5 4 4 2.5-2.5 5 5M15.5 9.5h.01', ornament: 'M12 10.2Q8.4 6.8 12 2.8Q15.6 6.8 12 10.2M13.6 11.1Q14.7 6.3 20 7.4Q18.3 12.5 13.6 11.1M13.6 12.9Q18.3 11.5 20 16.6Q14.7 17.7 13.6 12.9M12 13.8Q15.6 17.2 12 21.2Q8.4 17.2 12 13.8M10.4 12.9Q9.3 17.7 4 16.6Q5.7 11.5 10.4 12.9M10.4 11.1Q5.7 12.5 4 7.4Q9.3 6.3 10.4 11.1',
   teller: 'M12 4a9 8 0 100 16c1.5 0 2-.9 1.6-2-.5-1.5.4-2.5 2-2.5H18c2 0 3-1.5 3-3.5C21 7.5 17 4 12 4zM8 9.5h.01M12 8h.01M16 9.8h.01M7.5 13.5h.01', pipette: 'M13 7l4 4M4 20l1-3.5 8.5-8.5 2.5 2.5L7.5 19 4 20zM14.5 6.5l2-2a1.8 1.8 0 012.6 0l.4.4a1.8 1.8 0 010 2.6l-2 2',
   undo: 'M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-3', redo: 'M16 5l4 4-4 4M20 9H10a5.5 5.5 0 000 11h3', suche: 'M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM15.5 15.5L20 20', teilen: 'M12 15V3.5M8 7l4-3.5L16 7M6 11H5v9.5h14V11h-1', mehr: 'M5 12h.01M12 12h.01M19 12h.01',
   ebenen: 'M12 4l9 4.5-9 4.5-9-4.5zM3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5', auge: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.3a2.7 2.7 0 100 5.4 2.7 2.7 0 000-5.4z', augezu: 'M3 10c2 3 5 4.7 9 4.7s7-1.7 9-4.7M6 13.5L4.5 16M12 14.7V18M18 13.5l1.5 2.5',
@@ -24,24 +24,29 @@ const I = {
 };
 export function icon(n) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
-  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', I[n] || I.mehr); s.append(p); return s;
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic ic-' + n); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', I[n] || I.mehr); s.append(p); return s;
 }
 export const btn = (ic, label, onclick, extra = {}) => h('button', { type: 'button', 'aria-label': label, title: label, onclick, ...extra, class: 'ib ' + (extra.class || '') }, icon(ic));
 export const tbtn = (label, onclick, extra = {}) => h('button', { type: 'button', onclick, ...extra, class: 'tb ' + (extra.class || '') }, extra.icon ? icon(extra.icon) : null, h('span', {}, label));
 /** Regler mit Beschriftung und Wertanzeige */
-export function slider(label, { min, max, step = 1, value, fmt = (v) => v, on, log = false }) {
+export function slider(label, { min, max, step = 1, value, fmt = (v) => String(v).replace('.', ','), on, log = false }) {
   const to = (v) => (log ? (Math.log(v / min) / Math.log(max / min)) * 1000 : v), from = (v) => (log ? min * (max / min) ** (v / 1000) : +v);
   const out = h('output', {}, String(fmt(value))), i = h('input', { type: 'range', min: String(log ? 0 : min), max: String(log ? 1000 : max), step: String(log ? 1 : step), 'aria-label': label });
   i.value = String(to(value));
-  const paint = () => i.style.setProperty('--f', ((i.value - i.min) / (i.max - i.min)) * 100 + '%'); paint();
+  const paint = () => { i.style.setProperty('--f', ((i.value - i.min) / (i.max - i.min)) * 100 + '%'); i.setAttribute('aria-valuetext', out.textContent); }; paint();
   i.addEventListener('input', () => { let v = from(i.value); if (log) v = v < 10 ? Math.round(v * 10) / 10 : Math.round(v); out.textContent = String(fmt(v)); paint(); on(v); });
   const el = h('label', { class: 'sl' }, h('span', {}, label), out, i);
   el.set = (v) => { i.value = String(to(v)); out.textContent = String(fmt(v)); paint(); }; el.input = i; return el;
 }
 export const seg = (label, opts, value, on) => {
   const box = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label });
-  const set = (v) => { for (const b of box.children) b.setAttribute('aria-checked', String(b.dataset.v === String(v))); };
-  for (const [v, t] of opts) box.append(h('button', { type: 'button', role: 'radio', 'data-v': String(v), onclick: () => { set(v); on(v); } }, t)); set(value); box.set = set; return box;
+  const set = (v) => { for (const b of box.children) { const on = b.dataset.v === String(v); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; } };
+  for (const [v, t] of opts) box.append(h('button', { type: 'button', role: 'radio', 'data-v': String(v), onclick: () => { set(v); on(v); } }, t)); set(value); box.set = set;
+  box.addEventListener('keydown', (e) => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation();
+    const b = [...box.children], n = b[(b.indexOf(document.activeElement) + d + b.length) % b.length]; n.focus(); n.click();
+  });
+  return box;
 };
 export const toggle = (label, value, on, hint) => { const i = h('input', { type: 'checkbox', role: 'switch', onchange: () => on(i.checked) }); i.checked = !!value; return h('label', { class: 'tg' }, h('span', {}, label, hint ? h('small', {}, hint) : null), i); };
 export const select = (label, opts, value, on) => { const s = h('select', { 'aria-label': label, onchange: () => on(s.value) }, Object.entries(opts).map(([v, t]) => h('option', { value: v }, t))); s.value = value; return h('label', { class: 'fld' }, h('span', {}, label), s); };

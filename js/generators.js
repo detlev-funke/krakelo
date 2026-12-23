@@ -5,6 +5,7 @@ import { rng, translate, rotation, mirror, scaling, mul } from './geom.js';
 const MAX = 90000;
 const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 const R = (key, name, min, max, step, def) => ({ key, name, min, max, step, def });
+const baumTiefe = (k) => (k > 3 ? 7 : k > 2 ? 9 : 12);
 const S = (key, name, options, def) => ({ key, name, options, def });
 
 export const LSYS = {
@@ -21,6 +22,20 @@ export const LSYS = {
   eigen: { name: 'Eigene Regeln', axiom: 'F', rules: { F: 'F+F-F-F+F' }, angle: 90, depth: 3, max: 8 },
 };
 
+/** Umläufe des Rades um den Ring, bis sich die Linie schließt */
+export const umlaeufe = (q) => (q.r | 0) / gcd(q.R | 0, q.r | 0);
+const stift = (q, l) => (q.r | 0) * Math.max(0.01, q.d - l * q.versatz);
+/** Radmitte (cx,cy), Raddrehung w und Stiftpunkt (x,y) einer Lage l beim Winkel t – noch ohne die Lagendrehung rot */
+function rad(q, l, t) {
+  const b = q.r | 0, sg = q.art === 'aussen' ? 1 : -1, D = (q.R | 0) + sg * b, w = (t * D) / b, d = stift(q, l), cx = D * Math.cos(t), cy = D * Math.sin(t);
+  return { cx, cy, x: cx - sg * d * Math.cos(w), y: cy - d * Math.sin(w), w: sg > 0 ? w : -w, rot: (l * q.versatz * 2 * Math.PI) / (q.R | 0) };
+}
+/** Stand der Zahnräder am Ende der bisher gezeichneten Linie */
+export function spiroAt(q) {
+  const n = Math.max(1, q.lagen | 0), s = Math.max(0, Math.min(1, q.t)) * n, l = Math.min(n - 1, Math.max(0, Math.ceil(s - 1e-9) - 1));
+  return rad(q, l, Math.min(1, s - l) * umlaeufe(q) * 2 * Math.PI);
+}
+
 export const GENERATORS = [
   {
     id: 'spiro', name: 'Spirograph', params: [
@@ -28,26 +43,24 @@ export const GENERATORS = [
       R('R', 'Ring (Zähne)', 24, 150, 1, 96), R('r', 'Rad (Zähne)', 5, 120, 1, 52), R('d', 'Stiftloch', 0.05, 1.6, 0.01, 0.72),
       R('lagen', 'Lagen', 1, 12, 1, 1), R('versatz', 'Lagen-Versatz', 0, 0.2, 0.005, 0.06), R('t', 'Gezeichnet', 0, 1, 0.001, 1)],
     make(q) {
-      const out = [], n = Math.max(1, q.lagen | 0), a = q.R | 0, b = q.r | 0, turns = b / gcd(a, b), sg = q.art === 'aussen' ? 1 : -1;
+      const out = [], n = Math.max(1, q.lagen | 0), turns = umlaeufe(q), D = Math.abs((q.R | 0) + (q.art === 'aussen' ? 1 : -1) * (q.r | 0));
+      // Kleine Räder drehen sich oft je Umlauf: Punkte nach Radumdrehungen verteilen, sonst werden die Schlaufen eckig
+      const tot = Math.ceil(Math.min(MAX / n, turns * Math.max(90, (48 * D) / (q.r | 0))));
       for (let l = 0; l < n; l++) {
         const prog = Math.max(0, Math.min(1, q.t * n - l)); if (!prog) break;
-        const d = b * Math.max(0.01, q.d - l * q.versatz), D = a + sg * b, tot = Math.max(1, Math.min(30000 / n, Math.ceil(turns * 90)));
-        const pts = [], m = Math.max(1, Math.round(tot * prog)), rot = (l * q.versatz * 2 * Math.PI) / a;
-        for (let i = 0; i <= m; i++) {
-          const t = (i / tot) * turns * 2 * Math.PI, w = (t * D) / b;
-          const x = D * Math.cos(t) - sg * d * Math.cos(w), y = D * Math.sin(t) - d * Math.sin(w);
-          pts.push(x * Math.cos(rot) - y * Math.sin(rot), x * Math.sin(rot) + y * Math.cos(rot));
-        }
-        out.push({ pts, z: prog === 1 });
+        const pts = [], m = Math.max(1, Math.ceil(tot * prog - 1e-9)), z = prog > 1 - 1e-9;
+        for (let i = 0; i <= m; i++) { const p = rad(q, l, Math.min(prog, i / tot) * turns * 2 * Math.PI), c = Math.cos(p.rot), s = Math.sin(p.rot); pts.push(p.x * c - p.y * s, p.x * s + p.y * c); }
+        out.push({ pts, z });
       }
       return out;
     },
-    unit: (q) => (q.art === 'aussen' ? q.R + 2 * q.r : q.R),
+    // Ring und längster Ausschlag des Stifts: so bleibt auch ein übergroßes Rad im Rahmen
+    unit: (q) => (q.art === 'aussen' ? q.R + q.r + q.r * Math.max(1, q.d) : Math.max(q.R, Math.abs(q.R - q.r) + q.r * q.d)),
   },
   {
     id: 'lsys', name: 'L-System-Fraktal', params: [
       S('regel', 'Muster', Object.fromEntries(Object.entries(LSYS).map(([k, v]) => [k, v.name])), 'koch'),
-      R('tiefe', 'Tiefe', 0, 14, 1, 4), R('winkel', 'Winkel', 1, 180, 0.5, 60),
+      { ...R('tiefe', 'Tiefe', 0, 14, 1, 4), grenze: (q) => (LSYS[q.regel] || LSYS.koch).max }, R('winkel', 'Winkel', 1, 180, 0.5, 60),
       { key: 'axiom', name: 'Startwort', text: true, def: 'F', only: (q) => q.regel === 'eigen' },
       { key: 'regeln', name: 'Regeln', text: true, def: 'F=F+F-F-F+F', only: (q) => q.regel === 'eigen' }],
     preset(q, key) { if (key === 'regel') { q.tiefe = LSYS[q.regel].depth; q.winkel = LSYS[q.regel].angle; } },
@@ -81,7 +94,7 @@ export const GENERATORS = [
   },
   {
     id: 'baum', name: 'Fraktalbaum', params: [
-      R('tiefe', 'Tiefe', 1, 12, 1, 9), R('aeste', 'Äste', 2, 5, 1, 2), R('winkel', 'Spreizung', 5, 160, 1, 50),
+      { ...R('tiefe', 'Tiefe', 1, 12, 1, 9), grenze: (q) => baumTiefe(q.aeste | 0) }, { ...R('aeste', 'Äste', 2, 5, 1, 2), regelt: true }, R('winkel', 'Spreizung', 5, 160, 1, 50),
       R('faktor', 'Verkürzung', 0.4, 0.85, 0.01, 0.74), R('wild', 'Wildwuchs', 0, 1, 0.01, 0.25), R('seed', 'Variante', 1, 99, 1, 7)],
     make(q) {
       const out = [], r = rng(q.seed * 7919), k = q.aeste | 0;
@@ -92,7 +105,7 @@ export const GENERATORS = [
         if (d <= 1) return;
         for (let i = 0; i < k; i++) go(X, Y, a + ((i / (k - 1) - 0.5) * q.winkel * Math.PI) / 180 + (r() - 0.5) * q.wild * 0.9, l * q.faktor * (1 + (r() - 0.5) * q.wild * 0.5), d - 1);
       };
-      go(0, 0, -Math.PI / 2, 10, Math.min(q.tiefe, k > 3 ? 7 : k > 2 ? 9 : 12)); return out;
+      go(0, 0, -Math.PI / 2, 10, Math.min(q.tiefe, baumTiefe(k))); return out;
     },
   },
   {
@@ -172,32 +185,59 @@ export const GENERATORS = [
   },
   {
     id: 'fries', name: 'Fries / Bordüre', params: [
-      S('muster', 'Muster', { maeander: 'Mäander', welle: 'Laufender Hund', flecht: 'Flechtband', bogen: 'Bogenfries', zacken: 'Zackenband' }, 'maeander'),
+      S('muster', 'Muster', { maeander: 'Mäander', welle: 'Laufender Hund', flecht: 'Flechtband', bogen: 'Bogenfries', zacken: 'Zackenband', ranke: 'Blattranke' }, 'maeander'),
       R('n', 'Wiederholungen', 2, 40, 1, 8), R('hoehe', 'Höhe', 0.3, 2, 0.05, 1), S('lage', 'Verlauf', { gerade: 'gerade', kreis: 'im Kreis' }, 'gerade')],
     make(q) {
-      const H = q.hoehe, lines = [], n = q.n;
+      // Jede Wiederholung füllt eine Zelle der Breite 1 und Höhe 1 (oben 0, unten 1)
+      const H = q.hoehe, lines = [], n = q.n, rund = q.lage === 'kreis', { sin, cos, PI } = Math;
       const add = (pts, z = false) => lines.push({ pts, z });
-      const curve = (f, k = 24) => { const p = []; for (let i = 0; i <= k; i++) { const [x, y] = f(i / k); p.push(x, y); } return p; };
+      const curve = (f, k = 24) => { const p = []; for (let i = 0; i <= k; i++) p.push(...f(i / k)); return p; };
+      const kreis = (x, y, r) => { const p = []; for (let i = 0; i < 16; i++) p.push(x + r * cos((i / 8) * PI), y + r * sin((i / 8) * PI)); add(p, true); };
+      // Zwischenmotive an den Zellgrenzen: gerade nur innen, im Kreis auch über die Naht
+      const grenzen = Array.from({ length: rund ? n : n - 1 }, (_, i) => i + 1);
       if (q.muster === 'maeander') {
-        const hook = [0, 1, 0, 0, 0.8, 0, 0.8, 0.72, 0.27, 0.72, 0.27, 0.3, 0.53, 0.3, 0.53, 0.5];
-        for (let i = 0; i < n; i++) { add(hook.map((v, j) => (j % 2 ? v : v + i))); add([i, 1, i + 1, 1]); }
+        const zug = [0, 5, 0, 0, 5, 0, 5, 4, 2, 4, 2, 2, 3, 2, 3, 3, 4, 3, 4, 1, 1, 1, 1, 5], p = [];
+        for (let i = 0; i < n; i++) zug.forEach((v, j) => p.push(j % 2 ? v / 5 : i + v / 6));
+        p.push(n, 1); add(p);
       } else if (q.muster === 'zacken') {
-        for (let i = 0; i < n; i++) { add([i, 1, i + 0.5, 0, i + 1, 1]); add([i + 0.25, 1, i + 0.5, 0.5, i + 0.75, 1]); }
+        const zick = (y0, y1) => { const p = []; for (let i = 0; i < n; i++) p.push(i, y1, i + 0.5, y0); p.push(n, y1); add(p); };
+        zick(0, 0.82); zick(0.18, 1); for (let i = 0; i < n; i++) add([i + 0.28, 1, i + 0.5, 0.56, i + 0.72, 1], true);
+        for (const x of grenzen) add([x - 0.22, 0, x, 0.44, x + 0.22, 0], true);
       } else if (q.muster === 'welle') {
         for (let i = 0; i < n; i++) {
-          add(curve((t) => { const a = t * Math.PI * 3.2, r = 0.36 * (1 - t) + 0.03; return [i + 0.5 - Math.cos(a) * r, 0.42 - Math.sin(a) * r]; }, 40));
-          add(curve((t) => [i + 0.14 + t * 1.0, 0.42 + 0.9 * Math.sin((t * Math.PI) / 2) * (1 - t)], 24));
+          const x0 = i || rund ? i - 0.75 : 0;
+          const auf = curve((t) => { const u = 1 - t; return [u * u * u * x0 + 3 * u * u * t * (i + 0.02) + 3 * u * t * t * (i + 0.12) + t * t * t * (i + 0.56), u * u * u * 0.98 + 3 * u * u * t * 1.04 + 3 * u * t * t * 0.06 + t * t * t * 0.06]; });
+          const roll = curve((t) => { const a = -PI / 2 + t * PI * 3.1, r = 0.37 * (1 - t) ** 0.85 + 0.05; return [i + 0.56 + cos(a) * r, 0.48 + sin(a) * r]; }, 48);
+          add(auf.concat(roll));
         }
       } else if (q.muster === 'flecht') {
-        for (let s = 0; s < 3; s++) add(curve((t) => [t * n, 0.5 + 0.45 * Math.sin(t * n * Math.PI * 2 / 1.5 + (s * 2 * Math.PI) / 3)], n * 16));
+        // Zwei Stränge mit Breite; wo einer unten liegt, setzt er aus
+        const A = 0.36, B = 0.115, y = (x, s) => 0.5 + A * cos(PI * (x + s)), dy = (x, s) => -A * PI * sin(PI * (x + s));
+        for (const s of [0, 1]) for (const k of [-B, B]) {
+          let p = []; const m = n * 40;
+          for (let i = 0; i <= m; i++) {
+            const x = (i / m) * n, d = dy(x, s), l = Math.hypot(1, d), X = x - (k * d) / l, Y = y(x, s) + k / l;
+            const unten = (Math.floor(x) + s) % 2 === 0 && Math.abs(Y - y(X, 1 - s)) / Math.hypot(1, dy(X, 1 - s)) < B;
+            if (unten) { if (p.length > 2) add(p); p = []; } else p.push(X, Y);
+          }
+          if (p.length > 2) add(p);
+        }
+        for (const x of grenzen) kreis(x, 0.5, 0.08);
+      } else if (q.muster === 'ranke') {
+        add(curve((t) => [t * n, 0.5 + 0.3 * sin(t * n * 2 * PI)], n * 32));
+        const blatt = (x, y, a, l, w) => { const c = cos(a), d = sin(a), p = []; for (let i = 0; i < 24; i++) { const u = i < 12 ? i / 12 : (24 - i) / 12, v = (i < 12 ? 1 : -1) * w * sin(PI * u ** 0.75); p.push(x + c * u * l - d * v, y + d * u * l + c * v); } add(p, true); add([x, y, x + c * l * 0.72, y + d * l * 0.72]); };
+        for (let i = 0; i < n; i++) for (const [o, g] of [[0, 1], [0.5, -1]]) {
+          const x = i + o, y = 0.5; blatt(x + 0.03, y + g * 0.05, -g * 0.95, 0.4, 0.085); blatt(x + 0.13, y + g * 0.22, g * 1.9, 0.26, 0.06); kreis(x + 0.33, y + g * 0.02, 0.035);
+        }
       } else {
-        for (let i = 0; i < n; i++) for (const r of [0.5, 0.36, 0.2]) add(curve((t) => [i + 0.5 - Math.cos(t * Math.PI) * r, 1 - Math.sin(t * Math.PI) * r * 1.8]));
+        for (let i = 0; i < n; i++) { for (const r of [0.5, 0.39, 0.2]) add(curve((t) => [i + 0.5 - cos(t * PI) * r, 1 - sin(t * PI) * r * 1.9])); add([i + 0.5, 1, i + 0.5, 0.74]); }
+        for (const x of grenzen) { kreis(x, 0.17, 0.1); kreis(x, 0.17, 0.035); }
       }
-      for (const y of [-0.12, 1.12]) add(curve((t) => [t * n, y], n * 8));
+      for (const y of [-0.2, -0.12, 1.12, 1.2]) add(curve((t) => [t * n, y], n * 8));
       for (const l of lines) {
-        const o = [], p = l.pts;
+        const o = [], p = l.z ? l.pts.concat(l.pts[0], l.pts[1]) : l.pts;
         for (let i = 0; i < p.length; i += 2) {
-          const k = i ? (q.lage === 'kreis' ? 6 : 1) : 1;
+          const k = i ? (rund ? Math.ceil(Math.max(6, 90 / n)) : 1) : 1;
           for (let j = 1; j <= k; j++) {
             const x = i ? p[i - 2] + ((p[i] - p[i - 2]) * j) / k : p[0], y = i ? p[i - 1] + ((p[i + 1] - p[i - 1]) * j) / k : p[1];
             if (q.lage === 'kreis') { const a = (x / n) * 2 * Math.PI, r = n / (2 * Math.PI) + (0.5 - y) * H * Math.min(1, n / 5) + H * 0.3; o.push(r * Math.cos(a), r * Math.sin(a)); }

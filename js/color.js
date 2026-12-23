@@ -18,7 +18,7 @@ export function mixPigments(list) {
 }
 export const PIGMENTS = [
   ['Zitronengelb', '#f7e017'], ['Kadmiumgelb', '#f9a80c'], ['Zinnober', '#e6401f'], ['Karmin', '#b0123f'],
-  ['Magenta', '#c22a86'], ['Ultramarin', '#2338a8'], ['Coelinblau', '#1488c4'], ['Preußischblau', '#0c3a5c'],
+  ['Magenta', '#c22a86'], ['Ultramarin', '#2746b8'], ['Coelinblau', '#1488c4'], ['Preußischblau', '#0c3a5c'],
   ['Viridian', '#0b7d62'], ['Saftgrün', '#5b8a1d'], ['Ocker', '#c9892b'], ['Siena gebrannt', '#93421a'],
   ['Umbra', '#54371f'], ['Paynesgrau', '#303a46'],
 ];
