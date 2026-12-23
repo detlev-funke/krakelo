@@ -157,9 +157,11 @@ describe('Zeichnen', { concurrency: 4 }, () => {
     const r = await app(() => {
       const viele = Array.from({ length: 260 }, (_, i) => strich('v' + i, linie(-400 + i * 3, -200, -380 + i * 3, 200, 6))), o = {}; K.set('tool', 'auswahl');
       const zug = (n, s) => { S.select(s); const m = K.tools.screenBox(), x = (m[0] + m[2]) / 2, y = (m[1] + m[3]) / 2; zeig('down', x, y); weg(x, y, x + 80, y + 30).forEach((q) => { zeig('move', ...q); V.frame(); }); const a = bild(); zeig('up', x + 80, y + 30); const b = bild(); o[n] = [n === 'viele' ? 0 : diff(a, b), diff(b, voll())]; };
-      ebenen([{ o: 0.5, items: [strich('u', linie(-200, 0, 200, 0), { s: 60 })] }, { b: 'multiply', items: [strich('w', linie(0, -200, 0, 200), { s: 40, c: '#dd3311' }), strich('x', linie(-200, 60, 200, 60), { s: 30, c: '#33aa22' })] }], 1); zug('unten', ['u']); zug('mitte', ['w']); leer(...viele); zug('viele', viele.map((e) => e.id)); return o;
+      ebenen([{ o: 0.5, items: [strich('u', linie(-200, 0, 200, 0), { s: 60 })] }, { b: 'multiply', items: [strich('w', linie(0, -200, 0, 200), { s: 40, c: '#dd3311' }), strich('x', linie(-200, 60, 200, 60), { s: 30, c: '#33aa22' })] }], 1); zug('unten', ['u']); zug('mitte', ['w']);
+      // Ein einzelner Hänger beim Ziehen ändert die Darstellung nicht
+      const echt = V.renderScene; let n = 0; V.renderScene = function () { echt.call(this); if (++n === 2) { const t = performance.now(); while (performance.now() - t < 40); } }; zug('hänger', ['u']); V.renderScene = echt; leer(...viele); zug('viele', viele.map((e) => e.id)); return o;
     });
-    assert.deepEqual(r, { unten: [0, 0], mitte: [0, 0], viele: [0, 0] });
+    assert.deepEqual(r, { unten: [0, 0], mitte: [0, 0], hänger: [0, 0], viele: [0, 0] });
   }));
 });
 

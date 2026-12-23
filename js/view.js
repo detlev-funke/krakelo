@@ -185,11 +185,12 @@ export class View extends EventTarget {
   drag(els, M, dup = false) {
     const box = (m) => boxOf(m, this.dragBox);
     if (!els) { const d = this.xf; this.xf = null; clearTimeout(this.settleXf); if (d) { delete this.extra.lift; this.redraw(); } return; }
-    if (!this.xf) { this.dragBox = boxOfAll(els); this.xf = { ids: new Set(els.map((e) => e.id)), els, M, dup, lift: null }; this.redrawBox(this.dragBox); this.redrawBox(box(M)); return; }
+    if (!this.xf) { this.dragBox = boxOfAll(els); this.xf = { ids: new Set(els.map((e) => e.id)), els, M, dup, lift: null, slow: 0 }; this.redrawBox(this.dragBox); this.redrawBox(box(M)); return; }
     const old = this.xf.M; this.xf.M = M;
-    if (this.xf.lift) { clearTimeout(this.settleXf); this.settleXf = setTimeout(() => { if (this.xf) { this.xf.lift = null; this.redraw(); } }, 160); this.request(); return; }
-    // Gemessen ist nur die Rechenzeit, das Füllen der Flächen kommt danach noch dazu
-    if (this.xfCost > 5 || this.xf.els.length > 200) { this.xf.lift = M; this.lift(M); this.redraw(); return; }
+    const ruhe = () => { clearTimeout(this.settleXf); this.settleXf = setTimeout(() => { if (this.xf) { this.xf.lift = null; this.redraw(); } }, 160); };
+    if (this.xf.lift) { ruhe(); this.request(); return; }
+    // Erst anhaltend langsame Bilder zählen: ein einzelner Hänger darf Reihenfolge und Mischmodus nicht umwerfen
+    if (this.xf.slow >= 4 || this.xf.els.length > 200) { this.xf.lift = M; this.lift(M); ruhe(); this.redraw(); return; }
     this.redrawBox(box(old)); this.redrawBox(box(M));
   }
   lift(M) {
@@ -198,7 +199,7 @@ export class View extends EventTarget {
   }
   frame() {
     const { ctx } = this, now = performance.now(), d = this.dpr;
-    if (this.dirty && !(this.moving && this.cost > 5 && now - this.at < Math.min(600, this.cost * 20))) { this.renderScene(); if (this.xf && !this.xf.lift) this.xfCost = performance.now() - now; }
+    if (this.dirty && !(this.moving && this.cost > 5 && now - this.at < Math.min(600, this.cost * 20))) { this.renderScene(); if (this.xf && !this.xf.lift) this.xf.slow = performance.now() - now > 12 ? this.xf.slow + 1 : 0; }
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     const D = this.drawn, c = this.cam, same = !this.dirty || (D && D.x === c.x && D.y === c.y && D.z === c.z), full = [0, 0, this.below.width, this.below.height];
     const put = (cv) => {
