@@ -1,5 +1,5 @@
 // Speichern, Galerie, Export, Teilen, Zwischenablage, Bilder, Handschrift und Dialoge
-import test from 'node:test';
+import { test as einzeln, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { mitApp } from './helfer.mjs';
@@ -13,6 +13,8 @@ const start = (f, o) => mitApp(async (a) => {
   const file = async (tun) => { const w = a.page.waitForEvent('download'); await tun(); const d = await w; return { name: d.suggestedFilename(), text: await readFile(await d.path(), 'utf8') }; };
   await f({ ...a, toast, file, knopf: (n) => a.page.getByRole('button', { name: n, exact: true }) });
 }, o);
+/** Jeder Test hat seinen eigenen Browser; je zwei laufen nebeneinander */
+const reihe = [], test = (n, f) => reihe.push([n, f]);
 const neuLaden = async (page) => { await page.reload(); await page.waitForSelector('html[data-bereit]'); };
 
 test('Beim Wechseln geht nichts verloren, auch nicht bei Speicherfehlern', () => start(async ({ app }) => {
@@ -105,3 +107,59 @@ test('Teilen-Dialog mit Teilenmenü, das .krakelo nur als .txt annimmt', () => s
   await app(() => { window.nein = 'NotAllowedError'; }); await teilen.click(); await page.waitForSelector('text=Das Teilenmenü hat die Datei abgelehnt'); await app(() => { window.nein = ''; }); await page.getByRole('radio', { name: 'Krakelo-Datei' }).click(); await page.waitForSelector('text=/\\.krakelo · /'); await teilen.click(); await page.waitForFunction(() => !document.querySelector('dialog'));
   assert.deepEqual(await app(() => window.weg), ['Mein- Bild-1.krakelo.txt']);
 }));
+/** Testbild im Browser: Logo aus Kreis und Rechteck. Danach window.logo(w, typ) -> File */
+const logo = () => { window.logo = async (w = 200, typ = 'image/png', name = 'logo.png') => { const c = document.createElement('canvas'); c.width = w; c.height = w * 0.6; const x = c.getContext('2d'); x.scale(w / 200, w / 200); x.fillStyle = '#ffffff'; x.fillRect(0, 0, 200, 120); x.fillStyle = '#d23c32'; x.beginPath(); x.arc(55, 60, 38, 0, 7); x.fill(); x.fillStyle = '#1e3ca0'; x.fillRect(115, 25, 65, 70); return new File([await new Promise((r) => c.toBlob(r, typ))], name, { type: typ }); }; };
+const lagen = () => window.krakelo.store.layers.flatMap((l) => l.items).map((e) => [e.tx ?? e.t, Math.round(e.m[4]), Math.round(e.m[5])]);
+
+test('Zwischenablage: kopieren, versetzt einfügen, ausschneiden, duplizieren, auch in ein anderes Scribble', () => start(async ({ page, app, toast, errors }) => {
+  await app(() => { T('a'); T('b', 100); window.krakelo.set('tool', 'auswahl'); const S = window.krakelo.store; S.select([S.layers[0].items[0].id]); }); await page.keyboard.press('Control+c'); await page.waitForTimeout(100); await page.keyboard.press('Control+v'); await page.waitForFunction(() => texte().length === 3); await page.keyboard.press('Control+v'); await page.waitForFunction(() => texte().length === 4);
+  const l = await app(lagen); assert.deepEqual(l.map((x) => x[0]), ['a', 'b', 'a', 'a']); assert.equal(new Set(l.map(String)).size, 4, 'jede Kopie liegt woanders: ' + l); assert.equal(await app(() => new Set(window.krakelo.store.layers[0].items.map((e) => e.id)).size), 4);
+  await app(() => window.krakelo.run('duplizieren')); assert.equal((await app(() => texte())).length, 5); await app(() => window.krakelo.run('undo')); assert.equal((await app(() => texte())).length, 4);
+  await app(() => { const S = window.krakelo.store; S.select([S.layers[0].items[1].id]); }); await page.keyboard.press('Control+x'); await page.waitForFunction(() => !texte().includes('b')); await page.waitForTimeout(100); await page.keyboard.press('Control+v'); await page.waitForFunction(() => texte().includes('b'));
+  assert.deepEqual((await app(lagen)).find((x) => x[0] === 'b'), ['b', 100, 0], 'Ausgeschnittenes kommt an seine Stelle zurück');
+  await app(() => window.krakelo.newDoc()); await page.keyboard.press('Control+v'); await page.waitForFunction(() => texte().join() === 'b');
+  // Gesperrte Ebene: nichts verschwindet, nichts kommt dazu
+  await app(() => { const S = window.krakelo.store; S.patchLayer(S.layer.id, { lock: true }); }); await page.keyboard.press('Control+v'); await toast(/gesperrt/); assert.deepEqual(await app(() => texte()), ['b']); assert.deepEqual(errors, []);
+}, { context: { permissions: ['clipboard-read', 'clipboard-write'] } }));
+test('Bild und Text aus der Zwischenablage, Ablegen mehrerer Dateien, empfangene Dateien', () => start(async ({ page, app, base, toast }) => {
+  await app(logo); await app(async () => { const f = await window.logo(); await navigator.clipboard.write([new ClipboardItem({ 'image/png': f })]); }); await page.keyboard.press('Control+v'); await page.waitForFunction(() => window.krakelo.store.layers[0].items[0]?.t === 'i');
+  await app(() => navigator.clipboard.writeText('Zeile eins\r\nZeile zwei')); await page.keyboard.press('Control+v'); await page.waitForFunction(() => texte().includes('Zeile eins\nZeile zwei'));
+  // Dasselbe Bild in ein anderes Scribble kopieren: das Bild muss mitkommen
+  await app(() => { const S = window.krakelo.store; S.select([S.layers[0].items[0].id]); }); await page.keyboard.press('Control+c'); await page.waitForTimeout(100); await app(() => window.krakelo.newDoc()); await page.keyboard.press('Control+v'); await page.waitForFunction(() => { const d = window.krakelo.store, e = d.layers[0].items[0]; return e?.t === 'i' && d.doc.assets[e.a]?.src.startsWith('data:image/'); });
+  // Ablegen: gutes Bild, kaputtes Bild, Text und eine .krakelo-Datei mit zwei Scribbles zugleich
+  await app(async () => { await window.krakelo.newDoc(); const leer = (n) => ({ name: n, layers: [{ n: 'E', items: [{ t: 't', m: [1, 0, 0, 1, 0, 0], tx: n, c: '#000000', s: 20, f: 'sans' }] }] }), d = new DataTransfer(); d.items.add(await window.logo()); d.items.add(new File(['kein Bild'], 'kaputt.png', { type: 'image/png' })); d.items.add(new File(['Notiz'], 'n.txt', { type: 'text/plain' }));
+    const o = { bubbles: true, cancelable: true, dataTransfer: d, clientX: 300, clientY: 300 }; document.querySelector('canvas').dispatchEvent(new DragEvent('dragover', o)); window.drin = document.body.classList.contains('drop'); document.querySelector('canvas').dispatchEvent(new DragEvent('drop', o)); window.zwei = new File([JSON.stringify({ format: 'krakelo', version: 1, docs: [leer('eins'), leer('zwei')] })], 'zwei.krakelo'); });
+  await toast(/kaputt\.png/); await page.waitForFunction(() => { const t = window.krakelo.store.layers[0].items; return t.length === 2 && t[0].t === 'i' && t[1].tx === 'Notiz'; }); assert.deepEqual(await app(() => [window.drin, document.body.classList.contains('drop')]), [true, false]);
+  await app(async () => { const c = await caches.open('krakelo-geteilt'); await c.put('geteilt-1', new Response(window.zwei, { headers: { 'Content-Type': 'application/octet-stream', 'X-Name': encodeURIComponent('zwei ä.krakelo') } })); await window.krakelo.saveNow(); });
+  await page.goto(base + '?geteilt=1'); await page.waitForFunction(() => window.texte?.().join().match(/eins|zwei/)); assert.equal(await app(async () => (await (await caches.open('krakelo-geteilt')).keys()).length), 0); assert.equal(await app(() => location.search), '');
+}, { context: { permissions: ['clipboard-read', 'clipboard-write'] } }));
+test('Bild vektorisieren: Farbflächen und Linien, ersetzen (auch in Gruppe) und zusätzlich', () => start(async ({ page, app, knopf, errors }) => {
+  await app(logo); await app(async () => { const a = window.krakelo; await a.insertImage(await window.logo()); a.store.select([a.store.layers[0].items[0].id]); }); const rahmen = () => app(async () => { const { boxOfAll } = await import('./js/scene.js'); return boxOfAll(window.krakelo.store.layers[0].items.slice(-1)).map(Math.round); }), vor = await rahmen();
+  await app(() => window.krakelo.run('vektorisieren')); await page.waitForSelector('text=/3 Farbflächen/'); await knopf('Zusätzlich einfügen').click(); assert.deepEqual(await app(() => window.krakelo.store.layers[0].items.map((e) => e.t)), ['i', 'g']); (await rahmen()).forEach((v, i) => assert.ok(Math.abs(v - vor[i]) <= 2, 'liegt genau auf dem Bild'));
+  const farben = await app(() => { const l = []; (function f(e) { if (e.c?.map) e.c.forEach(f); else l.push(e.f); })(window.krakelo.store.layers[0].items[1]); return l; }); assert.deepEqual(farben.sort(), ['#1e3ca0', '#d23c32', '#ffffff']);
+  await app(() => { const a = window.krakelo; a.run('undo'); T('daneben', 500); a.store.select(a.store.layers[0].items.map((e) => e.id)); a.run('gruppieren'); a.run('vektorisieren'); }); await page.waitForSelector('text=/3 Farbflächen/'); await page.getByRole('radio', { name: 'Linien' }).click(); await page.waitForSelector('text=/einzeln bearbeitbar/'); await page.getByRole('radio', { name: 'Farbflächen' }).click(); await page.waitForSelector('text=/3 Farbflächen/'); await knopf('Bild ersetzen').click();
+  assert.deepEqual(await app(() => { const [g, ...r] = window.krakelo.store.layers[0].items; return [r.length, g.t, g.c.map((e) => e.t)]; }), [0, 'g', ['g', 't']]); await app(() => window.krakelo.run('undo')); assert.deepEqual(await app(() => window.krakelo.store.layers[0].items[0].c.map((e) => e.t)), ['i', 't']); assert.deepEqual(errors, []);
+}));
+test('Handschrift in Text: ersetzen, darunter einfügen, Zeichen anlernen', () => start(async ({ page, app, knopf, toast, errors }) => {
+  await app(async () => { const { glyphStrokes, GLYPHS } = await import('./js/recognize.js'), a = window.krakelo, el = []; let x = 0; for (const c of 'Hut') { const g = glyphStrokes(GLYPHS[c][0]).map((s) => s.map((v, i) => (i % 3 === 2 ? v : v * 8))), w = Math.max(...g.flatMap((s) => s.filter((_, i) => i % 3 === 0))); for (const s of g) el.push({ id: 's' + el.length, t: 's', m: [1, 0, 0, 1, x, 0], p: s, b: 'fine', c: '#1f2a6b', s: 3, l: 2, g: 0.2 }); x += w + 20; }
+    window.n = el.length; a.store.add(el); T('bleibt', 400); a.set('tool', 'auswahl'); a.store.select(a.store.layers[0].items.map((e) => e.id)); a.run('gruppieren'); });
+  const auf = async () => { await app(() => { const S = window.krakelo.store; S.select(S.layers[0].items.map((e) => e.id)); window.krakelo.run('transkribieren'); }); await page.waitForSelector('text=/Zeichen gelesen/'); return page.getByLabel('Erkannter Text').inputValue(); };
+  assert.equal(await auf(), 'Hut'); await knopf('Darunter einfügen').click(); assert.ok((await app(() => texte())).includes('Hut')); await app(() => window.krakelo.run('undo')); assert.equal(await auf(), 'Hut');
+  await page.getByLabel('Zeichen 1').fill('N'); assert.equal(await page.getByLabel('Erkannter Text').inputValue(), 'Nut'); await knopf('Korrigierte Zeichen merken').click(); await toast(/1 Zeichen gelernt/); assert.equal(await page.getByLabel('Erkannter Text').inputValue(), 'Nut', 'Gelerntes gilt sofort'); await knopf('Striche ersetzen').click();
+  const r = await app(() => { const l = []; for (const e of window.krakelo.store.layers[0].items) (function f(x) { if (x.t === 'g') x.c.forEach(f); else l.push(x.tx ?? x.t); })(e); return l.sort(); }); assert.deepEqual(r, ['Nut', 'bleibt'], 'Der Text in der Gruppe bleibt, die Striche sind weg'); await app(() => window.krakelo.run('undo'));
+  await app(() => window.krakelo.saveNow()); await neuLaden(page); assert.equal(await auf(), 'Nut', 'Gelerntes übersteht den Neustart'); await page.getByRole('button', { name: /Gelernte Zeichen vergessen/ }).click(); assert.equal(await page.getByLabel('Erkannter Text').inputValue(), 'Hut'); assert.deepEqual(errors, []);
+}));
+test('Texte setzen, ändern und leeren; Einstellungen', () => start(async ({ page, app, knopf, errors }) => {
+  await app(() => window.krakelo.set('tool', 'text')); await page.mouse.click(600, 400); const feld = page.getByLabel('Text', { exact: true }); await feld.fill('Erste Zeile\nzweite <b>'); await page.getByRole('radio', { name: 'Buch' }).click(); await feld.press('Control+Enter'); await page.waitForFunction(() => texte().join() === 'Erste Zeile\nzweite <b>'); assert.equal(await app(() => window.krakelo.store.layers[0].items[0].f), 'serif');
+  await page.mouse.dblclick(620, 405); await feld.waitFor(); assert.equal(await feld.inputValue(), 'Erste Zeile\nzweite <b>'); await feld.fill('neu'); await knopf('Übernehmen').click(); await page.waitForFunction(() => texte().join() === 'neu');
+  await page.mouse.dblclick(615, 400); await feld.fill('  '); await knopf('Übernehmen').click(); await page.waitForFunction(() => texte().length === 0); await app(() => window.krakelo.run('undo')); assert.deepEqual(await app(() => texte()), ['neu']);
+  await app(() => window.krakelo.run('einstellungen')); await page.waitForSelector('dialog[open]'); await page.getByLabel('Aussehen').selectOption({ label: 'Dunkel' }); await app(() => window.krakelo.saveNow()); await neuLaden(page); assert.equal(await app(() => window.krakelo.prefs.theme), 'dark'); assert.deepEqual(errors, []);
+}));
+test('Fehlerbericht: Video spielt, keine Zeichnungsinhalte ohne Zustimmung', () => start(async ({ page, app, draw, knopf, errors }) => {
+  await app(() => { T('GEHEIM'); window.krakelo.renameDoc('STRENGVERTRAULICH'); }); for (let i = 0; i < 4; i++) { await draw((t) => [300 + 400 * t, 300 + 60 * i + 40 * Math.sin(9 * t)]); await page.waitForTimeout(400); }
+  const dateien = async (tun) => { const l = [], f = (d) => l.push(d); page.on('download', f); await tun(); await page.waitForTimeout(1500); page.off('download', f); return Promise.all(l.map(async (d) => ({ name: d.suggestedFilename(), buf: await readFile(await d.path()) }))); };
+  await app(() => window.krakelo.run('fehlerbericht')); const v = page.locator('dialog video'); await v.waitFor(); await page.waitForFunction(() => { const x = document.querySelector('dialog video'); return x.videoWidth > 0 && x.currentTime > 0 && !x.error; });
+  const a = await dateien(() => knopf('Dateien speichern').click()); assert.deepEqual(a.map((f) => f.name.replace(/-[\d-]+\./, '.')), ['krakelo-bericht.json.txt', 'krakelo-video.webm']); assert.ok(a[1].buf.length > 1000); const t = a[0].buf.toString(); assert.ok(JSON.parse(t).protokoll); assert.ok(!/GEHEIM|STRENGVERTRAULICH/.test(t), 'Der Bericht enthält Zeichnungsinhalte');
+  await page.getByRole('switch', { name: /Video beilegen/ }).uncheck(); await page.getByRole('switch', { name: /Zeichnung beilegen/ }).check(); const b = await dateien(() => knopf('Dateien speichern').click()); assert.equal(b.length, 2); assert.ok(b[1].name.endsWith('.krakelo.txt') && b[1].buf.toString().includes('GEHEIM')); assert.deepEqual(errors, []);
+}));
+describe('Dateien', { concurrency: 2 }, () => reihe.forEach(([n, f]) => einzeln(n, f)));
