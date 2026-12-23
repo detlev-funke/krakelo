@@ -1,5 +1,5 @@
 // Bilder vektorisieren: Farbflächen (Quantisierung + Konturen) oder Linien (Skelett -> Striche).
-import { vectorize } from './vectorize.js';
+import { fitCurves } from './vectorize.js';
 import { rgbToHex } from './color.js';
 import { rng, uid } from './geom.js';
 
@@ -13,20 +13,24 @@ function oklab(r, g, b) {
 export function quantize({ data, width: w, height: h }, k) {
   const r = rng(42), N = w * h, st = Math.max(1, Math.floor(N / 12000)), S = [];
   for (let i = 0; i < N; i += st) if (data[i * 4 + 3] > 127) S.push(oklab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]));
-  if (!S.length) return { labels: new Uint8Array(N).fill(255), palette: [] };
+  if (!S.length) return { labels: new Uint8Array(N).fill(255), palette: [], close: [] };
   const D = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 * 1.6 + (a[2] - b[2]) ** 2 * 1.6;
-  const C = [S[(r() * S.length) | 0]], dist = S.map((s) => D(s, C[0]));
-  while (C.length < k) { // K-Means++
-    let t = r() * dist.reduce((a, b) => a + b, 0), i = 0; if (t <= 0) break;
-    while (i < S.length - 1 && (t -= dist[i]) > 0) i++;
-    C.push(S[i]); S.forEach((s, j) => { dist[j] = Math.min(dist[j], D(s, S[i])); });
-  }
-  const near = (c) => { let b = 0, bd = Infinity; for (let j = 0; j < C.length; j++) { const d = D(c, C[j]); if (d < bd) { bd = d; b = j; } } return b; };
-  for (let it = 0; it < 14; it++) {
-    const s = C.map(() => [0, 0, 0, 0]);
-    for (const c of S) { const q = s[near(c)]; q[0] += c[0]; q[1] += c[1]; q[2] += c[2]; q[3]++; }
-    s.forEach((q, j) => { if (q[3]) C[j] = [q[0] / q[3], q[1] / q[3], q[2] / q[3]]; });
-  }
+  let C = []; const near = (c) => { let b = 0, bd = Infinity; for (let j = 0; j < C.length; j++) { const d = D(c, C[j]); if (d < bd) { bd = d; b = j; } } return b; };
+  // Das Ergebnis hängt vom zufälligen Start ab: mehrere Anläufe auf einer Teilmenge, der beste wird ausgearbeitet
+  const seed = (P) => {
+    C = [P[(r() * P.length) | 0]]; const dist = P.map((s) => D(s, C[0]));
+    while (C.length < k) { // K-Means++
+      let t = r() * dist.reduce((a, b) => a + b, 0), i = 0; if (t <= 0) break;
+      while (i < P.length - 1 && (t -= dist[i]) > 0) i++;
+      const c = P[i]; C.push(c); P.forEach((s, j) => { dist[j] = Math.min(dist[j], D(s, c)); });
+    }
+  };
+  const refine = (P, n) => { let e = 0; for (let it = 0; it < n; it++) { const s = C.map(() => [0, 0, 0, 0]); e = 0; for (const c of P) { const j = near(c), q = s[j]; e += D(c, C[j]); q[0] += c[0]; q[1] += c[1]; q[2] += c[2]; q[3]++; } s.forEach((q, j) => { if (q[3]) C[j] = [q[0] / q[3], q[1] / q[3], q[2] / q[3]]; }); } return e; };
+  const part = S.filter((_, i) => i % 5 === 0 || S.length < 5000); let bestC = null, bestE = Infinity;
+  for (let i = 0; i < 6; i++) { seed(part); const e = refine(part, 8); if (e < bestE) { bestE = e; bestC = C; } } C = bestC; refine(S, 8);
+  // Fast gleiche Farben zusammenlegen, sonst entstehen Flecken entlang der Kanten; winzige Anteile großzügiger
+  const cnt = C.map(() => 0); for (const c of S) cnt[near(c)]++;
+  for (let ch = true; ch;) { ch = false; for (let i = 0; i < C.length && !ch; i++) for (let j = 0; j < C.length; j++) if (i !== j && cnt[i] <= cnt[j] && D(C[i], C[j]) < (cnt[i] < S.length * 0.02 ? 2.5e-3 : 4e-4)) { cnt[j] += cnt[i]; C.splice(i, 1); cnt.splice(i, 1); ch = true; break; } }
   const lut = new Int16Array(32768).fill(-1), labels = new Uint8Array(N), sum = C.map(() => [0, 0, 0, 0]);
   for (let i = 0; i < N; i++) {
     const o = i * 4; if (data[o + 3] <= 127) { labels[i] = 255; continue; }
@@ -34,7 +38,21 @@ export function quantize({ data, width: w, height: h }, k) {
     if (lut[key] < 0) lut[key] = near(oklab(data[o], data[o + 1], data[o + 2]));
     const l = (labels[i] = lut[key]), q = sum[l]; q[0] += data[o]; q[1] += data[o + 1]; q[2] += data[o + 2]; q[3]++;
   }
-  return { labels, palette: sum.map((q) => (q[3] ? rgbToHex(q[0] / q[3], q[1] / q[3], q[2] / q[3]) : null)) };
+  return { labels, palette: sum.map((q) => (q[3] ? rgbToHex(q[0] / q[3], q[1] / q[3], q[2] / q[3]) : null)), close: C.map((a) => C.map((b) => D(a, b) < 0.02)) };
+}
+/** Ausgefranste Übergänge zwischen ähnlichen Farben (Verläufe, Rauschen) beruhigen: häufigste Nachbarfarbe im 5×5-Feld gewinnt */
+export function calm(L, w, h, close, passes = 2) {
+  const cnt = new Uint8Array(256);
+  for (let k = 0; k < passes; k++) {
+    const s = L.slice();
+    for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x, c = s[i]; if (c === 255 || (s[i - 2] === c && s[i + 2] === c && s[i - 2 * w] === c && s[i + 2 * w] === c)) continue;
+      let b = c; for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) cnt[s[i + v * w + u]]++;
+      for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const l = s[i + v * w + u]; if (l !== 255 && cnt[l] > cnt[b] && close[c][l]) b = l; }
+      for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) cnt[s[i + v * w + u]] = 0;
+      L[i] = b;
+    }
+  }
 }
 /** Kleine Inseln in die Nachbarfläche mit der längsten gemeinsamen Grenze einschmelzen. */
 export function despeckle(L, w, h, min) {
@@ -76,16 +94,98 @@ export function contours(L, w, h, c) {
   }
   return out;
 }
-const loopSub = (loop, detail, smooth) => {
-  const raw = []; for (let i = 0; i < loop.length; i += 2) raw.push(loop[i], loop[i + 1], 0.5);
-  raw.push(loop[0], loop[1], 0.5);
-  const g = vectorize(raw, detail, smooth).curves, c = [g[0], g[1]];
-  for (let i = 0; i < g.length; i += 8) for (let j = 2; j < 8; j++) c.push(Math.round(g[i + j] * 100) / 100);
+const wrap = (i, n) => ((i % n) + n) % n;
+const turnAt = (p, n, i, k) => { const a = wrap(i - k, n) * 2, b = i * 2, c = wrap(i + k, n) * 2, ax = p[b] - p[a], ay = p[b + 1] - p[a + 1], bx = p[c] - p[b], by = p[c + 1] - p[b + 1]; return Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)); };
+/** Geradeste Stelle eines Umrisses ohne Ecken: dort fällt die Naht nicht auf */
+const calmest = (p, n) => { const k = Math.max(2, Math.min(24, Math.floor(n / 8))); let b = 0, m = Infinity; for (let i = 0; i < n; i += Math.max(1, k >> 2)) { const t = turnAt(p, n, i, k) + turnAt(p, n, i, k >> 1); if (t < m) { m = t; b = i; } } return b; };
+/** Ausgleichsgerade durch Ringpunkte a..b: Punkt und Richtung */
+function lineFit(p, a, b) {
+  const n = p.length / 2; let mx = 0, my = 0, xx = 0, xy = 0, yy = 0; const k = b - a + 1;
+  for (let i = a; i <= b; i++) { const j = wrap(i, n) * 2; mx += p[j]; my += p[j + 1]; } mx /= k; my /= k;
+  for (let i = a; i <= b; i++) { const j = wrap(i, n) * 2, x = p[j] - mx, y = p[j + 1] - my; xx += x * x; xy += x * y; yy += y * y; }
+  const w = 0.5 * Math.atan2(2 * xy, xx - yy); return [mx, my, Math.cos(w), Math.sin(w)];
+}
+/** Ecken eines geschlossenen Umrisses: Index und (durch Geradenschnitt geschärfte) Lage */
+function loopCorners(p, minAngle) {
+  const n = p.length / 2, w = Math.min(7, Math.floor(n / 6)); if (w < 3) return [];
+  const turn = (i, k) => turnAt(p, n, i, k);
+  const ang = Float64Array.from({ length: n }, (_, i) => turn(i, w)), out = [];
+  for (let i = 0; i < n; i++) {
+    if (ang[i] < minAngle) continue; let best = true; for (let j = 1; j <= w && best; j++) if (ang[wrap(i - j, n)] >= ang[i] || ang[wrap(i + j, n)] > ang[i]) best = false;
+    // Bei einem Bogen verteilt sich die Drehung, bei einer Ecke steckt sie in der Mitte
+    if (!best || turn(i, Math.max(2, w >> 1)) < ang[i] * 0.72) continue;
+    const A = lineFit(p, i - w - 2, i - 2), B = lineFit(p, i + 2, i + w + 2), d = A[2] * B[3] - A[3] * B[2]; let x = p[i * 2], y = p[i * 2 + 1];
+    if (Math.abs(d) > 0.25) { const t = ((B[0] - A[0]) * B[3] - (B[1] - A[1]) * B[2]) / d, X = A[0] + A[2] * t, Y = A[1] + A[3] * t; if (Math.hypot(X - x, Y - y) < 3) { x = X; y = Y; } }
+    out.push([i, x, y]);
+  }
+  return out;
+}
+const TOL = [0.25, 0.42, 0.9, 2];
+/** Geschlossener Umriss -> Kurven. Ecken bleiben spitz, Geraden gerade, und die Naht ist knickfrei. */
+export function loopSub(loop, detail, smooth) {
+  const n = loop.length / 2, cs = loopCorners(loop, 0.5 + smooth * 0.5), m = cs.length, from = m ? cs[0][0] : calmest(loop, n), tol = TOL[Math.max(0, Math.min(3, detail - 1))] * (0.7 + smooth), at = m ? cs.map(([i]) => i - from).concat(n) : [0, n], P = [];
+  const kern = (sg) => Array.from({ length: Math.ceil(sg * 2.5) + 1 }, (_, j) => Math.exp((-j * j) / (2 * sg * sg)));
+  // Zwischen den Ecken glätten; an Ecken wird gespiegelt, damit sie stehen bleiben
+  const mean = (k, s, i) => {
+    let x = 0, y = 0, q = 0; const r = k.length - 1;
+    for (let j = -r; j <= r; j++) {
+      let t = i + j, sx = 0, sy = 0, f = 1; const g = k[Math.abs(j)];
+      if (m) { const e = t < at[s] ? s : t > at[s + 1] ? s + 1 : -1; if (e >= 0) { const c = cs[e % m]; t = Math.max(at[s], Math.min(at[s + 1], 2 * at[e] - t)); sx = 2 * c[1]; sy = 2 * c[2]; f = -1; } }
+      const o = wrap(t + from, n) * 2; x += g * (sx + f * loop[o]); y += g * (sy + f * loop[o + 1]); q += g;
+    }
+    return [x / q, y / q];
+  };
+  for (let s = 0; s + 1 < at.length; s++) {
+    // Pixeltreppen langer Bögen brauchen einen breiten Filter; wo der mehr als die Treppe wegnimmt, gilt der schmale
+    const l = at[s + 1] - at[s], s1 = Math.min(0.9 + smooth * 3.2, l / 14 + 0.3), k1 = kern(s1), k2 = l > 60 ? kern(Math.min(8, s1 + l / 40)) : null;
+    for (let i = at[s]; i < at[s + 1]; i++) { const a = mean(k1, s, i); if (k2) { const b = mean(k2, s, i), w = Math.max(0, Math.min(1, (1.1 - Math.hypot(a[0] - b[0], a[1] - b[1])) / 0.6)); a[0] += (b[0] - a[0]) * w; a[1] += (b[1] - a[1]) * w; } P.push(a[0], a[1], 0.5); }
+  }
+  P.push(P[0], P[1], 0.5); if (m) { at.forEach((i, s) => { P[i * 3] = cs[s % m][1]; P[i * 3 + 1] = cs[s % m][2]; }); }
+  const out = [];
+  for (let s = 0; s + 1 < at.length; s++) {
+    const a = at[s], b = at[s + 1], x = P[a * 3], y = P[a * 3 + 1], dx = P[b * 3] - x, dy = P[b * 3 + 1] - y, l = Math.hypot(dx, dy); let dev = m && l > 0 ? 0 : Infinity;
+    for (let i = a + 1; i < b && dev < 1; i++) dev = Math.max(dev, Math.abs((P[i * 3] - x) * dy - (P[i * 3 + 1] - y) * dx) / l);
+    if (dev < Math.max(0.55, tol * 0.8)) out.push(x, y, x + dx / 3, y + dy / 3, x + (dx * 2) / 3, y + (dy * 2) / 3, x + dx, y + dy); else out.push(...fitCurves(P, [a, b], tol));
+  }
+  if (!m && out.length >= 16) { // Naht: beide Griffe auf eine gemeinsame Richtung drehen
+    const e = out.length, ax = out[2] - out[0], ay = out[3] - out[1], bx = out[e - 2] - out[e - 4], by = out[e - 1] - out[e - 3], la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    // Lange Griffe nur so weit drehen, dass die Kurve höchstens ein halbes Pixel wandert
+    if (la && lb) { const d = Math.atan2(ax * by - ay * bx, ax * bx + ay * by), rot = (x, y, w) => [x * Math.cos(w) - y * Math.sin(w), x * Math.sin(w) + y * Math.cos(w)], lim = (w, l) => Math.max(-0.5 / l, Math.min(0.5 / l, w)); if (Math.abs(d) < 1.2) { const [u, v] = rot(ax, ay, lim(d / 2, la)), [g, f] = rot(bx, by, lim(-d / 2, lb)); out[2] = out[0] + u; out[3] = out[1] + v; out[e - 4] = out[e - 2] - g; out[e - 3] = out[e - 1] - f; } }
+  }
+  const R = (v) => Math.round(v * 100) / 100, c = [R(out[0]), R(out[1])]; for (let i = 0; i < out.length; i += 8) for (let j = 2; j < 8; j++) c.push(R(out[i + j]));
   return { c, z: true };
-};
+}
+/** Bild fürs Quantisieren vorbereiten: Rauschen kantenerhaltend glätten, Kantenglättung in klare Grenzen auflösen */
+export function prepare({ data, width: w, height: h }) {
+  let src = data; const N = w * h, lum = (i) => src[i] * 0.3 + src[i + 1] * 0.59 + src[i + 2] * 0.11;
+  // Rauschen schätzen: Median der zweiten Ableitung ist unempfindlich gegen echte Kanten
+  const H = new Uint32Array(256); let c = 0; for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 3) { const i = (y * w + x) * 4; H[Math.min(255, Math.abs(4 * lum(i) - lum(i - 4) - lum(i + 4) - lum(i - w * 4) - lum(i + w * 4)) | 0)]++; c++; }
+  let noise = 0; for (let t = 0; noise < 255 && (t += H[noise]) < c / 2;) noise++;
+  if (noise > 3) {
+    const o = new Uint8ClampedArray(src), R = Math.min(90, 14 + noise * 2.2), W = Float32Array.from({ length: 766 }, (_, d) => Math.exp(-((d / 3 / R) ** 2) * 2)), S = [];
+    for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) if (x * x + y * y < 8) S.push([x, y, Math.exp(-(x * x + y * y) / 8)]);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4, r = src[i], g = src[i + 1], b = src[i + 2]; let sr = 0, sg = 0, sb = 0, q = 0;
+      for (const [dx, dy, k] of S) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const j = (Y * w + X) * 4, e = k * W[Math.abs(src[j] - r) + Math.abs(src[j + 1] - g) + Math.abs(src[j + 2] - b)]; sr += e * src[j]; sg += e * src[j + 1]; sb += e * src[j + 2]; q += e; }
+      o[i] = sr / q; o[i + 1] = sg / q; o[i + 2] = sb / q;
+    }
+    src = o;
+  }
+  // Pixel zwischen zwei deutlich verschiedenen Farben gehört zur ähnlicheren; feine Linien (beide Seiten gleich) bleiben
+  for (const d of [1, 2]) {
+    const o = new Uint8ClampedArray(src), D = [d, w * d, w * d + d, w * d - d];
+    for (let y = d; y < h - d; y++) for (let x = d; x < w - d; x++) {
+      const i = y * w + x; let best = 90, k = 0; for (const e of D) { const a = (i - e) * 4, b = (i + e) * 4, q = Math.abs(src[a] - src[b]) + Math.abs(src[a + 1] - src[b + 1]) + Math.abs(src[a + 2] - src[b + 2]); if (q > best) { best = q; k = e; } }
+      if (!k) continue; const p = i * 4, a = (i - k) * 4, b = (i + k) * 4; let da = 0, db = 0; for (let j = 0; j < 3; j++) { da += Math.abs(src[p + j] - src[a + j]); db += Math.abs(src[p + j] - src[b + j]); }
+      if (da + db > best * 1.35) continue; const q = da < db ? a : b; if (src[q + 3] > 127) for (let j = 0; j < 3; j++) o[p + j] = src[q + j];
+    }
+    src = o;
+  }
+  return { data: src, width: w, height: h };
+}
 /** Farbflächen. opt: {colors, detail: 1..4, smooth, speckle, bg} -> Pfadelemente */
 export function traceColors(img, opt, progress = () => {}) {
-  const { width: w, height: h } = img, { labels, palette } = quantize(img, opt.colors); progress(0.25);
+  const { width: w, height: h } = img, pre = prepare(img); progress(0.25); const { labels, palette, close } = quantize(pre, opt.colors); progress(0.35); calm(labels, w, h, close);
   despeckle(labels, w, h, opt.speckle); progress(0.4);
   const area = palette.map(() => 0); let trans = 0; for (const l of labels) if (l === 255) trans++; else area[l]++;
   const order = palette.map((_, i) => i).filter((i) => area[i]).sort((a, b) => area[b] - area[a]), out = [];

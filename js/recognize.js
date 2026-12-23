@@ -1,5 +1,5 @@
-// Handschrift -> Text, vollständig auf dem Gerät. Punktwolken-Vergleich ($P-Verfahren) mit
-// Segmentierung per dynamischer Programmierung. Für Druckschrift; eigene Zeichen sind anlernbar.
+// Handschrift -> Text, vollständig auf dem Gerät. Vergleicht Punktwolken samt Strichrichtung, daher ist egal,
+// in welcher Reihenfolge und Richtung gezeichnet wurde. Zerlegt Zeilen per dynamischer Programmierung. Für Druckschrift; eigene Zeichen sind anlernbar.
 import { resample } from './vectorize.js';
 
 // Oberlänge y=0, Grundlinie y=10, Mittellänge y=4, Unterlänge y=14. @cx,cy,rx,ry,a0,a1 = Bogen
@@ -40,36 +40,39 @@ export function glyphStrokes(def) {
   });
 }
 export const GLYPHS = T;
-const N = 28;
-function cloud(strokes) {
+const N = 32, TURN = 0.16;
+/** N Punkte je Zeichen: Lage (mittig, längste Seite = 1) und Strichrichtung, für die Hin und Her gleich sind. dots: Zahl der Punkte (i, ä, !) */
+function cloud(strokes, small) {
   const L = strokes.map((s) => { let l = 0; for (let i = 3; i < s.length; i += 3) l += Math.hypot(s[i] - s[i - 3], s[i + 1] - s[i - 2]); return l; }), tot = L.reduce((a, b) => a + b, 0) || 1;
-  const box = [Infinity, Infinity, -Infinity, -Infinity], P = [];
+  const box = [Infinity, Infinity, -Infinity, -Infinity], P = []; let dots = 0;
   // Kleine Teile (i-Punkte) bekommen mindestens zwei Punkte
-  let cnt = L.map((l) => Math.max(2, Math.round((l / tot) * N))), d = cnt.reduce((a, b) => a + b, 0) - N;
+  const cnt = L.map((l) => Math.max(2, Math.round((l / tot) * N))); let d = cnt.reduce((a, b) => a + b, 0) - N;
   while (d) { const i = d > 0 ? cnt.indexOf(Math.max(...cnt)) : L.indexOf(Math.max(...L)); cnt[i] -= Math.sign(d); d -= Math.sign(d); }
   strokes.forEach((s, i) => {
-    for (let j = 0; j < s.length; j += 3) { box[0] = Math.min(box[0], s[j]); box[1] = Math.min(box[1], s[j + 1]); box[2] = Math.max(box[2], s[j]); box[3] = Math.max(box[3], s[j + 1]); }
-    if (cnt[i] < 1) return; const r = cnt[i] === 1 ? s.slice(0, 3) : resample(s, cnt[i]); for (let j = 0; j < r.length; j += 3) P.push(r[j], r[j + 1]);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let j = 0; j < s.length; j += 3) { x0 = Math.min(x0, s[j]); y0 = Math.min(y0, s[j + 1]); x1 = Math.max(x1, s[j]); y1 = Math.max(y1, s[j + 1]); }
+    box[0] = Math.min(box[0], x0); box[1] = Math.min(box[1], y0); box[2] = Math.max(box[2], x1); box[3] = Math.max(box[3], y1); const dot = Math.max(x1 - x0, y1 - y0) < small; if (dot) dots++;
+    if (cnt[i] < 1) return; const r = cnt[i] === 1 ? s.slice(0, 3) : resample(s, cnt[i]), n = r.length / 3;
+    for (let j = 0; j < n; j++) { const a = Math.max(0, j - 1) * 3, b = Math.min(n - 1, j + 1) * 3, w = 2 * Math.atan2(r[b + 1] - r[a + 1], r[b] - r[a]), t = dot || a === b ? 0 : TURN; P.push(r[j * 3], r[j * 3 + 1], t * Math.cos(w), t * Math.sin(w)); }
   });
-  const k = Math.max(box[2] - box[0], box[3] - box[1], 1e-6); let cx = 0, cy = 0;
-  for (let i = 0; i < P.length; i += 2) { cx += P[i]; cy += P[i + 1]; } cx /= P.length / 2; cy /= P.length / 2;
-  return { c: Float32Array.from(P, (v, i) => (v - (i % 2 ? cy : cx)) / k), box };
+  const k = Math.max(box[2] - box[0], box[3] - box[1], 1e-6), mx = (box[0] + box[2]) / 2, my = (box[1] + box[3]) / 2;
+  return { c: Float32Array.from(P, (v, i) => (i % 4 === 0 ? (v - mx) / k : i % 4 === 1 ? (v - my) / k : v)), box, dots, asp: Math.max(0.08, (box[2] - box[0]) / k) / Math.max(0.08, (box[3] - box[1]) / k) };
 }
-function match(A, B, start, lim) {
-  const used = new Uint8Array(N); let s = 0, i = start, w = 1;
-  do {
-    let m = Infinity, q = 0;
-    for (let j = 0; j < N; j++) if (!used[j]) { const d = (A[i * 2] - B[j * 2]) ** 2 + (A[i * 2 + 1] - B[j * 2 + 1]) ** 2; if (d < m) { m = d; q = j; } }
-    used[q] = 1; s += w * Math.sqrt(m); w -= 1 / N; if (s > lim) return s; i = (i + 1) % N;
-  } while (i !== start);
-  return s;
+const row = new Float32Array(N);
+/** Mittlerer Abstand jedes Punkts zum nächsten der anderen Wolke, in beide Richtungen. Breite wird halb angeglichen. */
+function cloudDist(A, B, lim = Infinity) {
+  const q = Math.max(0.7, Math.min(1.4, Math.sqrt(B.asp / A.asp))), kx = q > 1 && A.asp >= 1 ? 1 : q, ky = q < 1 && A.asp >= 1 ? 1 / q : 1, a = A.c, b = B.c; let s = 0; row.fill(1e9);
+  for (let i = 0; i < N * 4; i += 4) {
+    const x = a[i] * kx, y = a[i + 1] * ky, u = a[i + 2], v = a[i + 3]; let m = 1e9;
+    for (let j = 0, k = 0; k < N; j += 4, k++) { const d = (x - b[j]) ** 2 + (y - b[j + 1]) ** 2 + (u - b[j + 2]) ** 2 + (v - b[j + 3]) ** 2; if (d < m) m = d; if (d < row[k]) row[k] = d; }
+    s += Math.sqrt(m); if (s > lim * 2 * N) return Infinity;
+  }
+  for (let k = 0; k < N; k++) s += Math.sqrt(row[k]); return s / (2 * N);
 }
-function cloudDist(A, B, best = Infinity) { let m = best; for (let i = 0; i < N; i += 7) m = Math.min(m, match(A, B, i, m), match(B, A, i, m)); return m / (N / 2); }
 
 let base;
 const templates = (trained) => {
-  base ||= Object.entries(T).flatMap(([ch, v]) => v.map((d) => ({ ch, ...cloud(glyphStrokes(d)) })));
-  return base.concat((trained || []).map((t) => ({ ch: t.ch, own: true, ...cloud(t.s) })));
+  base ||= Object.entries(T).flatMap(([ch, v]) => v.map((d) => ({ ch, ...cloud(glyphStrokes(d), 1.6) })));
+  return base.concat((trained || []).map((t) => ({ ch: t.ch, own: true, ...cloud(t.s, 1.6) })));
 };
 /** Trainingsvorlage aus Strichen: normiert auf Zeilenmaße (u = Einheit, b = Grundlinie) */
 export const makeSample = (ch, strokes, u, b) => { const x0 = Math.min(...strokes.map((s) => Math.min(...s.filter((_, i) => i % 3 === 0)))); return { ch, s: strokes.map((s) => { const r = resample(s, Math.min(24, Math.max(2, s.length / 3))); return r.map((v, i) => Math.round((i % 3 === 0 ? (v - x0) / u : i % 3 === 1 ? (v - b) / u + 10 : v) * 100) / 100); }) }; };
@@ -88,52 +91,85 @@ export function lines(strokes) {
   out.sort((a, b) => a.y0 + a.y1 - b.y0 - b.y1); for (const l of out) l.s.sort((a, b) => a.b[0] + a.b[2] - b.b[0] - b.b[2]);
   return out;
 }
-/** Erkennt Text. Ergebnis: {text, chars:[{ch, strokes, u, b, score}]} */
+/** Neigung (dx je dy): die Scherung, bei der die Striche am besten übereinander stehen */
+export function slantOf(strokes) {
+  const y = strokes.flatMap((s) => s.filter((_, i) => i % 3 === 1)), hs = strokes.map((s) => { let a = Infinity, b = -Infinity; for (let i = 1; i < s.length; i += 3) { a = Math.min(a, s[i]); b = Math.max(b, s[i]); } return b - a; }).sort((a, b) => a - b), H = hs[Math.floor(hs.length * 0.7)];
+  if (strokes.length < 4 || !H || y.length < 12) return 0;
+  const P = strokes.flatMap((s) => { const r = resample(s, Math.max(2, Math.min(60, Math.round((s.length / 3) * 1.5)))), o = []; for (let i = 3; i < r.length; i += 3) { const l = Math.hypot(r[i] - r[i - 3], r[i + 1] - r[i - 2]); o.push([(r[i] + r[i - 3]) / 2, (r[i + 1] + r[i - 2]) / 2, l]); } return o; });
+  let best = 0, m = -1; for (let k = -6; k <= 14; k++) { const t = k / 20, h = new Map(); for (const [x, y, l] of P) { const v = (x + y * t) / (H * 0.07), i = Math.floor(v), f = v - i; h.set(i, (h.get(i) || 0) + l * (1 - f)); h.set(i + 1, (h.get(i + 1) || 0) + l * f); } let s = 0; for (const v of h.values()) s += v * v; s *= 1 - Math.abs(t) * 0.25; if (s > m) { m = s; best = t; } }
+  return best;
+}
+// Seltene Zeichen müssen besser passen als häufige
+const RARE = Object.fromEntries([...[...'=:!?()/+-'].map((c) => [c, 0.012]), ...[...'QXYqxy'].map((c) => [c, 0.008])]);
+const kind = (c) => (/[0-9]/.test(c) ? 1 : /\p{Ll}/u.test(c) ? 2 : /\p{Lu}/u.test(c) ? 3 : 0);
+/** Kosten eines Übergangs zwischen Nachbarzeichen eines Worts: Großbuchstaben mitten im Wort, Ziffern neben Buchstaben und Satzzeichen davor sind selten */
+const step = (a, b) => { const p = kind(a), q = kind(b); return /[.,!?]/.test(a) && q > 1 ? 0.05 : !p || !q ? 0 : p === 2 && q === 3 ? 0.05 : (p === 1) !== (q === 1) ? 0.035 : a === 'I' && q === 2 ? 0.01 : 0; };
+/** Erkennt Text. Ergebnis: {text, chars:[{ch, strokes, norm (aufgerichtet), u, b, score}]} */
 export function recognize(strokes, trained = []) {
-  const tm = templates(trained), text = [], chars = [];
-  for (const l of lines(strokes)) {
+  const tm = templates(trained), text = [], chars = [], sl = slantOf(strokes), orig = new Map();
+  const up = strokes.map((p) => { const q = sl ? p.map((v, i) => (i % 3 === 0 ? v + p[i + 1] * sl : v)) : p; orig.set(q, p); return q; });
+  for (const l of lines(up)) {
     const S = l.s, n = S.length, y0 = Math.min(...S.map((s) => s.b[1])), y1 = Math.max(...S.map((s) => s.b[3])), H = Math.max(y1 - y0, 1), seg = new Map();
     const segOf = (i, k) => {
       const key = i * 8 + k; if (seg.has(key)) return seg.get(key);
       const g = S.slice(i, i + k), b = [Math.min(...g.map((s) => s.b[0])), Math.min(...g.map((s) => s.b[1])), Math.max(...g.map((s) => s.b[2])), Math.max(...g.map((s) => s.b[3]))]; let r = null;
       let gap = 0, reach = g[0].b[2]; for (const s of g.slice(1)) { gap = Math.max(gap, s.b[0] - reach); reach = Math.max(reach, s.b[2]); }
-      if (gap < H * 0.07 && b[2] - b[0] < H * 1.9) { const c = cloud(g.map((s) => s.p)); r = { b, g, cand: tm.map((t) => ({ t, d: cloudDist(c.c, t.c) * (t.own ? 0.85 : 1) })).sort((a, z) => a.d - z.d).slice(0, 26) }; }
+      if (gap < H * 0.12 && b[2] - b[0] < H * 1.9) {
+        const c = cloud(g.map((s) => s.p), H * 0.14), cand = []; let lim = Infinity;
+        // Nur Vorlagen weiterverfolgen, die nicht viel schlechter sind als die beste
+        for (const t of tm) { const d = cloudDist(c, t, lim) * (t.own ? 0.8 : 1); if (d === Infinity) continue; cand.push({ t, d: d + 0.05 * Math.abs(c.dots - t.dots) + (RARE[t.ch] || 0) }); lim = Math.min(lim, d + 0.11); }
+        r = { b, g, gap: Math.max(0, gap / H), cand: cand.filter((x) => x.d < lim + 0.05).sort((a, z) => a.d - z.d).slice(0, 30) };
+      }
       seg.set(key, r); return r;
     };
-    let best = null;
-    // Zeilenhöhe deuten: welche Längen (Ober-/Unterlänge) kommen vor?
-    for (const [a, z] of [[0, 10], [4, 10], [0, 14], [4, 14], [-2.6, 10], [0, 11.5], [1.2, 10], [1.2, 14]]) {
-      const u = H / (z - a), base0 = y1 - (z - 10) * u, cost = [0], from = [];
+    /** Beste Zerlegung bei Zeilenmaß u, Grundlinie b0 + slope·x */
+    const solve = (u, b0, slope) => {
+      const at = Array.from({ length: n + 1 }, () => []); at[0] = [{ cost: 0, ch: ' ', s: null }];
       for (let e = 1; e <= n; e++) {
-        cost[e] = Infinity;
-        for (let k = 1; k <= Math.min(4, e); k++) {
-          const s = segOf(e - k, k); if (!s || cost[e - k] === Infinity) continue;
-          const top = (s.b[1] - base0) / u + 10, bot = (s.b[3] - base0) / u + 10, w = (s.b[2] - s.b[0]) / u; let m = Infinity, c = null;
-          for (const { t, d } of s.cand) {
-            const q = d + 0.045 * (Math.abs(top - t.box[1]) + Math.abs(bot - t.box[3])) + 0.09 * Math.abs(Math.log((w + 1.5) / (t.box[2] - t.box[0] + 1.5)));
-            if (q < m) { m = q; c = t.ch; }
+        const all = new Map();
+        for (let k = 1; k <= Math.min(5, e); k++) {
+          const s = segOf(e - k, k), prev = at[e - k]; if (!s || !prev.length) continue;
+          const base = b0 + slope * (s.b[0] + s.b[2]) * 0.5, top = (s.b[1] - base) / u + 10, bot = (s.b[3] - base) / u + 10, w = (s.b[2] - s.b[0]) / u, by = new Map();
+          for (const { t, d } of s.cand) { const m = d + 0.02 * (Math.abs(top - t.box[1]) + Math.abs(bot - t.box[3])) + 0.045 * Math.abs(Math.log((w + 1.5) / (t.box[2] - t.box[0] + 1.5))), o = by.get(t.ch); if (!o || m < o.m) by.set(t.ch, { m, t }); }
+          for (const [ch, { m, t }] of [...by].sort((a, z) => a[1].m - z[1].m).slice(0, 8)) {
+            let c = Infinity, from = null; for (const p of prev) { const far = p.s && s.b[0] - p.s.b[2] > u * 3.4, v = p.cost + (p.s && !far ? step(p.ch, ch) : 0); if (v < c) { c = v; from = p; } }
+            c += m * (1 + 0.45 * (k - 1)) + 0.035 + s.gap * 0.3; const o = all.get(ch); if (!o || c < o.cost) all.set(ch, { cost: c, ch, m, t, s, from });
           }
-          const v = cost[e - k] + m * (1 + 0.35 * (k - 1)) + 0.07; if (v < cost[e]) { cost[e] = v; from[e] = { k, ch: c, m }; }
         }
+        at[e] = [...all.values()].sort((a, z) => a.cost - z.cost).slice(0, 8);
       }
-      if (cost[n] < (best?.cost ?? Infinity)) best = { cost: cost[n], from, u, b: base0 };
-    }
+      const end = at[n][0]; if (!end) return null; const path = []; for (let p = end; p.s; p = p.from) path.unshift(p); return { cost: end.cost, path, u, b0, slope };
+    };
+    let best = null; const keep = (r) => { if (r && r.cost < (best?.cost ?? Infinity)) best = r; };
+    // Zeilenhöhe deuten: welche Längen (Ober-/Unterlänge) kommen vor?
+    for (const [a, z] of [[0, 10], [4, 10], [0, 14], [4, 14], [-2.6, 10], [0, 11.5], [1.2, 10], [1.2, 14]]) { const u = H / (z - a); keep(solve(u, y1 - (z - 10) * u, 0)); }
     if (!best) continue;
-    const row = []; for (let e = n; e > 0; e -= best.from[e].k) { const f = best.from[e], s = segOf(e - f.k, f.k); row.unshift({ ch: f.ch, score: f.m, strokes: s.g.map((q) => q.p), b: best.b, u: best.u, box: s.b }); }
-    context(row);
-    let t = ''; row.forEach((c, i) => { if (i && c.box[0] - row[i - 1].box[2] > best.u * 3.4) { t += ' '; c.space = true; } t += c.ch; chars.push(c); if (!i && chars.length > 1) c.nl = true; });
+    // Aus den erkannten Zeichen Größe, Grundlinie und deren Schräglage genauer bestimmen und noch einmal lesen
+    for (let it = 0; it < 2; it++) { const f = fitLine(best.path); if (!f || f.u < best.u * 0.7 || f.u > best.u * 1.4 || Math.abs(f.slope) > 0.2) break; const c = best.cost; keep(solve(f.u, f.b0, f.slope)); if (best.cost >= c) break; }
+    const { u } = best, line = best.path.map(({ ch, m, s }) => { const g = s.g.map((q) => orig.get(q.p)), b = [Infinity, Infinity, -Infinity, -Infinity]; for (const p of g) for (let i = 0; i < p.length; i += 3) { b[0] = Math.min(b[0], p[i]); b[1] = Math.min(b[1], p[i + 1]); b[2] = Math.max(b[2], p[i]); b[3] = Math.max(b[3], p[i + 1]); } return { ch, score: m, strokes: g, norm: s.g.map((q) => q.p), b: best.b0 + best.slope * (s.b[0] + s.b[2]) * 0.5, u, box: b, at: s.b }; });
+    context(line);
+    let t = ''; line.forEach((c, i) => { if (i && c.at[0] - line[i - 1].at[2] > u * 3.4) { t += ' '; c.space = true; } t += c.ch; chars.push(c); if (!i && chars.length > 1) c.nl = true; });
     text.push(t);
   }
   return { text: text.join('\n'), chars };
+}
+/** Ausgleichsrechnung: gemessene Ober-/Unterkanten = b0 + slope·x + u·(Vorlage − 10) */
+function fitLine(path) {
+  const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], B = [0, 0, 0]; if (path.length < 3) return null; const x0 = path[0].s.b[0];
+  for (const { s, t } of path) for (const [y, ty] of [[s.b[1], t.box[1]], [s.b[3], t.box[3]]]) { const v = [1, (s.b[0] + s.b[2]) / 2 - x0, ty - 10]; for (let i = 0; i < 3; i++) { B[i] += v[i] * y; for (let j = 0; j < 3; j++) A[i][j] += v[i] * v[j]; } }
+  const det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]), D = det(A); if (Math.abs(D) < 1e-6) return null;
+  const [b, slope, u] = [0, 1, 2].map((k) => det(A.map((q, i) => q.map((v, j) => (j === k ? B[i] : v)))) / D); return u > 0 ? { u, slope, b0: b - slope * x0 } : null;
 }
 /** Verwechslungen über Nachbarzeichen auflösen (0/O, 1/l/I, 5/S …) */
 function context(row) {
   const D = /[0-9]/, A = /\p{L}/u, dig = { O: '0', o: '0', l: '1', I: '1', S: '5', Z: '2', z: '2', B: '8' }, let_ = { 0: 'O', 1: 'l', 5: 'S', 2: 'Z' };
   row.forEach((c, i) => {
-    const wide = (j) => (row[j] && Math.abs(j < i ? c.box[0] - row[j].box[2] : row[j].box[0] - c.box[2]) < c.u * 3.4 ? row[j].ch : ''), p = wide(i - 1), n = wide(i + 1);
+    const wide = (j) => (row[j] && Math.abs(j < i ? c.at[0] - row[j].at[2] : row[j].at[0] - c.at[2]) < c.u * 3.4 ? row[j].ch : ''), p = wide(i - 1), n = wide(i + 1);
     if (dig[c.ch] && (D.test(p) || D.test(n)) && !A.test(p) && !(A.test(n) && !dig[n])) c.ch = dig[c.ch];
     else if (let_[c.ch] && A.test(p + n) && !D.test(p + n)) c.ch = let_[c.ch] === 'O' && /\p{Ll}/u.test(p) ? 'o' : let_[c.ch];
-    if (c.ch === 'I' && /\p{Ll}/u.test(p)) c.ch = 'l'; else if (c.ch === 'l' && !p && /\p{L}/u.test(n)) c.ch = 'I';
+    if (c.ch === 'I' && /\p{Ll}/u.test(p)) c.ch = 'l';
+    // Am Wortanfang sehen l und I gleich aus: vor Selbstlauten steht im Deutschen fast immer l (los, lies), sonst I (Igel, Insel)
+    else if (/[lI]/.test(c.ch) && !p && /\p{Ll}/u.test(n)) c.ch = /[aeiouäöü]/.test(n) ? 'l' : 'I'; else if (c.ch === 'l' && !p && A.test(n)) c.ch = 'I';
   });
 }
 /** Nutzt die Handschrifterkennung des Betriebssystems, falls der Browser sie anbietet (z. B. ChromeOS). */
