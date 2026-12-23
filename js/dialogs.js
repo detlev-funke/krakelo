@@ -3,9 +3,9 @@ import { h, fill, btn, tbtn, icon, slider, seg, toggle, select, dialog, ask, ask
 import { app } from './app.js';
 import { ui } from './ui.js';
 import { storage } from './storage.js';
-import { parse, stringify, toLink } from './format.js';
+import { FORMAT, parse, stringify, toLink } from './format.js';
 import { KINDS, makeFile, shareable, download, fileName } from './export.js';
-import { leaves } from './model.js';
+import { leaves, mapLeaves } from './model.js';
 import { mul, apply, uid, scaling, I, scaleOf } from './geom.js';
 import { recognize, recognizeNative, makeSample } from './recognize.js';
 import { boxOfAll, FONTS } from './scene.js';
@@ -13,35 +13,42 @@ import { drawLayers } from './view.js';
 import { pretty } from './commands.js';
 import { VERSION, BUILT, REPO } from './version.js';
 
+/** Fehler aus Knöpfen melden statt sie still verschwinden zu lassen */
+const safe = (f) => async (...a) => { try { return await f(...a); } catch (e) { app.cmd.fail(e); } };
+/** Ein- und ausblenden; das Attribut "hidden" allein verliert gegen die display-Angaben im CSS */
+const vis = (el, on) => { el.hidden = !on; el.style.display = on ? '' : 'none'; };
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const when = (t) => new Date(t).toLocaleString('de', { dateStyle: 'medium', timeStyle: 'short' });
 
 // ---------- Galerie ----------
 export async function gallery() {
   await app.saveNow(); const st = await storage(), grid = h('div', { class: 'cards' }), q = h('input', { type: 'search', placeholder: 'Scribbles durchsuchen', 'aria-label': 'Scribbles durchsuchen', style: 'flex:1;min-width:140px' });
-  const d = dialog('Meine Scribbles', 'gal', h('div', { class: 'row' }, q, tbtn('Datei öffnen', () => { d.close(); app.cmd.run('oeffnen'); }, { icon: 'ordner' }), tbtn('Alle sichern', () => backup(), { icon: 'datei' })), grid);
+  const d = dialog('Meine Scribbles', 'gal', h('div', { class: 'row' }, q, tbtn('Datei öffnen', () => { d.close(); app.cmd.run('oeffnen'); }, { icon: 'ordner' }), tbtn('Alle sichern', safe(backup), { icon: 'datei' })), grid);
+  const act = (f) => safe(async () => { await f(); await draw(); });
   const draw = async () => {
-    const all = (await st.list()).sort((a, b) => b.modified - a.modified), t = q.value.trim().toLowerCase();
-    fill(grid, !t && h('button', { class: 'card neu', onclick: async () => { d.close(); await app.newDoc(); } }, icon('plus'), 'Neues Gekrakel'), all.filter((m) => m.name.toLowerCase().includes(t)).map((m) => {
+    const all = (await st.list()).sort((a, b) => b.modified - a.modified), t = q.value.trim().toLowerCase(), hit = all.filter((m) => m.name.toLowerCase().includes(t));
+    if (t && !hit.length) { fill(grid, h('p', { class: 'note' }, 'Kein Scribble mit diesem Namen.')); return; }
+    fill(grid, !t && h('button', { type: 'button', class: 'card neu', onclick: safe(async () => { d.close(); await app.newDoc(); }) }, icon('plus'), 'Neues Gekrakel'), hit.map((m) => {
       const im = m.thumb && h('img', { src: m.thumb, alt: '', loading: 'lazy' });
-      return h('div', { class: 'card' + (m.id === app.store.doc.id ? ' cur' : '') }, h('button', { class: 'bild', 'aria-label': `${m.name} öffnen`, onclick: async () => { d.close(); await app.openId(m.id); } }, im),
-        h('div', { class: 'fuss' }, h('div', {}, h('b', {}, m.name), h('small', {}, when(m.modified))), btn('mehr', `Aktionen für ${m.name}`, (e) => { const r = e.currentTarget.getBoundingClientRect(); ui.menu(r.right - 220, r.bottom, [
-          ['stift', async () => { const n = await askText('Scribble umbenennen', m.name); if (n?.trim()) { await rename(st, m.id, n.trim()); draw(); } }, 'Umbenennen'],
-          ['doppelt', async () => { const [x] = parse(await st.get(m.id)); x.id = uid(); x.name += ' Kopie'; x.created = x.modified = Date.now(); await st.put({ id: x.id, name: x.name, created: x.created, modified: x.modified, thumb: m.thumb }, stringify([x])); draw(); }, 'Duplizieren'],
-          ['datei', async () => { download(new Blob([await st.get(m.id)], { type: 'application/json' }), fileName(m.name) + '.krakelo'); }, 'Als .krakelo speichern'], null,
-          ['weg', async () => { if (await ask('Scribble löschen?', `„${m.name}“ wird von diesem Gerät gelöscht. Das lässt sich nicht rückgängig machen.`, 'Löschen', true)) { await st.del(m.id); if (m.id === app.store.doc.id) { app.store.dirty = false; await app.newDoc(true); } draw(); } }, 'Löschen', 'red'],
+      return h('div', { class: 'card' + (m.id === app.store.doc.id ? ' cur' : '') }, h('button', { type: 'button', class: 'bild', 'aria-label': `${m.name} öffnen`, onclick: safe(async () => { d.close(); await app.openId(m.id); }) }, im),
+        h('div', { class: 'fuss' }, h('div', {}, h('b', { title: m.name }, m.name), h('small', {}, when(m.modified))), btn('mehr', `Aktionen für ${m.name}`, (e) => { const r = e.currentTarget.getBoundingClientRect(); ui.menu(r.right - 220, r.bottom, [
+          ['stift', act(async () => { const n = await askText('Scribble umbenennen', m.name); if (n?.trim()) await rename(st, m.id, n.trim()); }), 'Umbenennen'],
+          ['doppelt', act(async () => { const [x] = parse(await st.get(m.id)); x.id = uid(); x.name = `${x.name.slice(0, 114)} Kopie`; x.created = x.modified = Date.now(); await st.put({ id: x.id, name: x.name, created: x.created, modified: x.modified, thumb: m.thumb }, stringify([x])); }), 'Duplizieren'],
+          ['datei', safe(async () => { download(new Blob([await st.get(m.id)], { type: 'application/json' }), fileName(m.name) + '.krakelo'); }), 'Als .krakelo speichern'], null,
+          ['weg', act(async () => { if (await ask('Scribble löschen?', `„${m.name}“ wird von diesem Gerät gelöscht. Das lässt sich nicht rückgängig machen.`, 'Löschen', true)) await app.deleteId(m.id); }), 'Löschen', 'red'],
         ]); })));
     }));
-    if (t && !all.some((m) => m.name.toLowerCase().includes(t))) fill(grid, h('p', { class: 'note' }, 'Kein Scribble mit diesem Namen.'));
   };
-  q.addEventListener('input', draw); await draw();
+  q.addEventListener('input', safe(draw)); await draw();
 }
 async function rename(st, id, name) {
-  if (id === app.store.doc.id) { app.store.doc.name = name; app.store.touch(); ui.syncHead(); await app.saveNow(); return; }
+  if (id === app.store.doc.id) { app.renameDoc(name); await app.saveNow(); return; }
   const [x] = parse(await st.get(id)); x.name = name; const m = (await st.list()).find((q) => q.id === id); await st.put({ ...m, name }, stringify([x]));
 }
 export async function backup() {
   await app.saveNow(); const st = await storage(), docs = []; for (const m of await st.list()) { const j = await st.get(m.id); if (j) docs.push(...JSON.parse(j).docs); }
-  download(new Blob([JSON.stringify({ format: 'krakelo', version: 1, docs })], { type: 'application/json' }), `krakelo-sicherung-${new Date().toISOString().slice(0, 10)}.krakelo`); app.toast(`${docs.length} Scribbles gesichert.`);
+  if (!docs.length) { app.toast('Es gibt noch keine Scribbles zum Sichern.'); return; }
+  download(new Blob([JSON.stringify({ format: 'krakelo', version: FORMAT, docs })], { type: 'application/json' }), `krakelo-sicherung-${new Date().toISOString().slice(0, 10)}.krakelo`); app.toast(`${count(docs.length, 'Scribble', 'Scribbles')} gesichert.`);
 }
 
 // ---------- Teilen ----------
@@ -51,20 +58,21 @@ export function share() {
   const layers = () => { if (!only) return app.store.layers; const s = app.store.sel; return app.store.layers.map((l) => ({ ...l, items: l.items.filter((e) => s.has(e.id)) })); };
   const prep = async () => { // Datei vorab erzeugen: iOS erlaubt das Teilen nur unmittelbar nach dem Tippen
     const k = ++n; file = null; sys.disabled = cop.disabled = dl.disabled = true; info.textContent = 'Datei wird vorbereitet …';
-    try { const f = await makeFile(app, kind, { layers: layers(), bg }); if (k !== n) return; file = f; const s = shareable(f); sys.hidden = !s; sys.file = s; cop.hidden = kind === 'krakelo'; dl.className = 'tb' + (s ? '' : ' pri'); sys.disabled = cop.disabled = dl.disabled = false;
+    try { const f = await makeFile(app, kind, { layers: layers(), bg }); if (k !== n) return; file = f; const s = shareable(f); vis(sys, s); sys.file = s; vis(cop, kind !== 'krakelo'); dl.className = 'tb' + (s ? '' : ' pri'); sys.disabled = cop.disabled = dl.disabled = false;
       info.textContent = `${f.name} · ${f.size > 1e6 ? (f.size / 1e6).toFixed(1).replace('.', ',') + ' MB' : Math.ceil(f.size / 1000) + ' KB'}${s ? '' : navigator.share ? ' · Dieses Format nimmt das Teilenmenü hier nicht an, bitte herunterladen.' : ' · Dieser Browser hat kein Teilenmenü. Kopieren und Herunterladen gehen trotzdem.'}`;
-      if (kind !== 'krakelo') { URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(f); } img.hidden = kind === 'krakelo';
-    } catch (e) { info.textContent = e.message; }
+      if (kind !== 'krakelo') { URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(f); } vis(img, kind !== 'krakelo');
+    } catch (e) { if (k === n) info.textContent = e.message; }
   };
+  const paper = toggle('Papier mit ausgeben', bg, (v) => { bg = v; prep(); });
   async function go() { try { await navigator.share({ files: [sys.file], title: app.store.doc.name }); d.close(); } catch (e) { if (e.name !== 'AbortError') { info.textContent = 'Das Teilenmenü hat die Datei abgelehnt. Bitte herunterladen.'; } } }
   async function copy() { try { if (kind === 'svg') await navigator.clipboard.writeText(await file.text()); else await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); app.toast(kind === 'svg' ? 'SVG-Code kopiert.' : 'Bild kopiert.'); } catch { info.textContent = 'Der Browser erlaubt das Kopieren hier nicht. Bitte herunterladen.'; } }
   const link = tbtn('Als Link teilen', async () => {
-    const u = await toLink({ ...app.store.doc, layers: layers() }, location.origin + location.pathname);
+    let u; try { u = await toLink({ ...app.store.doc, layers: layers() }, location.origin + location.pathname); } catch (e) { info.textContent = e.message; return; }
     if (u.length > 60000) { info.textContent = `Zu groß für einen Link (${Math.round(u.length / 1000)} KB, höchstens 60). Bitte als Krakelo-Datei teilen.`; return; }
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ title: app.store.doc.name, url: u }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(u); app.toast('Link kopiert. Die Zeichnung steckt komplett im Link.'); } catch { await askText('Link zum Kopieren', u, 'Fertig'); }
   }, { icon: 'link' });
-  const d = dialog('Teilen', '', seg('Format', Object.entries(KINDS), kind, (v) => { kind = v; prep(); }), img, h('div', {}, toggle('Papier mit ausgeben', bg, (v) => { bg = v; prep(); }), hasSel && toggle('Nur die Auswahl', only, (v) => { only = v; prep(); })), info, h('div', { class: 'row' }, sys, cop, dl, link)); prep();
+  const d = dialog('Teilen', '', seg('Format', Object.entries(KINDS), kind, (v) => { kind = v; vis(paper, v !== 'krakelo'); prep(); }), img, h('div', {}, paper, hasSel && toggle('Nur die Auswahl', only, (v) => { only = v; prep(); })), info, h('div', { class: 'row' }, sys, cop, dl, link)); vis(sys, false); d.addEventListener('close', () => { n++; URL.revokeObjectURL(img.src); }); prep();
 }
 
 // ---------- Bild vektorisieren ----------
@@ -73,35 +81,49 @@ const traceAsync = (img, opt, prog) => new Promise((ok, no) => {
   worker?.terminate();
   try { worker = new Worker(new URL('./trace-worker.js', import.meta.url), { type: 'module' }); } catch { import('./trace.js').then((m) => ok(m.trace(img, opt, prog))).catch(no); return; }
   worker.onmessage = ({ data }) => { if (data.progress != null) prog(data.progress); else if (data.error) no(new Error(data.error)); else ok(data.done); };
-  worker.onerror = () => { import('./trace.js').then((m) => ok(m.trace(img, opt, prog))).catch(no); }; worker.postMessage({ img, opt });
+  worker.onerror = () => { worker?.terminate(); import('./trace.js').then((m) => ok(m.trace(img, opt, prog))).catch(no); }; worker.postMessage({ img, opt });
 });
 export async function traceDialog(el, M = el.m) {
   const im = await app.imageReady(el.a), k = Math.min(1, 1000 / Math.max(im.width, im.height)), w = Math.max(2, Math.round(im.width * k)), hh = Math.max(2, Math.round(im.height * k));
   const src = h('canvas', { width: w, height: hh }), sx = src.getContext('2d', { willReadFrequently: true }); sx.drawImage(im, 0, 0, w, hh); const img = sx.getImageData(0, 0, w, hh);
   const o = { mode: 'farben', colors: 8, detail: 2, smooth: 0.3, speckle: 12, sens: 0.5, minLen: 6, color: app.prefs.color, keepColor: true, level: 2, dropBg: false };
   const cv = h('canvas', { class: 'vorschau', width: w, height: hh }), pg = h('progress', { max: 1, value: 0 }), info = h('p', { class: 'note' }), ctl = h('div', { class: 'ctl' }); let res = null, t, run = 0;
-  const go = (keep) => { clearTimeout(t); t = setTimeout(async () => {
-    const n = ++run; pg.hidden = false; res = keep ? res : null; info.textContent = 'Wird vektorisiert …';
-    try { const r = await traceAsync(img, { ...o }, (p) => { if (n === run) pg.value = p; }); if (n !== run || !d.open) return; res = r; const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, hh); drawLayers(x, [{ v: true, o: 1, b: 'normal', items: r }], I, { w, h: hh, dpr: 1, assets: () => null }, null, () => null);
-      info.textContent = o.mode === 'linien' ? `${r.length} Striche, jeder einzeln bearbeitbar` : `${r.length} Farbflächen, ${r.reduce((a, e) => a + e.subs.length, 0)} Konturen`; } catch (e) { info.textContent = 'Das Vektorisieren ist fehlgeschlagen: ' + e.message; }
-    pg.hidden = true;
+  const go = () => { clearTimeout(t); run++; res = null; b1.disabled = b2.disabled = true; vis(pg, true); pg.value = 0; t = setTimeout(async () => {
+    const n = ++run; info.textContent = 'Wird vektorisiert …';
+    try { const r = await traceAsync(img, { ...o }, (p) => { if (n === run) pg.value = p; }); if (n !== run || !d.open) return; res = r; b1.disabled = b2.disabled = !r.length; const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, hh); drawLayers(x, [{ v: true, o: 1, b: 'normal', items: r }], I, { w, h: hh, dpr: 1, assets: () => null }, null, () => null);
+      info.textContent = o.mode === 'linien' ? `${count(r.length, 'Strich', 'Striche')}, jeder einzeln bearbeitbar` : `${count(r.length, 'Farbfläche', 'Farbflächen')}, ${count(r.reduce((a, e) => a + e.subs.length, 0), 'Kontur', 'Konturen')}`; } catch (e) { if (n !== run) return; info.textContent = 'Das Vektorisieren ist fehlgeschlagen: ' + e.message; }
+    vis(pg, false);
   }, 220); };
   const R = (key, n, a, b, f = 1, fmt) => slider(n, { min: a, max: b, value: Math.round(o[key] * f), fmt, on: (v) => { o[key] = v / f; go(); } });
   const draw = () => fill(ctl, seg('Verfahren', [['farben', 'Farbflächen'], ['linien', 'Linien']], o.mode, (v) => { o.mode = v; o.colors = 8; draw(); go(); }), o.mode === 'farben' ? [h('p', { class: 'note' }, 'Für Fotos, Logos und Gemaltes.'), R('colors', 'Farben', 2, 32), R('detail', 'Vektorstufe', 1, 4), R('smooth', 'Glätte', 0, 100, 100), R('speckle', 'Flecken entfernen', 1, 200), toggle('Hintergrund weglassen', o.dropBg, (v) => { o.dropBg = v; go(); })] : [h('p', { class: 'note' }, 'Für abfotografierte Zeichnungen: jede Linie wird zu einem Strich mit eigener Breite.'), R('sens', 'Empfindlichkeit', 0, 100, 100), R('level', 'Vektorstufe', 1, 4), R('smooth', 'Glätte', 0, 100, 100), R('speckle', 'Flecken entfernen', 1, 200), R('minLen', 'Kurze Striche weglassen', 2, 60), toggle('Farben übernehmen', o.keepColor, (v) => { o.keepColor = v; go(); })]);
-  const put = (rep) => { if (!res?.length) { app.toast('Es wurde nichts zum Einfügen gefunden.'); return; } const g = { id: uid(), t: 'g', m: mul(M, scaling(el.w / w, el.h / hh)), c: res }; if (rep) { let hit = false; app.store.edit('Bild vektorisieren', (e) => (e.id === el.id ? ((hit = true), g) : e)); if (!hit) app.store.add([g], 'Bild vektorisieren'); } else app.store.add([g], 'Bild vektorisieren'); app.store.select([g.id]); app.set('tool', 'auswahl'); d.close(); };
-  const d = dialog('Bild vektorisieren', 'big', h('div', { class: 'zwei' }, h('div', { style: 'display:grid;gap:8px' }, cv, pg, info), h('div', { class: 'ctl' }, ctl, tbtn('Bild ersetzen', () => put(true), { class: 'pri' }), tbtn('Zusätzlich einfügen', () => put(false)))));
-  cv.getContext('2d').drawImage(src, 0, 0); d.addEventListener('close', () => { run++; worker?.terminate(); worker = null; }); draw(); go();
+  const put = (rep) => {
+    if (!res?.length) { app.toast('Es wurde nichts zum Einfügen gefunden.'); return; }
+    const S = app.store, g = (m) => ({ id: uid(), t: 'g', m: mul(m, scaling(el.w / w, el.h / hh)), c: res, ...(el.o != null ? { o: el.o } : {}) }); let id = null;
+    // Das Bild kann in einer Gruppe stecken: dann genau dort ersetzen
+    if (rep) S.edit('Bild vektorisieren', (e) => mapLeaves(e, (x) => { if (x.id !== el.id) return x; id = e.id; const n = g(x.m); if (e === x) id = n.id; return n; }));
+    if (!id) { if (!app.canAdd()) return; const n = g(M); id = n.id; S.add([n], 'Bild vektorisieren'); }
+    app.set('tool', 'auswahl'); S.select([id]); d.close();
+  };
+  const b1 = tbtn('Bild ersetzen', () => put(true), { class: 'pri' }), b2 = tbtn('Zusätzlich einfügen', () => put(false));
+  const d = dialog('Bild vektorisieren', 'big', h('div', { class: 'zwei' }, h('div', { style: 'display:grid;gap:8px' }, cv, pg, info), h('div', { class: 'ctl' }, ctl, b1, b2)));
+  cv.getContext('2d').drawImage(src, 0, 0); d.addEventListener('close', () => { run++; clearTimeout(t); worker?.terminate(); worker = null; }); draw(); go();
 }
 
 // ---------- Handschrift ----------
+const readable = (e) => e.t === 's' && e.b !== 'aqua' && e.b !== 'spray';
 export async function transcribe() {
   const S = app.store, sel = S.sel.size ? S.selected() : S.layer.items, st = []; let color = null, ids = new Set();
-  for (const e of sel) for (const [l, m] of leaves(e)) if (l.t === 's' && l.b !== 'aqua' && l.b !== 'spray') { const p = []; for (let i = 0; i < l.p.length; i += 3) { const [x, y] = apply(m, l.p[i], l.p[i + 1]); p.push(x, y, l.p[i + 2]); } st.push(p); color ||= l.c; ids.add(e.id); }
+  for (const e of sel) for (const [l, m] of leaves(e)) if (readable(l)) { const p = []; for (let i = 0; i < l.p.length; i += 3) { const [x, y] = apply(m, l.p[i], l.p[i + 1]); p.push(x, y, l.p[i + 2]); } st.push(p); color ||= l.c; ids.add(e.id); }
   if (!st.length) { app.toast('Hier gibt es keine Striche zum Transkribieren.'); return; }
   if (st.length > 700) { app.toast('Das sind sehr viele Striche. Bitte einen Teil auswählen.'); return; }
   const area = h('textarea', { rows: '4', 'aria-label': 'Erkannter Text', spellcheck: 'false' }), strip = h('div', { class: 'chars' }), info = h('p', { class: 'note' }, 'Schrift wird gelesen …'), box = boxOfAll(sel.filter((e) => ids.has(e.id)));
   let res; const text = () => area.value;
-  const ins = (rep) => { const lines = text().split('\n').length, k = app.view.cam.z, H = (box[3] - box[1]) || 40 / k, s = Math.max(8, Math.min(400, ((H * k) / lines) * 0.75)); const el = { id: uid(), t: 't', m: [1 / k, 0, 0, 1 / k, box[0], rep ? box[1] : box[3] + 12 / k], tx: text(), c: color, s, f: 'hand' }; if (!text().trim()) return; if (rep) { let done = false; S.edit('Handschrift in Text', (e) => { if (!ids.has(e.id)) return e; if (done) return null; done = true; return el; }); } else S.add([el], 'Text'); S.select([el.id]); app.set('tool', 'auswahl'); d.close(); };
+  const ins = (rep) => { const lines = text().split('\n').length, k = app.view.cam.z, H = (box[3] - box[1]) || 40 / k, s = Math.max(8, Math.min(400, ((H * k) / lines) * 0.75)); const el = { id: uid(), t: 't', m: [1 / k, 0, 0, 1 / k, box[0], rep ? box[1] : box[3] + 12 / k], tx: text(), c: color, s, f: 'hand' }; if (!text().trim()) { app.toast('Es gibt noch keinen Text zum Einfügen.'); return; }
+    if (rep) {
+      // Aus gemischten Gruppen verschwinden nur die Striche; Bilder, Texte und Muster darin bleiben
+      const rest = (e) => { if (e.t !== 'g') return readable(e) ? null : e; const c = e.c.map(rest).filter(Boolean); return c.length ? { ...e, c } : null; }; let done = false;
+      if (!S.edit('Handschrift in Text', (e) => { if (!ids.has(e.id)) return e; const k = [rest(e), !done && el].filter(Boolean); done = true; return k; })) { app.toast('Die Striche liegen auf einer gesperrten oder ausgeblendeten Ebene.'); return; }
+    } else { if (!app.canAdd()) return; S.add([el], 'Text'); } app.set('tool', 'auswahl'); S.select([el.id]); d.close(); };
   const train = tbtn('Korrigierte Zeichen merken', () => { const t = app.prefs.trainer.slice(); let n = 0; for (const c of res.chars) if (c.fix && c.fix !== c.ch) { t.push(makeSample(c.fix, c.strokes, c.u, c.b)); n++; } if (!n) { app.toast('Erst unter einem Zeichen den richtigen Buchstaben eintragen.'); return; } app.set('trainer', t.slice(-300)); app.toast(`${n} Zeichen gelernt.`); read(); }, { icon: 'ok' });
   const read = () => { res = recognize(st, app.prefs.trainer); area.value = res.text; info.textContent = `${res.chars.length} Zeichen gelesen. Am besten klappt Druckschrift mit etwas Abstand; verbundene Schreibschrift wird nicht erkannt.`;
     fill(strip, res.chars.map((c, i) => { const cv = h('canvas', { width: 92, height: 108 }), x = cv.getContext('2d'), b = c.box, k = Math.min(76 / Math.max(b[2] - b[0], 1e-9), 92 / Math.max(b[3] - b[1], 1e-9), 6 / c.u); x.lineWidth = 4; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = '#1f2a6b'; for (const s of c.strokes) { x.beginPath(); for (let j = 0; j < s.length; j += 3) x.lineTo((s[j] - (b[0] + b[2]) / 2) * k + 46, (s[j + 1] - (b[1] + b[3]) / 2) * k + 54); x.stroke(); }
@@ -115,25 +137,28 @@ export async function transcribe() {
 
 // ---------- Text ----------
 export function textDialog(world, el) {
-  const a = h('textarea', { rows: '4', 'aria-label': 'Text' }); a.value = el?.tx || ''; const z = app.view.cam.z; let f = el?.f || 'hand', s = el ? el.s * scaleOf(el.m) * z : 32;
+  if (!el && !app.canAdd()) return;
+  const a = h('textarea', { rows: '4', maxlength: '20000', 'aria-label': 'Text' }); a.value = el?.tx || ''; const z = app.view.cam.z; let f = el?.f || 'hand', s = el ? el.s * scaleOf(el.m) * z : 32;
   const look = () => { a.style.fontFamily = FONTS[f]; }; look();
-  const d = dialog(el ? 'Text ändern' : 'Text setzen', 'small', a, seg('Schrift', [['hand', 'Hand'], ['sans', 'Klar'], ['serif', 'Buch'], ['mono', 'Fest']], f, (v) => { f = v; look(); }), slider('Größe', { min: 6, max: 300, value: s, log: true, on: (v) => { s = v; } }), h('footer', {}, tbtn('Abbrechen', () => d.close()), tbtn(el ? 'Übernehmen' : 'Einfügen', () => {
-    const tx = a.value.replace(/\s+$/, ''); d.close(); if (!tx.trim()) return;
-    if (el) app.store.edit('Text ändern', (e) => (e.id === el.id ? { ...e, tx, f, s: s / scaleOf(e.m) / z } : e)); else { const n = { id: uid(), t: 't', m: [1 / z, 0, 0, 1 / z, world[0], world[1] - s / z / 1.5], tx, c: app.prefs.color, s, f }; app.store.add([n], 'Text'); app.store.select([n.id]); app.set('tool', 'auswahl'); }
-  }, { class: 'pri' }))); a.focus();
+  const d = dialog(el ? 'Text ändern' : 'Text setzen', 'small', a, seg('Schrift', [['hand', 'Hand'], ['sans', 'Klar'], ['serif', 'Buch'], ['mono', 'Fest']], f, (v) => { f = v; look(); }), slider('Größe', { min: 6, max: 300, value: s, log: true, fmt: Math.round, on: (v) => { s = v; } }), h('footer', {}, tbtn('Abbrechen', () => d.close()), tbtn(el ? 'Übernehmen' : 'Einfügen', () => done(), { class: 'pri' })));
+  const done = () => {
+    const tx = a.value.replace(/\s+$/, ''); d.close(); if (!tx.trim()) { if (el) app.store.edit('Text löschen', (e) => (e.id === el.id ? null : e)); return; }
+    if (el) app.store.edit('Text ändern', (e) => (e.id === el.id ? { ...e, tx, f, s: s / scaleOf(e.m) / z } : e)); else { const n = { id: uid(), t: 't', m: [1 / z, 0, 0, 1 / z, world[0], world[1] - s / z / 1.5], tx, c: app.prefs.color, s, f }; app.store.add([n], 'Text'); app.set('tool', 'auswahl'); app.store.select([n.id]); }
+  };
+  a.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); done(); } }); a.focus();
 }
 
 // ---------- Fehlerbericht ----------
 export async function bugReport() {
-  const rec = app.debug, clip = await rec.clip().catch(() => null), txt = h('textarea', { rows: '3', placeholder: 'Was ist passiert? Was hast du erwartet?', 'aria-label': 'Beschreibung' }); let withDoc = false;
+  const rec = app.debug, clip = await rec.clip().catch(() => null), txt = h('textarea', { rows: '3', placeholder: 'Was ist passiert? Was hast du erwartet?', 'aria-label': 'Beschreibung' }); let withDoc = false, withVid = !!clip;
   const log = rec.log.slice(), S = app.store; let count = 0, strokes = 0; for (const l of S.layers) for (const e of l.items) for (const [x] of leaves(e)) { count++; if (x.t === 's') strokes++; }
   const meta = () => { const { trainer, recent, lastDoc, ...prefs } = app.prefs; return { krakelo: VERSION, gebaut: BUILT, zeit: new Date().toISOString(), beschreibung: txt.value, browser: navigator.userAgent, bildschirm: [innerWidth, innerHeight, devicePixelRatio], installiert: matchMedia('(display-mode: standalone)').matches, dokument: { ebenen: S.layers.length, elemente: count, striche: strokes, zoom: app.view.cam.z, bildaufbau_ms: Math.round(app.view.cost) }, einstellungen: prefs, protokoll: log }; };
-  const files = () => { const s = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-'), f = [new File([JSON.stringify(meta(), null, 1)], `krakelo-bericht-${s}.json.txt`, { type: 'text/plain' })]; if (clip) f.push(new File([clip], `krakelo-video-${s}.${clip.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: clip.type })); if (withDoc) f.push(new File([stringify([S.doc])], `krakelo-dokument-${s}.krakelo.txt`, { type: 'text/plain' })); return f; };
+  const files = () => { const s = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-'), f = [new File([JSON.stringify(meta(), null, 1)], `krakelo-bericht-${s}.json.txt`, { type: 'text/plain' })]; if (withVid) f.push(new File([clip], `krakelo-video-${s}.${clip.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: clip.type })); if (withDoc) f.push(new File([stringify([S.doc])], `krakelo-dokument-${s}.krakelo.txt`, { type: 'text/plain' })); return f; };
   const url = clip && URL.createObjectURL(clip), can = (() => { try { return navigator.canShare?.({ files: files() }); } catch { return false; } })();
   const d = dialog('Fehler melden', '', h('p', { class: 'note' }, clip ? 'Dieses Video zeigt die letzten Sekunden auf dem Blatt. Es liegt nur auf deinem Gerät, bis du es selbst weitergibst.' : rec.supported ? 'Die Videoaufnahme ist aus. Du kannst sie in den Einstellungen einschalten.' : 'Dieser Browser kann kein Video aufnehmen. Das Protokoll ist trotzdem dabei.'),
-    clip && h('video', { class: 'vorschau', src: url, controls: true, muted: true, playsinline: true, autoplay: true, loop: true }), txt, toggle('Zeichnung beilegen', false, (v) => { withDoc = v; }, 'Hilft, wenn der Fehler nur bei diesem Scribble auftritt'),
+    clip && h('video', { class: 'vorschau', src: url, controls: true, muted: true, playsinline: true, autoplay: true, loop: true }), txt, clip && toggle('Video beilegen', true, (v) => { withVid = v; }, 'Zeigt, was zuletzt auf dem Blatt zu sehen war'), toggle('Zeichnung beilegen', false, (v) => { withDoc = v; }, 'Hilft, wenn der Fehler nur bei diesem Scribble auftritt'),
     h('div', { class: 'row' }, can && tbtn('Teilen …', async () => { try { await navigator.share({ files: files(), title: 'Krakelo-Fehlerbericht' }); } catch (e) { if (e.name !== 'AbortError') files().forEach((f) => download(f)); } }, { icon: 'teilen', class: 'pri' }), tbtn('Dateien speichern', () => files().forEach((f, i) => setTimeout(() => download(f), i * 400)), { icon: 'datei', class: can ? '' : 'pri' }),
-      tbtn('GitHub-Issue öffnen', () => { files().forEach((f, i) => setTimeout(() => download(f), i * 400)); const b = `${txt.value || '(Beschreibung)'}\n\n---\nKrakelo ${VERSION}\n${navigator.userAgent}\n\nBitte Video und Bericht aus den Downloads hier hineinziehen.`; open(`${REPO}/issues/new?title=${encodeURIComponent((txt.value.split('\n')[0] || 'Fehlerbericht').slice(0, 80))}&body=${encodeURIComponent(b)}`, '_blank', 'noopener'); }, { icon: 'link' })), h('p', { class: 'note' }, 'GitHub-Issues sind öffentlich. Video und Bericht werden heruntergeladen, du hängst sie dort selbst an.'));
+      tbtn('GitHub-Issue öffnen', () => { files().forEach((f, i) => setTimeout(() => download(f), i * 400)); const b = `${txt.value.slice(0, 3000) || '(Beschreibung)'}\n\n---\nKrakelo ${VERSION}\n${navigator.userAgent}\n\nBitte ${withVid ? 'Video und Bericht' : 'den Bericht'} aus den Downloads hier hineinziehen.`; open(`${REPO}/issues/new?title=${encodeURIComponent((txt.value.split('\n')[0] || 'Fehlerbericht').slice(0, 80))}&body=${encodeURIComponent(b)}`, '_blank', 'noopener'); }, { icon: 'link' })), h('p', { class: 'note' }, 'GitHub-Issues sind öffentlich. Die Dateien werden heruntergeladen, du hängst sie dort selbst an.'));
   d.addEventListener('close', () => url && URL.revokeObjectURL(url));
 }
 
@@ -141,12 +166,12 @@ export async function bugReport() {
 const STATE = { idle: '', aus: 'Entwicklungsfassung ohne Updateprüfung', sucht: 'Suche nach Updates …', laedt: 'Neue Version wird geladen …', bereit: 'Neue Version ist bereit', aktuell: 'Krakelo ist auf dem neuesten Stand', offline: 'Offline: Prüfung gerade nicht möglich', fehler: 'Updateprüfung fehlgeschlagen, bitte später erneut versuchen' };
 export const updateText = (s) => STATE[s] || '';
 export async function settings() {
-  const P = app.prefs, U = app.updater, up = h('p', { class: 'note' }), go = tbtn('Neu starten und aktualisieren', () => app.applyUpdate(), { class: 'pri' }), sync = () => { up.textContent = `Version ${VERSION}${BUILT ? ' vom ' + when(BUILT) : ''}. ${updateText(U.state)}`; go.hidden = U.state !== 'bereit'; };
+  const P = app.prefs, U = app.updater, up = h('p', { class: 'note' }), go = tbtn('Neu starten und aktualisieren', () => app.applyUpdate(), { class: 'pri' }), sync = () => { up.textContent = `Version ${VERSION}${BUILT ? ' vom ' + when(BUILT) : ''}. ${updateText(U.state)}`; vis(go, U.state === 'bereit'); };
   const kz = h('div', { class: 'kz' }), keys = () => fill(kz, app.cmd.list.filter((c) => !c.hidden).map((c) => [h('span', {}, c.title), h('span', {}, app.cmd.keysOf(c).map((k) => h('kbd', {}, pretty(k)))), btn('stift', `Kürzel für „${c.title}“ ändern`, () => app.cmd.record(c.id, keys))])); keys();
   const space = h('p', { class: 'note' }); navigator.storage?.estimate?.().then((e) => { space.textContent = `Belegter Speicher: ${(e.usage / 1e6).toFixed(1).replace('.', ',')} MB. Alles liegt nur in diesem Browser. Wer Browserdaten löscht, löscht auch die Scribbles, also gelegentlich sichern.`; }).catch(() => {});
   const d = dialog('Einstellungen', '',
     h('div', {}, select('Finger', { auto: 'Zeichnet, bis ein Stift benutzt wird', ja: 'Zeichnet immer', nein: 'Verschiebt immer das Blatt' }, P.finger, (v) => app.set('finger', v)), select('Aussehen', { auto: 'Wie das System', light: 'Hell', dark: 'Dunkel' }, P.theme, (v) => app.set('theme', v)), toggle('Tipp-Gesten', P.tapUndo, (v) => app.set('tapUndo', v), 'Zwei Finger: rückgängig, drei Finger: wiederholen'),
       toggle('Debugvideo mitlaufen lassen', P.debug, (v) => app.set('debug', v), app.debug.supported ? 'Behält die letzten 20 bis 40 Sekunden für Fehlerberichte, nur auf diesem Gerät' : 'Von diesem Browser nicht unterstützt')),
-    h('details', {}, h('summary', {}, 'Tastenkürzel'), kz, tbtn('Alle auf Standard zurücksetzen', () => { app.set('keys', {}); keys(); })), h('h3', {}, 'Updates'), up, h('div', { class: 'row' }, go, tbtn('Nach Updates suchen', () => U.check(), { icon: 'aktual' })), h('h3', {}, 'Speicher'), space, h('div', { class: 'row' }, tbtn('Alle Scribbles sichern', backup, { icon: 'datei' }), tbtn('Fehler melden', () => { d.close(); app.cmd.run('fehlerbericht'); }, { icon: 'kaefer' })), h('p', { class: 'note' }, 'Krakelo ist freie Software (MIT-Lizenz). ', h('a', { href: REPO, target: '_blank', rel: 'noopener', style: 'color:var(--accent)' }, 'Quelltext')));
+    h('details', {}, h('summary', {}, 'Tastenkürzel'), kz, tbtn('Alle auf Standard zurücksetzen', () => { app.set('keys', {}); keys(); })), h('h3', {}, 'Updates'), up, h('div', { class: 'row' }, go, tbtn('Nach Updates suchen', () => U.check(), { icon: 'aktual' })), h('h3', {}, 'Speicher'), space, h('div', { class: 'row' }, tbtn('Alle Scribbles sichern', safe(backup), { icon: 'datei' }), tbtn('Fehler melden', () => { d.close(); app.cmd.run('fehlerbericht'); }, { icon: 'kaefer' })), h('p', { class: 'note' }, 'Krakelo ist freie Software (MIT-Lizenz). ', h('a', { href: REPO, target: '_blank', rel: 'noopener', style: 'color:var(--accent)' }, 'Quelltext')));
   U.addEventListener('state', sync); d.addEventListener('close', () => U.removeEventListener('state', sync)); sync();
 }

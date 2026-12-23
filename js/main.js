@@ -28,68 +28,131 @@ app.toast = (text, action) => {
 const theme = () => { const t = app.prefs.theme, d = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme = d ? 'dark' : 'light'; document.querySelector('meta[name=theme-color]').content = d ? '#131725' : '#e9edf5'; };
 
 // ---------- Speichern und Laden ----------
-let timer, saving = Promise.resolve();
+// doc.saved: liegt in der Ablage · doc.rev: Stand dort · doc.stand: Änderungszeit des zuletzt gespeicherten Inhalts
+let timer, since = 0, saving = Promise.resolve(), switching = Promise.resolve();
+const tab = uid(), S = () => app.store;
+/** Bilder eines Dokuments laden, unabhängig davon, welches gerade offen ist */
+const pictures = async (doc) => {
+  const m = new Map();
+  await Promise.all(Object.entries(doc.assets).map(async ([id, a]) => { const c = app.assets.get(id); if (c?.width) { m.set(id, c); return; } const im = new Image(); im.src = a.src; try { await im.decode(); m.set(id, im); } catch { /* unlesbar: bleibt leer */ } }));
+  return (id) => m.get(id) || null;
+};
 const thumb = async (doc) => {
-  let b = docBox(doc.layers); if (isEmpty(b)) return null; b = grow(b, Math.max(b[2] - b[0], b[3] - b[1]) * 0.05);
-  // Auf 4:3 bringen, damit die Vorschau in der Galerie nichts abschneidet
-  const w = b[2] - b[0], q = b[3] - b[1], W = Math.max(w, (q * 4) / 3), H = (W * 3) / 4; b = [b[0] - (W - w) / 2, b[1] - (H - q) / 2, b[2] + (W - w) / 2, b[3] + (H - q) / 2];
-  return renderTo(doc.layers, doc.paper, b, 400 / W, (i) => app.image(i)).toDataURL('image/jpeg', 0.8);
+  try {
+    const pics = await pictures(doc); let b = docBox(doc.layers); if (isEmpty(b)) return null; b = grow(b, Math.max(b[2] - b[0], b[3] - b[1]) * 0.05);
+    // Auf 4:3 bringen, damit die Vorschau in der Galerie nichts abschneidet
+    const w = b[2] - b[0], q = b[3] - b[1], W = Math.max(w, (q * 4) / 3), H = (W * 3) / 4; b = [b[0] - (W - w) / 2, b[1] - (H - q) / 2, b[2] + (W - w) / 2, b[3] + (H - q) / 2];
+    return renderTo(doc.layers, doc.paper, b, 400 / W, pics).toDataURL('image/jpeg', 0.8);
+  } catch (e) { app.debug.add('FEHLER', 'Vorschau: ' + e); return null; } // Ohne Vorschau speichern ist besser als gar nicht
 };
-app.saveNow = () => (saving = saving.catch(() => {}).then(async () => {
-  clearTimeout(timer); const S = app.store, doc = S.doc; if (!S.dirty) return;
-  // Leere, nie benutzte Blätter nicht ablegen
-  if (!doc.saved && doc.layers.every((l) => !l.items.length)) return;
-  S.dirty = false;
-  try { const st = await storage(); await st.put({ id: doc.id, name: doc.name, created: doc.created, modified: doc.modified, thumb: await thumb(doc) }, stringify([doc])); doc.saved = true; app.prefs.lastDoc = doc.id; app.save(); channel?.postMessage({ saved: doc.id, tab }); }
-  catch (e) { S.dirty = true; app.debug.add('FEHLER', 'Speichern: ' + e); app.toast('Speichern fehlgeschlagen. Sichere das Scribble als Datei.', ['Sichern', () => app.cmd.run('speichern')]); }
-}));
-const later = () => { clearTimeout(timer); timer = setTimeout(app.saveNow, 1200); };
-const tab = uid();
-const show = (doc) => { app.preview?.cancel(); app.assets.clear(); app.store.load(doc); app.view.cam = { ...doc.cam }; app.view.live = null; app.view.hidden = null; app.view.redraw(); ui.syncZoom(); };
-app.newDoc = async (skip) => { if (!skip) await app.saveNow(); const d = newDoc('Gekrakel ' + new Date().toLocaleDateString('de', { day: 'numeric', month: 'long' })); d.paper = { ...app.store.doc.paper }; show(d); };
-app.openId = async (id) => { if (id === app.store.doc.id) return; await app.saveNow(); const j = await (await storage()).get(id); if (!j) throw new Error('Dieses Scribble wurde nicht gefunden.'); const [d] = parse(j); d.saved = true; show(d); app.prefs.lastDoc = id; app.save(); };
-/** Öffnet importierte Dokumente als eigene Kopien, wenn die ID schon vergeben ist */
-app.importDocs = async (docs) => {
-  if (!docs.length) throw new Error('Die Datei enthält keine Scribbles.');
-  await app.saveNow(); const st = await storage(), have = new Set((await st.list()).map((m) => m.id));
-  for (const d of docs) { if (have.has(d.id) || d.id === app.store.doc.id) d.id = uid(); have.add(d.id); }
-  for (const d of docs.slice(1)) await st.put({ id: d.id, name: d.name, created: d.created, modified: d.modified, thumb: null }, stringify([d]));
-  show(docs[0]); app.store.dirty = true; await app.saveNow(); app.toast(docs.length > 1 ? `${docs.length} Scribbles importiert.` : `„${docs[0].name}“ geöffnet.`);
+const metaOf = (doc, t) => ({ id: doc.id, name: doc.name, created: doc.created, modified: doc.modified, thumb: t });
+/** Leere, nie benutzte Blätter werden nicht abgelegt */
+const unsaved = () => S().dirty && (S().doc.saved || S().doc.keep || S().doc.layers.some((l) => l.items.length));
+const save = async () => {
+  clearTimeout(timer); since = 0; const doc = S().doc; if (!unsaved()) return true;
+  S().dirty = false;
+  try {
+    const st = await storage(); if (doc.modified !== doc.stand || !doc.thumb) doc.thumb = await thumb(doc);
+    // Ab hier ohne Unterbrechung: Inhalt, Zeit und Name gehören zusammen
+    const at = doc.modified, view = doc.saved && at === doc.stand, put = (o) => st.put(metaOf(doc, doc.thumb), stringify([doc]), o);
+    try { doc.rev = await put({ base: doc.rev ?? null, ...(view ? { rev: doc.rev } : {}) }); }
+    catch (e) {
+      if (e.name !== 'Konflikt') throw e;
+      if (view) { refresh(); return true; } // Nur der Bildausschnitt ist anders: die neuere Fassung bleibt unberührt
+      if (e.weg) doc.rev = await put(); // anderswo gelöscht, hier weitergezeichnet
+      else { doc.id = uid(); doc.name = `${doc.name.slice(0, 100)} (2. Fenster)`; doc.rev = await put(); ui.syncHead(); app.toast('Dieses Scribble wurde auch in einem anderen Fenster geändert. Deine Fassung liegt jetzt als eigene Kopie vor.'); }
+    }
+    doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); if (!view) channel?.postMessage({ saved: doc.id, tab });
+    return true;
+  } catch (e) { if (S().doc === doc) S().dirty = true; app.debug.add('FEHLER', 'Speichern: ' + e); app.toast('Speichern fehlgeschlagen. Sichere das Scribble als Datei.', ['Sichern', () => app.cmd.run('speichern')]); return false; }
 };
-app.openFiles = async (files) => {
-  for (const f of files) {
-    if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|avif|heic)$/i.test(f.name)) await app.insertImage(f);
-    else if (f.size > 3e8) throw new Error('Die Datei ist zu groß.'); else await app.importDocs(parse(await f.text()));
+/** Legt das offene Scribble ab; false, wenn das nicht gelang */
+app.saveNow = () => (saving = saving.then(save));
+// Kurz nach der letzten Änderung, bei stetigem Zeichnen spätestens nach zehn Sekunden
+const later = () => { since ||= Date.now(); clearTimeout(timer); timer = setTimeout(app.saveNow, Math.max(0, Math.min(1200, since + 10000 - Date.now()))); };
+/** Wartet einen laufenden Strich ab und speichert, bis nichts mehr offen ist. Danach darf ohne weiteres await gewechselt werden. */
+const settled = async () => {
+  for (;;) {
+    while (app.tools.mode) await new Promise((r) => setTimeout(r, 30));
+    if (!unsaved()) return; if (!(await app.saveNow())) throw new Error('Das Scribble bleibt offen, weil es sich nicht speichern ließ.');
   }
+};
+/** Wechsel nacheinander ausführen, damit der letzte Klick gewinnt */
+const queue = (f) => { const p = switching.then(f); switching = p.catch(() => {}); return p; };
+const show = (doc) => { app.preview?.cancel(); app.assets.clear(); app.store.load(doc); app.view.cam = { ...doc.cam }; app.view.live = null; app.view.hidden = null; app.view.redraw(); ui.syncZoom(); };
+const load = async (id) => { const r = await (await storage()).load(id); if (!r) return null; const [d] = parse(r.json); return Object.assign(d, { id, saved: true, rev: r.rev, stand: d.modified }); };
+/** Übernimmt eine neuere Fassung aus einem anderen Fenster, solange hier nichts Eigenes offen ist */
+const refresh = () => queue(async () => {
+  const doc = S().doc; if (!doc.saved) return; const d = await load(doc.id).catch(() => null);
+  if (!d || d.rev === doc.rev || S().doc !== doc || doc.modified !== doc.stand || app.tools.mode || app.preview || document.querySelector('dialog[open]')) return;
+  d.cam = { ...app.view.cam }; show(d);
+});
+const blank = () => { const d = newDoc('Gekrakel ' + new Date().toLocaleDateString('de', { day: 'numeric', month: 'long' })); d.paper = { ...app.store.doc.paper }; return d; };
+app.newDoc = () => queue(async () => { await settled(); show(blank()); });
+app.openId = (id) => queue(async () => { if (id === S().doc.id) return; const d = await load(id); if (!d) throw new Error('Dieses Scribble wurde nicht gefunden.'); await settled(); show(d); app.prefs.lastDoc = id; app.save(); });
+/** Löscht ein Scribble; ist es gerade offen, folgt ein leeres Blatt */
+app.deleteId = (id) => queue(async () => {
+  const st = await storage(); if (id !== S().doc.id) { await st.del(id); return; }
+  clearTimeout(timer); S().dirty = false; await saving; await st.del(id); show(blank());
+});
+app.renameDoc = (n) => { S().doc.name = n; S().doc.keep = true; S().touch(); ui.syncHead(); later(); };
+/** Öffnet importierte Dokumente als eigene Kopien, wenn die ID schon vergeben ist */
+app.importDocs = (docs) => queue(async () => {
+  if (!docs?.length) throw new Error('Die Datei enthält keine Scribbles.');
+  const st = await storage(), have = new Set((await st.list()).map((m) => m.id));
+  for (const d of docs) { if (have.has(d.id) || d.id === S().doc.id) d.id = uid(); have.add(d.id); }
+  for (const d of docs.slice(1)) await st.put(metaOf(d, await thumb(d)), stringify([d]));
+  await settled(); show(docs[0]); docs[0].keep = true; S().dirty = true; await app.saveNow(); app.toast(docs.length > 1 ? `${docs.length} Scribbles importiert.` : `„${docs[0].name}“ geöffnet.`);
+});
+/** Öffnet Dateien der Reihe nach; eine unlesbare hält die übrigen nicht auf */
+app.openFiles = async (files, at) => {
+  let bad = null, n = 0; const next = () => { const o = (24 * n++) / app.view.cam.z; return at ? [at[0] + o, at[1] + o] : [app.view.cam.x + o, app.view.cam.y + o]; };
+  for (const f of files) try {
+    if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|avif|heic)$/i.test(f.name)) { await app.insertImage(f, next()); continue; }
+    if (f.size > 3e8) throw new Error('Die Datei ist zu groß.'); const t = await f.text();
+    // Einfache Textdateien (auch aus dem Teilenmenü) werden zu Text auf dem Blatt
+    if (/^text\/plain/.test(f.type) && !/\.krakelo(\.txt)?$/i.test(f.name) && !/^\s*\{/.test(t)) { if (t.trim()) app.pasteText(t, at && next()); } else await app.importDocs(parse(t));
+  } catch (e) { bad ||= files.length > 1 ? new Error(`${f.name}: ${e.message}`) : e; }
+  if (bad) throw bad;
 };
 const pickFile = (accept, multiple) => new Promise((ok) => { const i = h('input', { type: 'file', accept, multiple, style: 'display:none' }); i.addEventListener('change', () => { ok([...i.files]); i.remove(); }); i.addEventListener('cancel', () => { ok([]); i.remove(); }); document.body.append(i); i.click(); });
 
 // ---------- Bilder ----------
+/** Kann auf der aktiven Ebene etwas eingefügt werden? Sagt sonst, warum nicht. */
+app.canAdd = () => { const l = app.store.layer; if (!l.lock && l.v) return true; app.toast(l.lock ? 'Die aktive Ebene ist gesperrt.' : 'Die aktive Ebene ist ausgeblendet.'); return false; };
 app.insertImage = async (blob, at) => {
+  if (!app.canAdd()) return null;
   const url = URL.createObjectURL(blob), im = new Image(); im.src = url;
   try { await im.decode(); } catch { URL.revokeObjectURL(url); throw new Error('Dieses Bildformat kann der Browser nicht lesen.'); }
   const iw = im.naturalWidth || 800, ih = im.naturalHeight || 800, k = Math.min(1, 2400 / Math.max(iw, ih)), c = h('canvas', { width: Math.max(1, Math.round(iw * k)), height: Math.max(1, Math.round(ih * k)) }), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-  const px = x.getImageData(0, 0, c.width, c.height).data; let alpha = false; for (let i = 3; i < px.length; i += 4 * 7) if (px[i] < 250) { alpha = true; break; }
-  const src = c.toDataURL(alpha ? 'image/png' : 'image/jpeg', 0.9), id = uid(), v = app.view, z = v.cam.z, s = Math.min((v.W * 0.7) / c.width, (v.H * 0.6) / c.height, 1.5) / z, [wx, wy] = at || [v.cam.x, v.cam.y];
-  app.store.doc.assets[id] = { src, w: c.width, h: c.height }; await app.imageReady(id);
+  const px = x.getImageData(0, 0, c.width, c.height).data; let alpha = false; for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { alpha = true; break; }
+  // Logos und Zeichnungen verlustfrei lassen, wenn das nicht viel größer ist; nur Fotos werden JPEG
+  const jpg = alpha ? null : c.toDataURL('image/jpeg', 0.9), png = alpha || blob.type !== 'image/jpeg' ? c.toDataURL('image/png') : null, src = png && (!jpg || png.length < Math.max(4e5, jpg.length * 1.5)) ? png : jpg;
+  const id = uid(), v = app.view, z = v.cam.z, s = Math.min((v.W * 0.7) / c.width, (v.H * 0.6) / c.height, 1.5) / z, [wx, wy] = at || [v.cam.x, v.cam.y];
+  // Erst fertig laden, dann ohne Unterbrechung einfügen: das Scribble kann inzwischen gewechselt haben
+  const pic = new Image(); pic.src = src; await pic.decode(); if (!app.canAdd()) return null;
+  app.assets.set(id, pic); app.store.doc.assets[id] = { src, w: c.width, h: c.height };
   const el = { id: uid(), t: 'i', a: id, w: c.width, h: c.height, m: [s, 0, 0, s, wx - (c.width * s) / 2, wy - (c.height * s) / 2] };
-  app.store.add([el], 'Bild einfügen'); app.store.select([el.id]); app.set('tool', 'auswahl'); app.toast('Bild eingefügt.', ['Vektorisieren', () => D.traceDialog(el)]); return el;
+  app.store.add([el], 'Bild einfügen'); app.set('tool', 'auswahl'); app.store.select([el.id]); app.toast('Bild eingefügt.', ['Vektorisieren', () => app.cmd.run('vektorisieren')]); return el;
 };
 
 // ---------- Zwischenablage ----------
-let clip = null;
+let clip = null, pasted = null, times = 0;
 const CLIP = '{"format":"krakelo"';
-const clipText = () => { const S = app.store, d = { ...S.doc, name: 'Zwischenablage', layers: [{ ...S.layer, items: S.selected() }] }; return stringify([d]); };
-app.copy = () => { clip = clipText(); navigator.clipboard?.writeText(clip).catch(() => {}); };
+app.copy = (cut) => { const s = app.store; clip = stringify([{ ...s.doc, name: 'Zwischenablage', layers: [{ ...s.layer, items: s.selected() }] }]); [pasted, times] = cut ? [clip, -1] : [null, 0]; navigator.clipboard?.writeText(clip).catch(() => {}); };
 app.pasteText = (t, at) => {
-  const S = app.store, v = app.view;
-  if (!t.startsWith(CLIP)) { const z = v.cam.z, el = { id: uid(), t: 't', m: [1 / z, 0, 0, 1 / z, ...(at || [v.cam.x - 150 / z, v.cam.y])], tx: t.slice(0, 20000), c: app.prefs.color, s: 24, f: 'hand' }; S.add([el], 'Text einfügen'); S.select([el.id]); app.set('tool', 'auswahl'); return; }
-  const [d] = parse(t); Object.assign(S.doc.assets, d.assets); let els = d.layers.flatMap((l) => l.items).map(reId); if (!els.length) return;
-  const b = boxOfAll(els), z = v.cam.z, cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, [sx, sy] = v.toScreen(cx, cy), size = Math.max(b[2] - b[0], b[3] - b[1]) * z;
-  // Liegt das Original im Blick, leicht versetzt einfügen, sonst mittig
-  const visible = sx > 0 && sy > 0 && sx < v.W && sy < v.H && size > 8 && size < v.W * 4; let M = at ? translate(at[0] - cx, at[1] - cy) : visible ? translate(22 / z, 22 / z) : translate(v.cam.x - cx, v.cam.y - cy);
+  if (!app.canAdd()) return; const s = app.store, v = app.view, z = v.cam.z;
+  if (!t.startsWith(CLIP)) { const el = { id: uid(), t: 't', m: [1 / z, 0, 0, 1 / z, ...(at || [v.cam.x - 150 / z, v.cam.y])], tx: t.replace(/\r\n?/g, '\n').replace(/\s+$/, '').slice(0, 20000), c: app.prefs.color, s: 24, f: 'hand' }; s.add([el], 'Text einfügen'); app.set('tool', 'auswahl'); s.select([el.id]); return; }
+  const [d] = parse(t), names = {}; let els = d.layers.flatMap((l) => l.items).map(reId); if (!els.length) return;
+  // Gleiche Bild-ID mit anderem Inhalt darf das vorhandene Bild nicht ersetzen
+  for (const [k, a] of Object.entries(d.assets)) { const old = s.doc.assets[k], n = old && old.src !== a.src ? uid() : k; names[k] = n; s.doc.assets[n] = a; }
+  els = els.map((e) => mapLeaves(e, (x) => (x.t === 'i' && names[x.a] !== x.a ? { ...x, a: names[x.a] } : x)));
+  const b = boxOfAll(els), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, [sx, sy] = v.toScreen(cx, cy), size = Math.max(b[2] - b[0], b[3] - b[1]) * z;
+  // Liegt das Original im Blick, leicht versetzt einfügen (mehrfach: als Treppe), sonst mittig
+  times = pasted === t ? times + 1 : 1; pasted = t; const o = (22 * times) / z, o1 = o - 22 / z;
+  const visible = sx > 0 && sy > 0 && sx < v.W && sy < v.H && size > 8 && size < v.W * 4; let M = at ? translate(at[0] - cx, at[1] - cy) : visible ? translate(o, o) : translate(v.cam.x - cx + o1, v.cam.y - cy + o1);
   if (!at && !visible && (size < 8 || size > v.W * 4)) { const k = Math.min(v.W, v.H) / 2 / size; M = mul(M, scaling(k, k, cx, cy)); }
-  els = els.map((e) => ({ ...e, m: mul(M, e.m) })); S.add(els, 'Einfügen'); S.select(els.map((e) => e.id)); app.set('tool', 'auswahl'); clip = clipText();
+  els = els.map((e) => ({ ...e, m: mul(M, e.m) })); s.add(els, 'Einfügen'); app.set('tool', 'auswahl'); s.select(els.map((e) => e.id));
 };
 app.duplicate = (M) => {
   const S = app.store, o = 22 / app.view.cam.z; M ||= translate(o, o); const ids = [], src = new Set(S.sel);
@@ -116,7 +179,7 @@ function commands() {
   C.add('w-stift', 'Zeichnen', 'Werkzeug', ['P', 'B'], tool('stift'), { words: 'stift pinsel' }); C.add('w-radierer', 'Radieren', 'Werkzeug', 'E', tool('radierer'), { words: 'löschen' });
   C.add('w-auswahl', 'Auswählen', 'Werkzeug', 'V', tool('auswahl'), { words: 'lasso markieren selektieren' }); C.add('w-hand', 'Blatt verschieben', 'Werkzeug', 'H', tool('hand'));
   C.add('w-text', 'Text setzen', 'Werkzeug', 'T', tool('text')); C.add('pipette', 'Farbe aufnehmen', 'Werkzeug', 'I', () => { app.tools.prevTool = app.prefs.tool === 'pipette' ? 'stift' : app.prefs.tool; app.set('tool', 'pipette'); }, { words: 'pipette' });
-  C.add('w-bild', 'Bild einfügen', 'Einfügen', 'Mod+Shift+I', async () => { const f = await pickFile('image/*', true); for (const x of f) await app.insertImage(x); }, { words: 'foto' });
+  C.add('w-bild', 'Bild einfügen', 'Einfügen', 'Mod+Shift+I', async () => { const f = await pickFile('image/*', true); if (f.length) await app.openFiles(f); }, { words: 'foto' });
   C.add('w-ornament', 'Ornamente und Fraktale', 'Werkzeug', 'O', () => ui.toggle('ornament'), { words: 'symmetrie kaleidoskop spirograph' }); C.add('w-teller', 'Mischteller', 'Aquarell', 'M', () => ui.toggle('teller'), { words: 'farben mischen palette' });
   C.add('aquarell', 'Aquarellumgebung', 'Aquarell', 'Shift+A', () => { app.prefs.brush = 'aqua'; app.set('tool', 'stift'); app.set('brush', 'aqua'); if (S.doc.paper.k !== 'aquarell') S.setPaper({ k: 'aquarell', c: '#fdfbf5' }); ui.panel('teller'); }, { words: 'wasserfarbe malen' });
   C.add('pinsel', 'Stifte und Pinsel', 'Ansicht', 'Shift+P', () => ui.toggle('pinsel')); C.add('farbe', 'Farbe', 'Ansicht', 'C', () => ui.toggle('farbe')); C.add('glaette', 'Vektorstufe und Glätte', 'Ansicht', 'G', () => ui.toggle('glaette')); C.add('ebenen', 'Ebenen', 'Ansicht', 'L', () => ui.toggle('ebenen')); C.add('papier', 'Papier', 'Ansicht', null, () => ui.toggle('papier'), { words: 'kariert liniert hintergrund' });
@@ -124,10 +187,11 @@ function commands() {
   C.add('glatter', 'Glätte erhöhen', 'Stift', 'Shift+ArrowUp', () => app.set('smooth', Math.min(1, app.prefs.smooth + 0.05)), { repeat: true }); C.add('rauer', 'Glätte verringern', 'Stift', 'Shift+ArrowDown', () => app.set('smooth', Math.max(0, app.prefs.smooth - 0.05)), { repeat: true });
   C.add('alles', 'Alles auswählen', 'Auswahl', 'Mod+A', () => { app.set('tool', 'auswahl'); S.select(S.layers.filter((l) => l.v && !l.lock).flatMap((l) => l.items.map((e) => e.id))); });
   C.add('nichts', 'Auswahl aufheben', 'Auswahl', 'Escape', () => { if (app.preview) app.preview.cancel(); else if (app.tools.mode) app.tools.cancel(); else if (S.sel.size) S.select([]); else if (ui.open) ui.close(); });
-  C.add('kopieren', 'Kopieren', 'Bearbeiten', 'Mod+C', () => { app.copy(); app.toast('Kopiert.'); }, has); C.add('ausschneiden', 'Ausschneiden', 'Bearbeiten', 'Mod+X', () => { app.copy(); S.removeSel(); }, has);
+  C.add('kopieren', 'Kopieren', 'Bearbeiten', 'Mod+C', () => { app.copy(); app.toast('Kopiert.'); }, has); C.add('ausschneiden', 'Ausschneiden', 'Bearbeiten', 'Mod+X', () => { app.copy(true); S.removeSel(); }, has);
   C.add('einfuegen', 'Einfügen', 'Bearbeiten', 'Mod+V', async (at) => {
-    try { for (const it of await navigator.clipboard.read()) { const im = it.types.find((t) => t.startsWith('image/')); if (im) { await app.insertImage(await it.getType(im), at); return; } if (it.types.includes('text/plain')) { const t = await (await it.getType('text/plain')).text(); if (t.trim()) { app.pasteText(t, at); return; } } } } catch { /* kein Zugriff: interne Ablage */ }
-    if (clip) app.pasteText(clip, at); else app.toast('Die Zwischenablage ist leer.');
+    let pic = null, t = null;
+    try { for (const it of await navigator.clipboard.read()) { const im = it.types.find((x) => x.startsWith('image/')); if (im) { pic = await it.getType(im); break; } if (it.types.includes('text/plain')) { t = await (await it.getType('text/plain')).text(); if (t.trim()) break; } } } catch { /* kein Zugriff: interne Ablage */ }
+    if (pic) await app.insertImage(pic, at); else if (t?.trim()) app.pasteText(t, at); else if (clip) app.pasteText(clip, at); else app.toast('Die Zwischenablage ist leer.');
   }, { native: (e) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v' });
   C.add('duplizieren', 'Duplizieren', 'Bearbeiten', 'Mod+D', () => app.duplicate(), has); C.add('loeschen', 'Auswahl löschen', 'Bearbeiten', ['Delete', 'Backspace'], () => S.removeSel(), has);
   C.add('gruppieren', 'Gruppieren', 'Auswahl', 'Mod+G', () => S.group(), many); C.add('aufloesen', 'Gruppe auflösen', 'Auswahl', 'Mod+Shift+G', () => S.ungroup(), { when: () => S.selected().some((e) => e.t === 'g'), need: 'Dafür zuerst eine Gruppe auswählen.' });
@@ -138,7 +202,7 @@ function commands() {
   C.add('formen', 'Formen erkennen', 'Transkribieren', 'Shift+F', () => S.setProps('Formen erkennen', { l: 5 }, null, (e) => e.t === 's'), { ...has, words: 'kreis rechteck begradigen' }); C.add('transkribieren', 'Handschrift in Text', 'Transkribieren', 'Mod+Shift+H', () => D.transcribe(), { words: 'schrift erkennen ocr' });
   C.add('ebeneglaetten', 'Glätte auf Ebene anwenden', 'Transkribieren', null, () => { const id = S.layer.id, { level: l, smooth: g } = app.prefs; if (!S.edit('Ebene glätten', (e, L) => (L.id === id ? mapLeaves(e, (x) => (x.t === 's' ? { ...x, l, g } : x)) : e))) app.toast('Auf dieser Ebene sind keine Striche.'); });
   const image = () => { for (const e of S.sel.size ? S.selected() : S.layers.flatMap((l) => (l.v && !l.lock ? l.items : []))) for (const [x, m] of leaves(e)) if (x.t === 'i') return [x, m]; return null; };
-  C.add('vektorisieren', 'Bild vektorisieren', 'Transkribieren', 'Mod+Shift+V', async () => { const i = image(); if (i) return D.traceDialog(...i); const [f] = await pickFile('image/*'); if (f) await D.traceDialog(await app.insertImage(f)); }, { words: 'trace nachzeichnen foto' });
+  C.add('vektorisieren', 'Bild vektorisieren', 'Transkribieren', 'Mod+Shift+V', async () => { const i = image(); if (i) return D.traceDialog(...i); const [f] = await pickFile('image/*'), el = f && (await app.insertImage(f)); if (el) await D.traceDialog(el); }, { words: 'trace nachzeichnen foto' });
   C.add('instriche', 'In Striche umwandeln', 'Transkribieren', null, () => S.editSel('In Striche umwandeln', toStrokes), has);
   for (const g of GENERATORS) C.add('gen-' + g.id, g.name + ' erzeugen', 'Ornament', g.id === 'spiro' ? 'Shift+S' : null, () => ui.startGen({ kind: g.id, ...defaults(g.id) }), { words: 'muster fraktal' });
   C.add('motiv', 'Auswahl als Fraktal-Motiv', 'Ornament', null, () => {
@@ -153,7 +217,7 @@ function commands() {
   const mv = (d) => () => S.moveLayer(S.layer.id, S.layers.indexOf(S.layer) + d); C.add('ebenehoch', 'Ebene nach oben', 'Ebenen', 'Alt+ArrowUp', mv(1)); C.add('ebenerunter', 'Ebene nach unten', 'Ebenen', 'Alt+ArrowDown', mv(-1)); C.add('ebenesicht', 'Ebene ein- oder ausblenden', 'Ebenen', 'Alt+H', () => S.patchLayer(S.layer.id, { v: !S.layer.v })); C.add('aufebene', 'Auswahl auf aktive Ebene', 'Ebenen', null, () => { if (!S.moveToLayer(S.layer.id)) app.toast('Die aktive Ebene ist gesperrt.'); }, has);
   C.add('zoomrein', 'Vergrößern', 'Ansicht', ['Mod++', '+'], () => v.zoomAt(1.4), { repeat: true }); C.add('zoomraus', 'Verkleinern', 'Ansicht', ['Mod+-', '-'], () => v.zoomAt(1 / 1.4), { repeat: true }); C.add('zoom100', 'Zoom 100 %', 'Ansicht', ['Mod+0', '0'], () => v.setCam({ z: 1 })); C.add('zoomalles', 'Alles zeigen', 'Ansicht', '1', () => v.fit(docBox(S.layers))); C.add('zoomauswahl', 'Auswahl zeigen', 'Ansicht', '2', () => v.fit(boxOfAll(S.selected())), has);
   C.add('zen', 'Oberfläche ausblenden', 'Ansicht', 'Tab', () => document.body.classList.toggle('zen'), { words: 'vollbild zen' }); C.add('vollbild', 'Vollbild', 'Ansicht', 'F', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()), { when: () => !!document.documentElement.requestFullscreen, need: 'Dieser Browser erlaubt kein Vollbild.' });
-  C.add('neu', 'Neues Gekrakel', 'Datei', 'Mod+Alt+N', () => app.newDoc()); C.add('galerie', 'Alle Scribbles', 'Datei', 'Mod+Shift+O', () => D.gallery()); C.add('umbenennen', 'Umbenennen', 'Datei', 'F2', async () => { const n = await askText('Scribble umbenennen', S.doc.name); if (n?.trim()) { S.doc.name = n.trim(); S.touch(); ui.syncHead(); later(); } });
+  C.add('neu', 'Neues Gekrakel', 'Datei', 'Mod+Alt+N', () => app.newDoc()); C.add('galerie', 'Alle Scribbles', 'Datei', 'Mod+Shift+O', () => D.gallery()); C.add('umbenennen', 'Umbenennen', 'Datei', 'F2', async () => { const n = await askText('Scribble umbenennen', S.doc.name); if (n?.trim()) app.renameDoc(n.trim()); });
   C.add('oeffnen', 'Datei öffnen …', 'Datei', 'Mod+O', async () => { const f = await pickFile('', true); if (f.length) await app.openFiles(f); }, { words: 'import krakelo laden' });
   C.add('speichern', 'Als .krakelo speichern', 'Datei', 'Mod+S', async () => { await app.saveNow(); const f = await makeFile(app, 'krakelo'); if (window.showSaveFilePicker) { try { const q = await showSaveFilePicker({ suggestedName: f.name, types: [{ description: 'Krakelo-Datei', accept: { 'application/x-krakelo+json': ['.krakelo'] } }] }), w = await q.createWritable(); await w.write(f); await w.close(); app.toast('Gespeichert.'); return; } catch (e) { if (e.name === 'AbortError') return; } } download(f); }, { words: 'export json sichern' });
   C.add('exportpng', 'Als PNG exportieren', 'Datei', null, async () => download(await makeFile(app, 'png'))); C.add('exportsvg', 'Als SVG exportieren', 'Datei', null, async () => download(await makeFile(app, 'svg'))); C.add('teilen', 'Teilen', 'Datei', 'Mod+E', () => D.share(), { words: 'export senden' }); C.add('sicherung', 'Alle Scribbles sichern', 'Datei', null, () => D.backup());
@@ -178,20 +242,20 @@ async function boot() {
   addEventListener('keydown', (e) => { if (e.key === ' ' && !e.repeat && !document.querySelector('dialog[open]') && !e.target.closest?.('button,input,textarea')) { app.tools.space = true; app.tools.updateCursor(); } app.cmd.onKey(e); });
   addEventListener('keyup', (e) => { if (e.key === ' ') { app.tools.space = false; app.tools.updateCursor(); } }); addEventListener('blur', () => { app.tools.space = false; });
   addEventListener('paste', async (e) => { if (e.target.closest?.('input,textarea') || document.querySelector('dialog[open]')) return; const f = [...(e.clipboardData?.files || [])], t = e.clipboardData?.getData('text/plain'); if (!f.length && !t && !clip) return; e.preventDefault(); try { if (f.length) await app.openFiles(f); else app.pasteText(t || clip); } catch (x) { app.cmd.fail(x); } });
-  const drag = (on) => document.body.classList.toggle('drop', on); addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); drag(true); } }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) drag(false); }); addEventListener('drop', (e) => { drag(false); if (!e.dataTransfer?.files.length) return; e.preventDefault(); app.openFiles([...e.dataTransfer.files]).catch((x) => app.cmd.fail(x)); });
-  const leave = () => { if (document.hidden) { app.flush(); app.saveNow(); } }; document.addEventListener('visibilitychange', leave); addEventListener('pagehide', () => { app.flush(); app.saveNow(); });
-  if (channel) channel.onmessage = ({ data }) => { if (data.saved === S.doc.id && data.tab !== tab) app.toast('Dieses Scribble wurde in einem anderen Fenster geändert.', ['Neu laden', async () => { const j = await (await storage()).get(S.doc.id); const [d] = parse(j); d.saved = true; show(d); }]); };
+  const drag = (on) => document.body.classList.toggle('drop', on); addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); drag(true); } }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) drag(false); }); addEventListener('drop', (e) => { drag(false); if (!e.dataTransfer?.files.length) return; e.preventDefault(); app.openFiles([...e.dataTransfer.files], app.view.toWorld(e.clientX - app.view.left, e.clientY - app.view.top)).catch((x) => app.cmd.fail(x)); });
+  const leave = () => { if (document.hidden) { app.flush(); app.saveNow(); } else refresh(); }; document.addEventListener('visibilitychange', leave); addEventListener('pagehide', () => { app.flush(); app.saveNow(); });
+  if (channel) channel.onmessage = ({ data }) => { if (data.saved === S.doc.id && data.tab !== tab) refresh(); };
   app.updater.addEventListener('state', () => { if (app.updater.state === 'bereit' && !app.asked) { app.asked = true; app.toast('Eine neue Version von Krakelo ist bereit.', ['Aktualisieren', () => app.applyUpdate(), true]); } });
 
   // Zuletzt geöffnetes Scribble, danach Dateien aus Link, Teilenmenü oder Dateiverknüpfung
   const q = new URLSearchParams(location.search), link = location.hash.includes('k=') ? location.hash : null; let greet = false;
-  try { const st = await storage(), id = app.prefs.lastDoc, j = id && !q.has('neu') && (await st.get(id)); if (j) { const [d] = parse(j); d.saved = true; show(d); } else greet = !(await st.list()).length && !link; } catch (e) { app.cmd.fail(e); }
+  try { const st = await storage(), id = app.prefs.lastDoc, d = id && !q.has('neu') && (await load(id)); if (d) show(d); else greet = !(await st.list()).length && !link; } catch (e) { app.cmd.fail(e); }
   if (q.has('neu')) S.doc.name = 'Gekrakel ' + new Date().toLocaleDateString('de', { day: 'numeric', month: 'long' });
   if (link || location.search) history.replaceState(null, '', location.pathname);
-  try { if (link) await app.importDocs(await fromLink(link) || []); } catch (e) { app.cmd.fail(new Error('Der Link konnte nicht gelesen werden. ' + (e.message || ''))); }
+  const openLink = async (x) => { try { const d = await fromLink(x); if (d) await app.importDocs(d); } catch (e) { app.cmd.fail(e); } }; if (link) await openLink(link);
   if (q.has('geteilt')) try { const c = await caches.open('krakelo-geteilt'), f = []; for (const r of await c.keys()) { const x = await c.match(r); f.push(new File([await x.blob()], decodeURIComponent(x.headers.get('X-Name') || 'datei'), { type: x.headers.get('Content-Type') })); await c.delete(r); } await app.openFiles(f); } catch (e) { app.cmd.fail(e); }
   window.launchQueue?.setConsumer(async (p) => { if (!p.files?.length) return; try { await app.openFiles(await Promise.all(p.files.map((x) => x.getFile()))); } catch (e) { app.cmd.fail(e); } });
-  addEventListener('hashchange', async () => { if (!location.hash.includes('k=')) return; const x = location.hash; history.replaceState(null, '', location.pathname); try { await app.importDocs(await fromLink(x)); } catch (e) { app.cmd.fail(e); } });
+  addEventListener('hashchange', async () => { if (!location.hash.includes('k=')) return; const x = location.hash; history.replaceState(null, '', location.pathname); await openLink(x); });
   if (greet) app.toast('Einfach loskritzeln. Zwei Finger oder Mausrad zoomen.');
   app.debug.add('start', VERSION); if (app.prefs.debug) app.debug.start(); navigator.storage?.persist?.().catch(() => {}); app.updater.init(); document.documentElement.dataset.bereit = '1';
 }
