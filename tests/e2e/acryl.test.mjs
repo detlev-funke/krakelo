@@ -1,0 +1,65 @@
+// Acryl gießen und mischen: Handgriffe auf dem Blatt, Tafel, Rückgängig, Radieren und Export.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { mitApp, devices } from './helfer.mjs';
+
+const ROT = '#e6401f', GELB = '#f7e017', BLAU = '#1488c4';
+const mit = (f, o) => () => mitApp(async (q) => {
+  const { page, app, set } = q; await app(async () => { window.A = await import('/js/acryl.js'); window.S = window.krakelo.store; document.getElementById('toasts').style.visibility = 'hidden'; S.setPaper({ k: 'blank', c: '#ffffff' }); }); await set({ tool: 'acryl' });
+  const art = (o) => app((o) => { Object.assign(window.krakelo.prefs.acryl, o); window.krakelo.save(); }, o);
+  const halt = async (x, y, ms, c) => { if (c) await set({ color: c }); await art({ art: 'giessen' }); await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(ms); await page.mouse.up(); };
+  const fertig = async () => { await app(() => { const V = window.krakelo.view; V.redraw(); V.frame(); }); await page.waitForFunction(() => !window.A.acrylLaeuft(), null, { timeout: 30000 }); };
+  const px = (x, y) => app(([x, y]) => { const V = window.krakelo.view; V.redraw(); V.frame(); return [...V.ctx.getImageData(Math.round(x * V.dpr), Math.round(y * V.dpr), 1, 1).data].slice(0, 3); }, [x, y]);
+  await f({ ...q, art, halt, fertig, px, items: () => app(() => S.layer.items.map((e) => [e.t, e.ops?.length])) }); assert.deepEqual(q.errors, []);
+}, o);
+const nah = (a, hex, t = 26) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].every((v, i) => Math.abs(v - a[i]) < t); };
+
+describe('Acryl', { concurrency: 3 }, () => {
+  it('Gießen verdrängt, Ziehen und Rühren verformen, jeder Handgriff ist einzeln rückgängig', mit(async ({ page, app, draw, art, halt, fertig, px, items }) => {
+    await halt(450, 350, 900, ROT); await halt(450, 350, 500, GELB); await fertig(); assert.equal((await items()).length, 1, 'ein gemeinsamer Guss');
+    const r = await app(() => S.layer.items[0].ops.map((o) => o[3])), aussen = Math.sqrt(r[0] ** 2 + r[1] ** 2); assert.ok(nah(await px(450, 350), GELB)); assert.ok(nah(await px(450 + (r[1] + aussen) / 2, 350), ROT), 'Rot liegt als Ring darum');
+    assert.ok(nah(await px(450 + r[1] + 15, 350), ROT)); await art({ art: 'ziehen', breite: 16 }); const ende = 450 + aussen + 60; assert.deepEqual(await px(ende - 8, 350), [255, 255, 255]); await draw((t) => [450 + (ende - 450) * t, 350]); await fertig(); assert.ok(nah(await px(450 + r[1] + 15, 350), GELB, 40), 'Gelb wird mitgezogen'); const zunge = await px(ende - 22, 350); assert.ok(zunge[2] < 120, `Zunge über den Rand: ${zunge}`);
+    const n = (await items())[0][1]; await art({ art: 'ruehren' }); await page.mouse.move(450, 350); await page.mouse.down(); await page.waitForTimeout(400); await page.mouse.up(); assert.equal((await items())[0][1], n + 1);
+    await art({ art: 'kippen' }); await draw((t) => [450, 350 + 60 * t]); assert.equal((await items())[0][1], n + 2);
+    await app(() => S.undo()); await app(() => S.undo()); assert.equal((await items())[0][1], n); await app(() => { S.undo(); S.undo(); S.undo(); }); assert.deepEqual(await items(), []); await app(() => S.redo()); assert.deepEqual(await items(), [['a', 1]]);
+  }));
+
+  it('Abbrechen lässt den Guss unverändert, ohne Farbe gibt es nichts zu ziehen', mit(async ({ page, app, draw, art, halt, fertig, px, items }) => {
+    await art({ art: 'ziehen' }); await draw((t) => [300 + 100 * t, 300]); assert.deepEqual(await items(), []);
+    await halt(450, 350, 500, ROT); await fertig(); const vor = await app(() => JSON.stringify(S.layer.items)); await art({ art: 'ziehen' }); await page.mouse.move(450, 350); await page.mouse.down(); await page.mouse.move(520, 420, { steps: 6 }); assert.equal(await app(() => window.krakelo.view.hidden?.size), 1);
+    await page.keyboard.press('Escape'); await page.mouse.up(); assert.deepEqual(await app(() => [window.krakelo.view.hidden, window.krakelo.view.live]), [null, null]); assert.equal(await app(() => JSON.stringify(S.layer.items)), vor); assert.ok(nah(await px(450, 350), ROT));
+    // Gesperrte Ebene bleibt unberührt
+    await app(() => { S.doc.layers = S.doc.layers.map((l) => ({ ...l, lock: true })); }); await halt(700, 200, 200); assert.equal((await items()).length, 1);
+  }));
+
+  it('Radieren macht Löcher, die mitfließen; Auswählen und Verschieben klappt', mit(async ({ app, set, draw, art, halt, fertig, px, items }) => {
+    await halt(450, 350, 1400, BLAU); await fertig(); await set({ tool: 'radierer', eraserSize: 30 }); await draw((t) => [430 + 40 * t, 350]); assert.deepEqual(await px(450, 350), [255, 255, 255]); assert.equal((await items()).length, 1);
+    await set({ tool: 'acryl' }); await art({ art: 'kippen' }); await draw((t) => [450, 350 + 50 * t]); await fertig(); assert.ok(nah(await px(450, 350), BLAU)); assert.deepEqual(await px(450, 400), [255, 255, 255], 'das Loch ist mitgeflossen'); assert.equal(await app(() => S.layer.items[0].weg), undefined);
+    await set({ tool: 'auswahl', selMode: 'rect' }); await draw((t) => [250 + 420 * t, 150 + 440 * t]); assert.equal(await app(() => S.sel.size), 1); await draw((t) => [450 + 200 * t, 340]); await fertig(); assert.ok(nah(await px(650, 350), BLAU)); assert.deepEqual(await px(400, 340), [255, 255, 255]);
+    await app(() => window.krakelo.view.setCam({ z: 6 })); await fertig(); await app(() => window.krakelo.view.setCam({ z: 0.3 })); await fertig();
+  }));
+
+  it('Tafel: Schichtbecher, Zellen, Vermengen und Tastenkürzel', mit(async ({ page, app, halt, fertig, items }) => {
+    await page.keyboard.press('y'); await page.waitForSelector('#panel .napf.acryl'); await page.getByRole('switch', { name: 'Schichtbecher' }).check(); const becher = page.getByRole('group', { name: 'Schichtbecher' }).getByRole('button'); assert.equal(await becher.count(), 4);
+    await becher.first().click(); assert.equal(await becher.count(), 3); await page.getByRole('group', { name: 'Farben', exact: true }).getByRole('button', { name: 'Karmin' }).click(); assert.equal(await becher.count(), 4);
+    await halt(400, 350, 1500); const farben = await app(() => new Set(S.layer.items[0].ops.map((o) => o[4])).size); assert.ok(farben >= 3, `${farben} Farben`);
+    const n = (await items())[0][1]; await page.getByRole('button', { name: 'Zellen aufsteigen lassen' }).click(); assert.ok((await items())[0][1] > n + 20);
+    const undo = await app(() => S.undoStack.length); await page.locator('#panel').getByRole('slider', { name: 'Vermengen' }).fill('80'); assert.equal(await app(() => S.layer.items[0].mi), 0.8); assert.equal(await app(() => S.undoStack.length), undo + 1); await fertig();
+    await page.locator('#panel').getByRole('radio', { name: 'Rühren' }).click(); assert.equal(await app(() => window.krakelo.prefs.acryl.art), 'ruehren'); await page.reload(); await page.waitForSelector('html[data-bereit]'); assert.equal(await app(() => window.krakelo.prefs.acryl.art), 'ruehren'); assert.equal(await app(() => window.krakelo.store.layer.items[0]?.t), 'a', 'gespeichert');
+  }));
+
+  it('PNG, SVG und Datei enthalten den Guss', mit(async ({ app, halt, fertig, px }) => {
+    await halt(450, 350, 700, ROT); await halt(450, 350, 700, BLAU); await fertig(); const da = await px(450, 350);
+    const r = await app(async () => {
+      const { toPNG, toSVG } = await import('/js/export.js'), { stringify, parse } = await import('/js/format.js'), mitte = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 200, 200); return [...x.getImageData(100, 100, 1, 1).data].slice(0, 3); };
+      const vor = JSON.stringify(S.layer.items[0].ops), nach = JSON.stringify(parse(stringify([S.doc]))[0].layers[0].items[0].ops); return { png: await mitte(URL.createObjectURL(await toPNG(window.krakelo, S.layers, { px: 600 }))), svg: await mitte('data:image/svg+xml,' + encodeURIComponent(toSVG(S.doc))), gleich: vor === nach };
+    });
+    assert.ok(nah(da, BLAU)); assert.ok(nah(r.png, BLAU), String(r.png)); assert.ok(nah(r.svg, BLAU), String(r.svg)); assert.ok(r.gleich);
+  }));
+
+  const { defaultBrowserType, ...handy } = devices['iPhone 13'];
+  it('Handy: alle Werkzeuge und Bedienelemente der Tafel sind erreichbar', mit(async ({ page, app }) => {
+    await page.locator('#t-acryl').tap(); await page.waitForSelector('#panel .napf.acryl'); const r = await app(() => { const g = [...document.querySelectorAll('#werkzeug button, #dock button, #dock input')].map((b) => b.getBoundingClientRect()), k = [...document.querySelector('#panel .body').children].map((b) => b.getBoundingClientRect()); return { aussen: g.filter((b) => b.left < 0 || b.right > innerWidth || b.bottom > innerHeight || b.width < 24).length, ueber: k.filter((b, i) => i && b.top < k[i - 1].bottom - 1).length }; });
+    assert.deepEqual(r, { aussen: 0, ueber: 0 });
+  }, { context: handy }));
+});

@@ -1,6 +1,6 @@
 // Dokumentmodell: unveränderliche Elemente, dadurch sind Rückgängig und Zwischenspeicher trivial.
 // Elementtypen: s Strich · p Pfad · f Generator · i Bild · t Text · g Gruppe
-import { mul, uid, I } from './geom.js';
+import { mul, inv, apply, scaleOf, uid, I } from './geom.js';
 
 export const newLayer = (n = 'Ebene 1') => ({ id: uid(), n, v: true, o: 1, lock: false, b: 'normal', items: [] });
 export const newDoc = (name = 'Neues Gekrakel') => ({
@@ -101,7 +101,7 @@ export class Store extends EventTarget {
     const ids = [];
     const ok = this.editSel('Gruppe auflösen', (el) => {
       if (el.t !== 'g') { ids.push(el.id); return el; }
-      return el.c.map((c) => { const n = { ...c, id: uid(), m: mul(el.m, c.m) }; if (el.o != null) n.o = (c.o ?? 1) * el.o; ids.push(n.id); return n; });
+      return el.c.map((c) => { const n = { ...c, id: uid(), m: mul(el.m, c.m) }; if (el.o != null) n.o = (c.o ?? 1) * el.o; if (el.weg) { const J = inv(c.m), k = scaleOf(J), w = []; for (let i = 0; i < el.weg.length; i += 3) w.push(...apply(J, el.weg[i], el.weg[i + 1]), el.weg[i + 2] * k); n.weg = w.concat(c.weg || []); } ids.push(n.id); return n; });
     });
     if (ok) this.select(ids);
     return ok;

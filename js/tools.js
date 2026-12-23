@@ -1,11 +1,13 @@
 // Eingabe: Stift, Finger, Maus, Gesten, Auswahl und Radieren.
-import { mul, inv, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
+import { mul, inv, apply, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
 import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox } from './scene.js';
 import { drawLayers } from './view.js';
 import { symmetry } from './generators.js';
 import { mixPigments, rgbToHex } from './color.js';
+import { Handgriff, verbindeAcryl, HOECHSTENS } from './acryl.js';
+import { Pinselzug, pfuetze, verbinde } from './aquarell.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
 const RUHE = 8; // so weit (px) darf ein ruhender Finger zittern
@@ -13,7 +15,8 @@ const RUHE = 8; // so weit (px) darf ein ruhender Finger zittern
 export class Tools {
   constructor(app) {
     this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9; this.penDown = null;
-    const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
+    verbinde(this.view, () => !!this.mode?.zug); // während eines Strichs steht die Uhr der nassen Farbe
+    verbindeAcryl(this.view); const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
     on('pointerdown', (e) => this.down(e)); on('pointermove', (e) => this.move(e));
     on('pointerup', (e) => this.up(e)); on('pointercancel', (e) => this.up(e, true));
     on('pointerleave', (e) => { if (e.pointerType !== 'touch') { this.cursor = null; this.view.request(); } });
@@ -49,7 +52,7 @@ export class Tools {
     const tool = e.buttons & 32 || e.button === 5 ? 'radierer' : this.tool;
     if (app.preview?.crank) { this.mode = { t: 'crank', id: e.pointerId, a: this.crankAngle(x, y) }; return; }
     if (app.preview) { this.mode = { t: 'movegen', id: e.pointerId, x, y }; return; }
-    if (tool === 'stift') this.startStroke(e, x, y);
+    if (tool === 'stift') this.startStroke(e, x, y); else if (tool === 'acryl') this.startAcryl(e, x, y);
     else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, key: 'e' + uid(), at: e.timeStamp }; this.erase(x, y, x, y); }
     else if (tool === 'auswahl') { this.startSelect(e, x, y); if (e.pointerType === 'touch') this.startPress(e, x, y); }
     else if (tool === 'pipette') { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); }
@@ -58,7 +61,7 @@ export class Tools {
   }
   move(e) {
     const [x, y] = this.pos(e), p = this.ptr.get(e.pointerId), m = this.mode, { view } = this;
-    if (e.pointerType !== 'touch') { this.cursor = [x, y]; if (this.tool === 'radierer' || this.tool === 'stift') view.request(); }
+    if (e.pointerType !== 'touch') { this.cursor = [x, y]; if (['radierer', 'stift', 'acryl'].includes(this.tool)) view.request(); }
     if (e.pointerType === 'pen') this.lastPen = e.timeStamp;
     if (!p) { if (this.tool === 'auswahl' && !m) this.hoverCursor(x, y); return; }
     const ox = p.x, oy = p.y; p.x = x; p.y = y;
@@ -67,7 +70,7 @@ export class Tools {
     if (m.t === 'pinch') { this.pinch(); return; }
     if (m.id !== e.pointerId) return;
     if (m.t === 'pan') view.pan(x - ox, y - oy);
-    else if (m.t === 'draw') this.extend(e);
+    else if (m.t === 'draw') this.extend(e); else if (m.t === 'acryl') this.zugAcryl(e);
     else if (m.t === 'erase') { this.erase(ox, oy, x, y); }
     else if (m.t === 'lasso') { m.pts.push(x, y); view.request(); }
     else if (m.t === 'rect') { m.x1 = x; m.y1 = y; view.request(); }
@@ -95,7 +98,7 @@ export class Tools {
     if (cancelled) { this.cancel(); return; }
     this.mode = null;
     if (m.t === 'pan') this.updateCursor();
-    else if (m.t === 'draw') this.endStroke(m);
+    else if (m.t === 'draw') this.endStroke(m); else if (m.t === 'acryl') this.endAcryl(m);
     else if (m.t === 'erase') app.store.key = null;
     else if (m.t === 'lasso' || m.t === 'rect') this.endSelect(m, x, y, e);
     else if (m.t === 'xf') this.endTransform(m);
@@ -107,7 +110,7 @@ export class Tools {
   /** Ein zweiter Finger beginnt eine Geste. Kaum Begonnenes war ein Versehen, längeres Zeichnen oder Radieren bleibt erhalten. */
   interrupt(e) {
     const m = this.mode, long = e.timeStamp - m.at > 400;
-    if (m.t === 'draw' && long) { this.mode = null; this.endStroke(m); return; }
+    if ((m.t === 'draw' || m.t === 'acryl') && long) { this.mode = null; if (m.t === 'draw') this.endStroke(m); else this.endAcryl(m); return; }
     if (m.t === 'erase' && !long && m.did) { this.app.store.undo(); this.app.store.redoStack.pop(); }
     this.cancel();
   }
@@ -116,6 +119,8 @@ export class Tools {
     clearTimeout(this.hold); clearTimeout(this.press);
     if (m.t === 'xf') this.view.drag(null);
     if (m.t === 'erase') this.app.store.key = null;
+    if (m.g) { cancelAnimationFrame(m.raf); if (m.g.alt) { this.view.hidden = null; this.view.redraw(); } }
+    if (m.zug) { m.zug.weg(); if (this.view.hidden) { this.view.hidden = null; this.view.redraw(); } }
     this.view.live = null; this.app.dispatchEvent(new Event('live')); this.view.request();
   }
   wheel(e) {
@@ -153,11 +158,14 @@ export class Tools {
     if (P.opacity < 1) el.o = P.opacity;
     if (br.kind === 'wash') {
       el.w = P.wet;
-      // Nass in nass: der Pinsel nimmt am Ansatz die schon vorhandene Farbe auf
-      if (P.wetMix) { const u = this.pigment(x, y); if (u) { const c = mixPigments([[P.color, 1], [u[0], (0.35 + P.wet * 0.9) * u[1]]]); if (c !== P.color) el.c2 = c; } }
+      // Anlösen: Der nasse Pinsel nimmt am Ansatz etwas von der getrockneten Farbe auf
+      if (P.wetMix) { const u = this.pigment(x, y); if (u) { const c = mixPigments([[P.color, 1], [u[0], (0.06 + P.wet * 0.3) * u[1]]]); if (c !== P.color) el.c2 = c; } }
     }
-    this.mode = { t: 'draw', id: e.pointerId, el, x0: x, y0: y, at: e.timeStamp, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
-    this.point(e, x, y); this.showLive();
+    const zug = br.kind === 'wash' ? new Pinselzug(L, P.wetMix && P.sym.art === 'aus') : null; if (zug && P.nei > 0) el.nei = P.nei;
+    this.mode = { t: 'draw', zug, id: e.pointerId, el, x0: x, y0: y, at: e.timeStamp, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
+    this.point(e, x, y);
+    if (zug && el.c2) { zug.element(el); if (zug.dabei.length) delete el.c2; } // in nasser Farbe mischt sich der Strich von selbst
+    this.showLive();
   }
   point(e, x, y) {
     const m = this.mode, p = m.el.p, px = x - m.x0, py = y - m.y0; let pr;
@@ -193,7 +201,11 @@ export class Tools {
     const m = this.mode, el = { ...m.el, p: m.el.p.slice() };
     if (el.l === 5 && !m.snap) el.l = 2; // Form rastet erst beim Loslassen ein
     if (brushOf(el.b).taper && el.p.length > 9) taper(el.p, true, !m.pen); // wie nach dem Loslassen, sonst springt das Ende
-    this.view.live = { items: (m.sym || [I]).map((T) => [el, T]) };
+    if (m.zug) {
+      const E = m.zug.element(el), weg = m.zug.ersetzt, n = this.view.hidden?.size || 0;
+      if (weg.size !== n) { this.view.hidden = weg.size ? weg : null; this.view.redraw(); }
+      this.view.live = { items: (m.sym || [I]).map((T) => [E, T]) };
+    } else this.view.live = { items: (m.sym || [I]).map((T) => [el, T]) };
     this.app.dispatchEvent(new CustomEvent('live', { detail: el })); this.view.request();
   }
   endStroke(m) {
@@ -201,14 +213,69 @@ export class Tools {
     if (brushOf(el.b).taper && el.p.length > 9) taper(el.p, true, !m.pen);
     if (el.p.length === 3) el.p[2] = Math.max(el.p[2], 0.5);
     app.dispatchEvent(new Event('live'));
+    if (m.zug) {
+      const E = m.zug.element(el), alt = m.zug.ersetzt, L = app.store.layer; view.hidden = null;
+      if (m.sym && E.n) { m.zug.weg(); app.store.add([pfuetze(m.sym.map((T) => ({ ...E, id: uid(), m: mul(T, E.m) })))], 'Ornament'); return; }
+      if (!m.sym) { m.zug.los(); if (!alt.size) app.store.add([E]); else app.store.commit('Zeichnen', { layers: app.store.layers.map((l) => (l === L ? { ...l, items: [...l.items.filter((e) => !alt.has(e.id)), E] } : l)) }); return; }
+    }
     if (!m.sym) { app.store.add([el]); return; }
     app.store.add([{ id: uid(), t: 'g', m: I, c: m.sym.map((T) => ({ ...el, id: uid(), m: mul(T, el.m) })) }], 'Ornament');
   }
-  /** Farbe und Deckung der Zeichnung unter dem Pinsel, ohne Papier und Kästchen. null = trockenes Blatt */
+  // ---------- Acryl gießen und mischen ----------
+  /** Der Guss, um den es an einem Bildschirmpunkt geht: der oberste unter dem Zeiger, beim Gießen auch knapp daneben */
+  guss(x, y, nah = 0) {
+    const { app, view } = this, [wx, wy] = view.toWorld(x, y), it = app.store.layer.items.filter((e) => e.t === 'a').reverse(), q = nah / view.cam.z;
+    return it.find((e) => hitEl(e, wx, wy, 4 / view.cam.z)) || it.find((e) => { const b = worldBox(e); return wx > b[0] - q && wy > b[1] - q && wx < b[2] + q && wy < b[3] + q; }) || null;
+  }
+  startAcryl(e, x, y) {
+    const { app, view } = this, A = app.prefs.acryl, L = app.store.layer, z = view.cam.z;
+    if (L.lock || !L.v) { app.toast(L.lock ? 'Diese Ebene ist gesperrt.' : 'Diese Ebene ist ausgeblendet.'); return; }
+    const alt = this.guss(x, y, A.art === 'giessen' ? A.menge : A.breite * 3); if (!alt && A.art !== 'giessen') { app.toast('Gieße zuerst Farbe aufs Blatt.'); return; }
+    if (alt && alt.ops.length + (alt.weg?.length || 0) / 3 >= HOECHSTENS) { app.toast('Dieser Guss ist voll. Gieße daneben einen neuen.'); return; }
+    const [wx, wy] = view.toWorld(x, y), g = new Handgriff(alt, A, [1 / z, 0, 0, 1 / z, wx, wy], z), J = inv(g.m), hier = (e) => apply(J, ...view.toWorld(...this.pos(e)));
+    const m = (this.mode = { t: 'acryl', g, hier, art: A.art, id: e.pointerId, at: e.timeStamp, el: uid(), p: hier(e), q: hier(e), zeit: performance.now(), neu: false });
+    if (A.art === 'giessen') { g.giesse(...m.p, 0.03, app.prefs.color); m.neu = true; }
+    const t = () => {
+      if (this.mode !== m) return; const jetzt = performance.now(), dt = Math.min(0.1, (jetzt - m.zeit) / 1000); m.zeit = jetzt;
+      // Gießen und Rühren gehen weiter, solange der Stift aufliegt
+      if (m.art === 'giessen') { g.giesse(...m.p, dt, app.prefs.color); m.neu = true; } else if (m.art === 'ruehren') { g.ruehre(...m.p, dt); m.neu = true; }
+      if (m.neu) this.zeigAcryl(m); m.raf = requestAnimationFrame(t);
+    };
+    if (m.neu) this.zeigAcryl(m); m.raf = requestAnimationFrame(t);
+  }
+  zugAcryl(e) {
+    const m = this.mode, ev = e.getCoalescedEvents?.();
+    for (const c of ev?.length ? ev : [e]) {
+      const p = m.hier(c); m.p = p;
+      if (m.art === 'ziehen') { if (m.g.ziehe(...m.q, ...p)) { m.q = p; m.neu = true; } }
+      else if (m.art === 'kippen') { m.g.kippe(p[0] - m.q[0], p[1] - m.q[1]); m.neu = true; }
+      else if (m.art === 'giessen') { m.g.giesse(...p, 0.004, this.app.prefs.color); m.neu = true; }
+    }
+  }
+  zeigAcryl(m) {
+    const { view, app } = this, el = m.g.live(m.el, view.cam.z * view.dpr * scaleOf(m.g.m)); m.neu = false;
+    if (m.g.alt && !view.hidden) { view.hidden = new Set([m.g.alt.id]); view.redraw(); }
+    view.live = { items: [[el, I]] }; app.dispatchEvent(new CustomEvent('live', { detail: el })); view.request();
+  }
+  endAcryl(m) {
+    cancelAnimationFrame(m.raf); const { app, view } = this, { g } = m; if (m.neu && g.etwas) this.zeigAcryl(m);
+    view.live = null; view.hidden = null; app.dispatchEvent(new Event('live')); if (!g.etwas) { view.redraw(); return; }
+    this.legeAcryl(g, m.el, { giessen: 'Gießen', ziehen: 'Ziehen', ruehren: 'Rühren', kippen: 'Kippen' }[m.art]); if (g.voll) app.toast('Dieser Guss ist voll. Gieße daneben einen neuen.');
+    view.redraw();
+  }
+  legeAcryl(g, id, label) { const el = g.fertig(id), S = this.app.store; if (g.alt) S.edit(label, (e) => (e.id === el.id ? el : e)); else S.add([el], label); this.letzter = el.id; }
+  /** Der zuletzt bearbeitete, sonst der oberste Guss der Ebene */
+  letzterGuss() { const it = this.app.store.layer.items.filter((e) => e.t === 'a'); return it.find((e) => e.id === this.letzter) || it.at(-1) || null; }
+  zellen() {
+    const { app, view } = this, L = app.store.layer, el = this.letzterGuss(); if (L.lock || !L.v || !el) { app.toast(el ? 'Diese Ebene ist gesperrt oder ausgeblendet.' : 'Gieße zuerst Farbe aufs Blatt.'); return; }
+    const g = new Handgriff(el, app.prefs.acryl, el.m, view.cam.z); if (!g.zellen(60, el.ops.length * 7919 + 1)) { app.toast(g.voll ? 'Dieser Guss ist voll. Gieße daneben einen neuen.' : 'Zellen brauchen mindestens zwei Farben.'); return; } g.live(el.id, view.cam.z * view.dpr * scaleOf(el.m)); this.legeAcryl(g, el.id, 'Zellen');
+  }
+
+  /** Farbe und Deckung der Striche unter dem Pinsel, ohne Papier, Bilder und Flächen. null = trockenes Blatt */
   pigment(x, y) {
     const n = 5, { view, app } = this, make = () => Object.assign(document.createElement('canvas'), { width: n, height: n }), c = make().getContext('2d', { willReadFrequently: true }), S = view.matrix();
     let t; S[4] -= x - n / 2; S[5] -= y - n / 2;
-    drawLayers(c, app.store.layers, S, { ...view.env(), w: n, h: n, dpr: 1, clip: [0, 0, n, n] }, null, () => (t ||= make()));
+    drawLayers(c, app.store.layers.map((l) => ({ ...l, items: l.items.filter((e) => e.t === 's' || e.t === 'g') })), S, { ...view.env({ probe: true }), w: n, h: n, dpr: 1, clip: [0, 0, n, n] }, null, () => (t ||= make()));
     const d = c.getImageData(0, 0, n, n).data, s = [0, 0, 0]; let w = 0;
     for (let i = 0; i < d.length; i += 4) { for (let j = 0; j < 3; j++) s[j] += d[i + j] * d[i + 3]; w += d[i + 3]; }
     return w > 255 * n * n * 0.06 ? [rgbToHex(...s.map((v) => v / w)), Math.min(1, w / (255 * n * n) + 0.2)] : null;
@@ -365,6 +432,7 @@ export class Tools {
       }
     }
     const c = m?.t === 'erase' ? [this.ptr.get(m.id)?.x, this.ptr.get(m.id)?.y] : this.cursor;
+    if (this.tool === 'acryl' && this.cursor && !this.space && P.acryl.art !== 'kippen' && this.mode?.t !== 'pan') { const A = P.acryl, r = A.art === 'giessen' ? A.menge * 0.3 : A.breite * (A.art === 'ruehren' ? 2.5 : 1); both(() => { x.beginPath(); x.arc(...this.cursor, r, 0, 7); }, '#444'); }
     if (this.tool === 'radierer' && c && c[0] != null && !this.space) both(() => { x.beginPath(); x.arc(c[0], c[1], P.eraserSize / 2, 0, 7); }, '#444');
   }
   tag(x, t) {

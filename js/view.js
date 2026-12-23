@@ -85,7 +85,7 @@ export function drawLayers(ctx, layers, S, env, skip, tmp, xf = null) {
       if (env.clip) { const [x, y, X, Y] = env.clip; c.save(); c.beginPath(); c.rect(x, y, X - x, Y - y); c.clip(); }
       c.clearRect(0, 0, env.w, env.h);
     }
-    drawItems(c, l, S, env, skip, l.lock ? null : xf);
+    drawItems(c, l, S, plain ? env : { ...env, leer: true }, skip, l.lock ? null : xf);
     if (!plain) {
       if (env.clip) c.restore();
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = l.o; ctx.globalCompositeOperation = blendOf(l.b);
@@ -129,6 +129,11 @@ export class View extends EventTarget {
     if (isEmpty(c)) return;
     this.clip = this.clip ? union(this.clip, c) : c; this.dirty = true; this.request();
   }
+  /** Nur ein Rechteck in Gerätepixeln neu zeichnen (laufende nasse Farbe) */
+  redrawRect(r) { const M = inv(this.matrix(this.dpr)); this.redrawBox(boxOf(M, r)); }
+  /** Bald ganz neu zeichnen, mehrere Anlässe zusammengefasst */
+  redrawSoon() { this.bald ||= setTimeout(() => { this.bald = 0; this.redraw(); }, 180); }
+  drawnKey() { const c = this.cam; return `${c.x},${c.y},${c.z},${this.W},${this.H}`; }
   request() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.frame(); }); }
   setCam(c, moving = true) {
     const z = clamp(c.z ?? this.cam.z, ZMIN, ZMAX);
@@ -148,7 +153,7 @@ export class View extends EventTarget {
     const w = Math.max(box[2] - box[0], 1e-12), h = Math.max(box[3] - box[1], 1e-12);
     this.setCam({ x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, z: Math.min(Math.max(this.W - 2 * pad, 80) / w, Math.max(this.H - 2 * pad - 60, 80) / h) });
   }
-  env(extra) { return { w: this.below.width, h: this.below.height, dpr: this.dpr, assets: (id) => this.app.image(id), dark: lum(this.app.store.doc.paper.c) < 0.4, ...extra }; }
+  env(extra) { return { w: this.below.width, h: this.below.height, dpr: this.dpr, assets: (id) => this.app.image(id), dark: lum(this.app.store.doc.paper.c) < 0.4, spaet: true, ...extra }; }
   /**
    * Zwischenbilder: below = Papier und alles bis zur aktiven Ebene. own = aktive Ebene, falls sie Deckkraft oder Mischmodus hat.
    * above = Ebenen darüber, sofern sie sich nicht mit dem Untergrund mischen. whole = fertiges Bild ohne Live-Strich, falls nötig.
@@ -161,7 +166,7 @@ export class View extends EventTarget {
     const open = (cv) => { const c = cv.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.save(); if (this.clip) { c.beginPath(); c.rect(q[0], q[1], q[2] - q[0], q[3] - q[1]); c.clip(); } return c; };
     const b = open(this.below); drawPaper(b, store.doc.paper, this.cam, this.W, this.H, this.dpr);
     drawLayers(b, store.layers.slice(0, this.own ? i : i + 1), S, env, hide, this.tmpCanvas, xf); b.restore();
-    if (this.own) { const c = open(this.layerCanvas('own')); clear(c, q); drawItems(c, act, S, env, hide, act.lock ? null : xf); c.restore(); }
+    if (this.own) { const c = open(this.layerCanvas('own')); clear(c, q); drawItems(c, act, S, { ...env, leer: true }, hide, act.lock ? null : xf); c.restore(); }
     if (this.pure) { const c = open(this.layerCanvas('above')); clear(c, q); drawLayers(c, top, S, env, hide, this.tmpCanvas, xf); c.restore(); }
     if (this.split) { const c = open(this.layerCanvas('whole')); copy(c, this.below, q); if (this.own) this.mixOwn(c, this.extra.own, q); this.putAbove(c, q, S, hide, xf); c.restore(); }
     if (!this.clip) this.cost = performance.now() - t;
@@ -227,21 +232,21 @@ export class View extends EventTarget {
     copy(ctx, this.below, q);
     if (this.own) {
       const t = this.tmpCanvas(), x = t.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(q[0], q[1], q[2] - q[0], q[3] - q[1]); x.clip();
-      x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; clear(x, q); copy(x, this.extra.own, q); one(x, { ...env, clip: q }); x.restore(); this.mixOwn(ctx, t, q);
+      x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; clear(x, q); copy(x, this.extra.own, q); one(x, { ...env, clip: q, leer: true }); x.restore(); this.mixOwn(ctx, t, q);
     } else if (l.v && l.o > 0) one(ctx, { ...env, clip: q });
     this.putAbove(ctx, q, S); ctx.restore();
   }
 }
 
-/** Rendert Elemente/Dokument in eine eigene Zeichenfläche (Export, Vorschau). */
-export function renderTo(layers, paper, box, scale, assets, { bg = true, maxPx = 8192 } = {}) {
+/** Rendert Elemente/Dokument in eine eigene Zeichenfläche (Export, Vorschau). eilig: nicht auf nasse Farbe warten, die noch gerechnet wird */
+export function renderTo(layers, paper, box, scale, assets, { bg = true, maxPx = 8192, eilig = false } = {}) {
   const w = box[2] - box[0], h = box[3] - box[1], k = Math.min(scale, maxPx / w, maxPx / h);
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   const x = c.getContext('2d'), cam = { x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, z: k };
   if (bg) drawPaper(x, paper, cam, c.width, c.height, 1);
   let t; const tmp = () => { if (!t) { t = document.createElement('canvas'); t.width = c.width; t.height = c.height; } return t; };
   const S = [k, 0, 0, k, -box[0] * k, -box[1] * k];
-  drawLayers(x, layers, S, { w: c.width, h: c.height, dpr: 1, assets, dark: bg && lum(paper.c) < 0.4 }, null, tmp);
+  drawLayers(x, layers, S, { w: c.width, h: c.height, dpr: 1, assets, dark: bg && lum(paper.c) < 0.4, leer: !bg, spaet: eilig, probe: eilig }, null, tmp);
   return c;
 }
 export const docBox = (layers) => layers.filter((l) => l.v).reduce((b, l) => union(b, boxOfAll(l.items)), [Infinity, Infinity, -Infinity, -Infinity]);

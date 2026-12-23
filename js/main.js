@@ -42,7 +42,7 @@ const thumb = async (doc) => {
     const pics = await pictures(doc); let b = docBox(doc.layers); if (isEmpty(b)) return null; b = grow(b, Math.max(b[2] - b[0], b[3] - b[1]) * 0.05);
     // Auf 4:3 bringen, damit die Vorschau in der Galerie nichts abschneidet
     const w = b[2] - b[0], q = b[3] - b[1], W = Math.max(w, (q * 4) / 3), H = (W * 3) / 4; b = [b[0] - (W - w) / 2, b[1] - (H - q) / 2, b[2] + (W - w) / 2, b[3] + (H - q) / 2];
-    return renderTo(doc.layers, doc.paper, b, 400 / W, pics).toDataURL('image/jpeg', 0.8);
+    return renderTo(doc.layers, doc.paper, b, 400 / W, pics, { eilig: true }).toDataURL('image/jpeg', 0.8);
   } catch (e) { app.debug.add('FEHLER', 'Vorschau: ' + e); return null; } // Ohne Vorschau speichern ist besser als gar nicht
 };
 const metaOf = (doc, t) => ({ id: doc.id, name: doc.name, created: doc.created, modified: doc.modified, thumb: t });
@@ -183,7 +183,8 @@ function commands() {
   C.add('w-auswahl', 'Auswählen', 'Werkzeug', 'V', tool('auswahl'), { words: 'lasso markieren selektieren' }); C.add('w-hand', 'Blatt verschieben', 'Werkzeug', 'H', tool('hand'));
   C.add('w-text', 'Text setzen', 'Werkzeug', 'T', tool('text')); C.add('pipette', 'Farbe aufnehmen', 'Werkzeug', 'I', () => { app.tools.prevTool = app.prefs.tool === 'pipette' ? 'stift' : app.prefs.tool; app.set('tool', 'pipette'); }, { words: 'pipette' });
   C.add('w-bild', 'Bild einfügen', 'Einfügen', 'Mod+Shift+I', async () => { const f = await pickFile('image/*', true); if (f.length) await app.openFiles(f); }, { words: 'foto' });
-  C.add('w-ornament', 'Ornamente und Fraktale', 'Werkzeug', 'O', () => ui.toggle('ornament'), { words: 'symmetrie kaleidoskop spirograph' }); C.add('w-teller', 'Mischteller', 'Aquarell', 'M', () => ui.toggle('teller'), { words: 'farben mischen palette' });
+  C.add('w-ornament', 'Ornamente und Fraktale', 'Werkzeug', 'O', () => ui.toggle('ornament'), { words: 'symmetrie kaleidoskop spirograph' }); C.add('w-acryl', 'Acryl gießen und mischen', 'Werkzeug', 'Y', () => { if (app.prefs.tool === 'acryl' && ui.open === 'acryl') { ui.close(); return; } app.set('tool', 'acryl'); if (ui.open !== 'acryl') ui.panel('acryl'); }, { words: 'pouring marmorieren fließen rühren' }); C.add('acrylzellen', 'Acryl: Zellen aufsteigen lassen', 'Acryl', null, () => app.tools.zellen(), { words: 'blasen silikon' });
+  C.add('w-teller', 'Mischteller', 'Aquarell', 'M', () => ui.toggle('teller'), { words: 'farben mischen palette' });
   C.add('aquarell', 'Aquarellumgebung', 'Aquarell', 'Shift+A', () => { app.prefs.brush = 'aqua'; app.set('tool', 'stift'); app.set('brush', 'aqua'); if (S.doc.paper.k !== 'aquarell') S.setPaper({ k: 'aquarell', c: '#fdfbf5' }); ui.panel('teller'); }, { words: 'wasserfarbe malen' });
   C.add('pinsel', 'Stifte und Pinsel', 'Ansicht', 'Shift+P', () => ui.toggle('pinsel')); C.add('farbe', 'Farbe', 'Ansicht', 'C', () => ui.toggle('farbe')); C.add('glaette', 'Vektorstufe und Glätte', 'Ansicht', 'G', () => ui.toggle('glaette')); C.add('ebenen', 'Ebenen', 'Ansicht', 'L', () => ui.toggle('ebenen')); C.add('papier', 'Papier', 'Ansicht', null, () => ui.toggle('papier'), { words: 'kariert liniert hintergrund' });
   C.add('dicker', 'Stift dicker', 'Stift', ']', () => app.setSize(Math.min(300, Math.round(app.size * 1.15 * 10) / 10 + 0.1)), { repeat: true }); C.add('duenner', 'Stift dünner', 'Stift', '[', () => app.setSize(Math.max(0.5, Math.round((app.size / 1.15) * 10) / 10)), { repeat: true });

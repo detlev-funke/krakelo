@@ -7,7 +7,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 ## Was drin ist
 
 - **Vektorstriche** mit sieben Stufen (Auto, Roh bis Minimal, Form) und Glätteregler. Die Stufe gilt beim Zeichnen oder nachträglich, weil die Rohdaten erhalten bleiben.
-- **13 Stifte und Pinsel**, Aquarell mit Mischteller (subtraktive Farbmischung nach Kubelka-Munk)
+- **13 Stifte und Pinsel**, Aquarell mit Mischteller, physikalisch gerechnet: Strömung, Kapillarwirkung im Papier, Diffusion, Verdunstung mit dunklem Saum, Körnung, Ablagern und Anlösen, Mischung nach Kubelka-Munk. Acryl gießen und mischen: Farbe verdrängt Farbe, dazu Ziehen, Kämmen, Rühren, Kippen, Zellen und Schichtbecher
 - **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
 - **Auswahl** mit Lasso oder Rahmen, Gruppen, Skalieren, Drehen, Kopieren und Einfügen
 - **Zoom** von 10⁻⁵ bis 10¹² Prozent

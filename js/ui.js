@@ -16,7 +16,7 @@ import { pretty } from './commands.js';
 const $ = (id) => document.getElementById(id);
 export const SWATCHES = ['#1f2a6b', '#000000', '#5b6275', '#ffffff', '#d23c32', '#f08a24', '#f6cf2d', '#5fa83b', '#0f7f6d', '#2f8fd6', '#2f55d4', '#7a45c2', '#cf3f8f', '#f4a6b7', '#a8dcc6', '#8a5a33'];
 const NAMEN = Object.fromEntries(SWATCHES.map((c, i) => [c, ['Tintenblau', 'Schwarz', 'Schiefergrau', 'Weiß', 'Rot', 'Orange', 'Gelb', 'Grün', 'Petrol', 'Himmelblau', 'Königsblau', 'Violett', 'Pink', 'Rosa', 'Mint', 'Braun'][i]]));
-export const TOOLS = [['stift', 'Zeichnen'], ['radierer', 'Radieren'], ['auswahl', 'Auswählen'], ['hand', 'Verschieben'], null, ['text', 'Text setzen'], ['bild', 'Bild einfügen'], ['ornament', 'Ornamente'], ['teller', 'Mischteller']];
+export const TOOLS = [['stift', 'Zeichnen'], ['radierer', 'Radieren'], ['auswahl', 'Auswählen'], ['hand', 'Verschieben'], null, ['text', 'Text setzen'], ['bild', 'Bild einfügen'], ['ornament', 'Ornamente'], ['teller', 'Mischteller'], ['acryl', 'Acryl gießen']];
 
 /** Wortmarke aus den Buchstabenvorlagen der Handschrifterkennung */
 export function wordmark() {
@@ -37,7 +37,7 @@ const probe = (c, W, H, k, x0, els) => {
   const d = Math.min(2, devicePixelRatio || 1); c.width = W * d; c.height = H * d; const x = c.getContext('2d');
   for (const el of els) drawEl(x, { id: 'x', t: 's', l: 3, g: 0.6, m: [1, 0, 0, 1, 0, 0], ...el }, [k * d, 0, 0, k * d, x0 * d, (H / 2) * d], { w: c.width, h: c.height, dpr: d, assets: () => null, dark: document.documentElement.dataset.theme === 'dark' });
 };
-export function probeStroke(c, W, H, el) { probe(c, W, H, (W * 0.8) / 100, W * 0.1, [{ p: SCHWUNG.slice(), l: 1, g: 0.1, ...el }]); }
+export function probeStroke(c, W, H, el) { probe(c, W, H, (W * 0.8) / 100, W * 0.1, [{ p: el.b === 'aqua' ? SCHWUNG : SCHWUNG.slice(), n: 1, l: 1, g: 0.1, ...el }]); }
 /** Zeigt, was eine Vektorstufe aus einem zittrigen Strich macht; „Form“ macht aus einem Kringel einen Kreis */
 export function probeLevel(c, W, H, l, g) {
   const s = { b: 'fine', c: inkOf('#1f2a6b'), s: 4, l, g }, k = Math.min((W - 10) / 134, (H - 6) / 58), x0 = (W - 130 * k) / 2;
@@ -76,7 +76,7 @@ export const ui = {
     S.addEventListener('layers', () => neu('ebenen'));
     S.addEventListener('load', () => { this.syncHead(); this.dock(); if (this.open) this.panel(this.open, true); });
     S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette'); });
-    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'] };
+    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'], acryl: ['color'] };
     app.addEventListener('pref', (e) => { if (!this.lock) { this.dock(); if (zeigt[this.open]?.includes(e.detail)) this.panel(this.open, true); } if (e.detail === 'tool') { this.syncTools(); app.tools.updateCursor(); app.view.request(); } if (e.detail === 'keys') this.syncKeys(); });
     app.view.addEventListener('cam', () => this.syncZoom());
     app.addEventListener('live', (e) => document.body.classList.toggle('malt', !!e.detail));
@@ -125,6 +125,11 @@ export const ui = {
     }
     if (P.tool === 'auswahl') { fill(D, seg('Auswahlart', [['lasso', 'Lasso'], ['rect', 'Rahmen']], P.selMode, (v) => app.set('selMode', v)), cmd('alles', 'gruppe'), cmd('einfuegen', 'einf')); return; }
     if (P.tool === 'radierer') { fill(D, seg('Radierer', [['teil', 'Teilweise'], ['objekt', 'Ganze Striche']], P.eraser, (v) => app.set('eraser', v)), slider('Größe', { min: 4, max: 200, value: P.eraserSize, log: true, fmt: Math.round, on: (v) => { P.eraserSize = v; app.save(); app.view.request(); } })); return; }
+    if (P.tool === 'acryl') {
+      const A = P.acryl, g = A.art === 'giessen';
+      fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), this.acrylArt(),
+        A.art !== 'kippen' && slider(g ? 'Menge' : 'Breite', { min: g ? 8 : 3, max: g ? 200 : 90, value: g ? A.menge : A.breite, log: true, on: (v) => { A[g ? 'menge' : 'breite'] = v; app.save(); app.view.request(); if (this.open === 'acryl') this.panel('acryl', true); } })); return;
+    }
     if (P.tool === 'symmetrie') { fill(D, h('p', { class: 'note', style: 'padding:0 10px' }, 'Tippe auf das Blatt, um die Mitte der Symmetrie zu setzen.')); return; }
     if (P.tool === 'pipette') { fill(D, h('span', { class: 'dot', style: `background:${P.color}` }), h('p', { class: 'note', style: 'padding:0 10px' }, 'Farbe vom Blatt aufnehmen')); return; }
     if (P.tool === 'text') { fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), h('p', { class: 'note', style: 'padding:0 8px' }, 'Tippe auf das Blatt, um Text zu setzen.')); return; }
@@ -148,7 +153,7 @@ export const ui = {
     if (drin) [...document.querySelectorAll('#ui button')].find((b) => (b.id && b.id === this.von?.id) || b.getAttribute('aria-label') === (this.von?.name || ''))?.focus({ preventScroll: true });
   },
   panel(id, keep) {
-    const p = $('panel'), titles = { pinsel: 'Stifte und Pinsel', farbe: 'Farbe', glaette: 'Vektorstufe und Glätte', ebenen: 'Ebenen', ornament: 'Ornamente und Fraktale', teller: 'Aquarell-Mischteller', papier: 'Papier' };
+    const p = $('panel'), titles = { pinsel: 'Stifte und Pinsel', farbe: 'Farbe', glaette: 'Vektorstufe und Glätte', ebenen: 'Ebenen', ornament: 'Ornamente und Fraktale', teller: 'Aquarell-Mischteller', acryl: 'Acryl gießen und mischen', papier: 'Papier' };
     if (app.preview && id !== 'ornament') app.preview.cancel();
     const top = keep ? p.querySelector('.body')?.scrollTop : 0, a = document.activeElement; if (!keep && !p.contains(a)) this.von = { id: a?.id, name: a?.getAttribute?.('aria-label') }; this.open = id; document.body.classList.add('tafel'); document.body.classList.toggle('teller', id === 'teller'); p.hidden = false; p.className = id === 'teller' ? 'halb' : '';
     const body = h('div', { class: 'body' }); p.setAttribute('aria-label', titles[id]);
@@ -170,7 +175,7 @@ export const ui = {
     const list = h('div', { class: 'plist' }, BRUSHES.map((b) => { const c = h('canvas'); probeStroke(c, 130, 40, { b: b.id, c: inkOf(P.color), s: Math.min(P.sizes[b.id], b.max > 3 ? 6 : 20), w: P.wet }); return h('button', { type: 'button', 'aria-pressed': String(b.id === P.brush), onclick: () => { P.brush = b.id; app.set('tool', 'stift'); app.set('brush', b.id); } }, b.name, c); }));
     return [slider('Dicke', { min: 0.5, max: br.kind === 'wash' || br.kind === 'spray' ? 300 : 160, value: app.size, log: true, on: (v) => { this.still(() => app.setSize(v)); this.dock(); } }), br.kind === 'wash' && this.washOpts(), list];
   },
-  washOpts() { const P = app.prefs; return [slider('Wasser', { min: 0, max: 100, value: Math.round(P.wet * 100), fmt: (v) => v + ' %', on: (v) => { P.wet = v / 100; app.save(); if (this.plate && !this.plate.clean) this.plate.load.w = P.wet; } }), toggle('Nass in nass', P.wetMix, (v) => app.set('wetMix', v), 'Der Pinsel nimmt vorhandene Farbe auf')]; },
+  washOpts() { const P = app.prefs; return [slider('Wasser', { min: 0, max: 100, value: Math.round(P.wet * 100), fmt: (v) => v + ' %', on: (v) => { P.wet = v / 100; app.save(); if (this.plate && !this.plate.clean) this.plate.load.w = P.wet; } }), slider('Neigung', { min: 0, max: 100, value: Math.round((P.nei || 0) * 100), fmt: (v) => v + ' %', on: (v) => { P.nei = v / 100; app.save(); } }), toggle('Nass in nass', P.wetMix, (v) => app.set('wetMix', v), 'Frische Farbe läuft ineinander, trockene wird übermalt')]; },
   p_glaette() {
     const P = app.prefs, sel = P.tool === 'auswahl' && app.store.sel.size && this.selStroke(), cur = sel ? { l: sel.l, g: sel.g } : { l: P.level, g: P.smooth }, canv = [];
     const set = (key) => { this.still(() => { if (sel) app.store.setProps('Glätte', { l: cur.l, g: cur.g }, key, (e) => e.t === 's'); else { app.set('level', cur.l); app.set('smooth', cur.g); } }); this.dock(); };
@@ -192,7 +197,7 @@ export const ui = {
     const thumb = (l) => {
       const key = [b, S.doc.paper.c].join(), alt = bilder.get(l.items); if (alt?.key === key) return alt.c;
       const c = h('canvas', { width: 92, height: 72, 'aria-hidden': 'true', style: `background:${S.doc.paper.c}` }); bilder.set(l.items, { key, c }); if (isEmpty(b) || !l.items.length) return c;
-      const t = renderTo([{ ...l, v: true, o: 1, b: 'normal' }], S.doc.paper, b, Math.min(92 / Math.max(b[2] - b[0], 1e-9), 72 / Math.max(b[3] - b[1], 1e-9)), (i) => app.image(i), { bg: false }); c.getContext('2d').drawImage(t, (92 - t.width) / 2, (72 - t.height) / 2); return c;
+      const t = renderTo([{ ...l, v: true, o: 1, b: 'normal' }], S.doc.paper, b, Math.min(92 / Math.max(b[2] - b[0], 1e-9), 72 / Math.max(b[3] - b[1], 1e-9)), (i) => app.image(i), { bg: false, eilig: true }); c.getContext('2d').drawImage(t, (92 - t.width) / 2, (72 - t.height) / 2); return c;
     };
     // Der erste Klick baut die Liste neu auf, darum den Doppelklick selbst erkennen (geht so auch mit dem Finger)
     const nenne = async (l) => { const n = await askText('Ebene umbenennen', l.n); if (n?.trim()) S.patchLayer(l.id, { n: n.trim() }, 'Ebene umbenennen'); };
@@ -236,6 +241,19 @@ export const ui = {
     c.addEventListener('pointerup', ende); c.addEventListener('pointercancel', ende);
     const napf = h('div', { class: 'napf', role: 'group', 'aria-label': 'Farbnäpfe' }, PIGMENTS.map(([n, k]) => h('button', { type: 'button', style: `background:${k}`, 'aria-label': n, title: n, 'aria-pressed': 'false', onclick: (e) => { for (const b of napf.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pl.dip(k, P.wet); info.textContent = n + ' ist auf dem Pinsel.'; use(); } })));
     return [h('div', { class: 'misch' }, napf, c), h('div', { class: 'row', style: 'flex-wrap:nowrap' }, dot, info), this.washOpts(), h('div', { class: 'row' }, tbtn('Pinsel auswaschen', () => { pl.rinse(); zeig(); for (const b of napf.children) b.setAttribute('aria-pressed', 'false'); info.textContent = 'Der Pinsel ist sauber und nass. Damit lässt sich Farbe auf dem Teller verdünnen und verziehen.'; }), tbtn('Teller abwaschen', () => { pl.wash(); pl.render(x); info.textContent = 'Der Teller ist sauber.'; })), app.store.doc.paper.k !== 'aquarell' && tbtn('Aquarellpapier auflegen', (e) => { app.store.setPaper({ k: 'aquarell', c: '#fdfbf5' }); e.currentTarget.remove(); })];
+  },
+
+  // ---------- Acryl ----------
+  acrylArt() { const A = app.prefs.acryl; return seg('Handgriff', [['giessen', 'Gießen'], ['ziehen', 'Ziehen'], ['ruehren', 'Rühren'], ['kippen', 'Kippen']], A.art, (v) => { A.art = v; app.save(); if (app.prefs.tool !== 'acryl') app.set('tool', 'acryl'); this.dock(); if (this.open === 'acryl') this.panel('acryl', true); app.view.request(); }); },
+  p_acryl() {
+    const P = app.prefs, A = P.acryl, neu = () => { app.save(); this.dock(); this.panel('acryl', true); }, FARBEN = [...PIGMENTS.map((p) => [p[1], p[0]]), ['#ffffff', 'Titanweiß'], ['#14161c', 'Schwarz']], name = (c) => FARBEN.find((f) => f[0] === c)?.[1] || NAMEN[c] || c;
+    const napf = h('div', { class: 'napf acryl', role: 'group', 'aria-label': 'Farben' }, FARBEN.map(([c, n]) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': n, title: n, 'aria-pressed': String(!A.schicht && c === P.color), onclick: () => { if (A.schicht) { if (A.becher.length < 8) A.becher = [...A.becher, c]; neu(); } else app.setColor(c); } })));
+    const becher = A.schicht && h('div', { class: 'becher', role: 'group', 'aria-label': 'Schichtbecher' }, A.becher.length ? A.becher.map((c, i) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': `${name(c)} aus dem Becher nehmen`, title: `${name(c)} herausnehmen`, onclick: () => { A.becher = A.becher.filter((_, k) => k !== i); neu(); } })) : h('p', { class: 'note' }, 'Tippe oben Farben an, um sie einzufüllen.'));
+    const was = { giessen: 'Halten gießt weiter, Ziehen legt eine Spur. Neue Farbe schiebt die vorhandene beiseite.', ziehen: 'Mit dem Stäbchen durch die Farbe ziehen.', ruehren: 'In der Farbe halten: Je länger, desto feiner wird sie vermengt.', kippen: 'Auf der Farbe in die Richtung ziehen, in die sie laufen soll.' }[A.art];
+    return [this.acrylArt(), h('p', { class: 'note' }, was), napf, toggle('Schichtbecher', A.schicht, (v) => { A.schicht = v; neu(); }, 'Mehrere Farben fließen nacheinander heraus'), becher,
+      slider('Menge', { min: 8, max: 200, value: A.menge, log: true, on: (v) => { A.menge = v; app.save(); this.dock(); app.view.request(); } }), slider('Breite', { min: 3, max: 90, value: A.breite, log: true, on: (v) => { A.breite = v; app.save(); this.dock(); app.view.request(); } }), toggle('Kamm', A.kamm, (v) => { A.kamm = v; app.save(); }, 'Fünf Stäbchen nebeneinander beim Ziehen'),
+      slider('Vermengen', { min: 0, max: 100, value: Math.round(A.mi * 100), fmt: (v) => v + ' %', on: (v) => { A.mi = v / 100; app.save(); const g = app.tools.letzterGuss(); if (g) this.still(() => app.store.edit('Vermengen', (e) => (e.id === g.id ? { ...e, mi: A.mi } : e), 'mi' + g.id)); } }),
+      tbtn('Zellen aufsteigen lassen', () => app.run('acrylzellen'))];
   },
 
   // ---------- Ornamente ----------

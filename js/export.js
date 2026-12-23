@@ -5,6 +5,8 @@ import { sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, stations } from './brushes.js';
 import { drawLayers, drawPaper, docBox } from './view.js';
 import { lum } from './color.js';
+import { rechenbar, alsBild } from './aquarell.js';
+import { acrylBild } from './acryl.js';
 import { stringify } from './format.js';
 
 // Steuerzeichen und halbe Ersatzzeichenpaare sind in XML verboten und machten die ganze Datei unlesbar
@@ -24,6 +26,9 @@ const baseline = (e) => { mctx ||= document.createElement('canvas').getContext('
 function elSvg(e, P, env) {
   const S = mul(P, e.m), K = scaleOf(S), a = e.o ?? 1, f = fix(K), op = a < 1 ? ` opacity="${+a.toFixed(3)}"` : '';
   if (!(K > 0)) return '';
+  // Nasse Farbe gibt es nur als gerechnetes Bild. Ohne Zeichenfläche (Tests) bleibt der einfache Strich.
+  if (e.n && rechenbar(e) && typeof document !== 'undefined') { const b = alsBild(e), q = e.t === 'g' ? op : ''; return `<image${M(S)}${q}${env.dark ? '' : ' style="mix-blend-mode:multiply"'} x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}" preserveAspectRatio="none" href="${b.href}"/>`; }
+  if (e.t === 'a') { if (typeof document === 'undefined') return ''; const b = acrylBild(e, K); return `<image${M(S)}${op} x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}" preserveAspectRatio="none" href="${b.href}"/>`; }
   if (e.t === 'g') { const c = e.c.map((x) => elSvg(x, S, env)).join(''); return op && c ? `<g${op}>${c}</g>` : c; }
   if (e.t === 's') {
     const b = brushOf(e.b), g = strokeGeo(e), mix = b.comp && !env.dark ? ' style="mix-blend-mode:multiply"' : '', al = +((b.alpha ?? 1) * (GRAIN[b.grain] ?? 1)).toFixed(3), fo = al < 1 ? ` fill-opacity="${al}"` : '';
@@ -79,7 +84,7 @@ export async function toPNG(app, layers = app.store.layers, { bg = true, px = 24
   const k = px / (s * 1.06), c = document.createElement('canvas'), W = (c.width = Math.max(1, Math.round((b[2] - b[0]) * k))), H = (c.height = Math.max(1, Math.round((b[3] - b[1]) * k))), x = c.getContext('2d'), d = k / z; let t;
   // Papier und Körnung in der Zoomstufe z zeichnen, sonst würde das Karo im Bild viel enger als auf dem Blatt
   if (bg) drawPaper(x, paper, { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, z }, W / d, H / d, d);
-  drawLayers(x, layers, [k, 0, 0, k, -b[0] * k, -b[1] * k], { w: W, h: H, dpr: d, assets: (id) => app.image(id), dark: bg && lum(paper.c) < 0.4 }, null, () => { if (!t) { t = document.createElement('canvas'); t.width = W; t.height = H; } return t; });
+  drawLayers(x, layers, [k, 0, 0, k, -b[0] * k, -b[1] * k], { w: W, h: H, dpr: d, assets: (id) => app.image(id), dark: bg && lum(paper.c) < 0.4, leer: !bg }, null, () => { if (!t) { t = document.createElement('canvas'); t.width = W; t.height = H; } return t; });
   return new Promise((ok, no) => c.toBlob((q) => (q ? ok(q) : no(new Error('Das Bild ist zu groß für diesen Browser.'))), 'image/png'));
 }
 export const fileName = (n) => n.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 80) || 'krakelo';

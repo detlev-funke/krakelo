@@ -3,6 +3,7 @@ import { uid } from './geom.js';
 import { isHex } from './color.js';
 import { cleanGen } from './generators.js';
 import { brushOf } from './brushes.js';
+import { HOECHSTENS } from './acryl.js';
 
 export const FORMAT = 1;
 // Grenzen für Fremdes: Koordinaten, die sicher rechnen, Verschachtelung ohne Stapelüberlauf
@@ -41,16 +42,24 @@ export function unpack(d) {
   const thick = (p, s) => { let l = 0; for (let i = 3; i < p.length; i += 3) l += Math.hypot(p[i] - p[i - 3], p[i + 1] - p[i - 2]); return Math.max(s, l / 2e5); };
   const subs = (a) => { if (!Array.isArray(a)) return null; const o = a.filter((s) => Array.isArray(s?.c) && s.c.length >= 8 && (s.c.length - 2) % 6 === 0 && s.c.every(ok)).map((s) => ({ c: s.c, z: !!s.z })); return o.length ? o : null; };
   const mat = (m) => (Array.isArray(m) && m.length === 6 && m.every((v, i) => Number.isFinite(v) && Math.abs(v) <= (i < 4 ? 1e12 : 1e20)) ? m.slice() : [1, 0, 0, 1, 0, 0]);
+  // Gerechnetes Aquarell: Zeitpunkt des Strichs, Neigung und radierte Stellen als Kreise x, y, Radius
+  const weg = (o, e) => { if (Array.isArray(e.weg) && e.weg.length && e.weg.length % 3 === 0 && e.weg.length < 6e4 && e.weg.every(ok)) o.weg = e.weg.map((v, i) => (i % 3 === 2 ? Math.abs(v) : v)); };
+  const nass = (o, e) => { o.n = Math.round(num(e.n, 1, 1, 1e5)); if (e.nei > 0) o.nei = num(e.nei, 0, 0, 1); weg(o, e); };
   const el = (e, depth = 0) => {
     if (!e || typeof e !== 'object' || depth > DEEP) return null;
     const o = { id: uid(), t: e.t, m: mat(e.m) }; if (Number.isFinite(e.o) && e.o < 1) o.o = Math.max(0, e.o);
     switch (e.t) {
-      case 's': { const p = geo(e.p, pts); if (!p) return null; Object.assign(o, { p, b: brushOf(e.b).id, c: col(e.c, '#1f2a6b'), s: thick(p, num(e.s, 3, 0.01, 1e5)), l: e.l === 'auto' || [0, 1, 2, 3, 4, 5].includes(e.l) ? e.l : 'auto', g: num(e.g, 0.35, 0, 1) }); if (Number.isFinite(e.w)) o.w = num(e.w, 0.5, 0, 1); if (isHex(e.c2)) o.c2 = col(e.c2); return o; }
+      case 's': { const p = geo(e.p, pts); if (!p) return null; Object.assign(o, { p, b: brushOf(e.b).id, c: col(e.c, '#1f2a6b'), s: thick(p, num(e.s, 3, 0.01, 1e5)), l: e.l === 'auto' || [0, 1, 2, 3, 4, 5].includes(e.l) ? e.l : 'auto', g: num(e.g, 0.35, 0, 1) }); if (Number.isFinite(e.w)) o.w = num(e.w, 0.5, 0, 1); if (isHex(e.c2)) o.c2 = col(e.c2); if (o.b === 'aqua' && e.n > 0) nass(o, e); return o; }
       case 'p': { const q = geo(e.subs, subs); if (!q) return null; return Object.assign(o, { subs: q, f: col(e.f, null), k: col(e.k, null), s: num(e.s, 1, 0, 1e5) }); }
       case 'f': { const g = cleanGen(e.gen); if (!g) return null; return Object.assign(o, { gen: g, f: col(e.f, null), k: col(e.k, e.f ? null : '#1f2a6b'), s: num(e.s, 1, 0, 1e5) }); }
       case 'i': return Object.hasOwn(assets, e.a) ? Object.assign(o, { a: e.a, w: num(e.w, 100, 0.01, 1e6), h: num(e.h, 100, 0.01, 1e6) }) : null;
+      case 'a': {
+        // Handgriffe eines Acrylgusses: [Art, Zahlen …], Maße müssen positiv sein
+        const ops = (Array.isArray(e.ops) ? e.ops.slice(0, HOECHSTENS) : []).filter((q) => Array.isArray(q) && q.length === [5, 6, 5, 6, 4][q[0]] && q.every((v, i) => (q[0] === 0 && i === 4 ? isHex(v) : ok(v))) && q[[3, 5, 3, 5, 3][q[0]]] > 0).map((q) => q.slice());
+        if (!ops.some((q) => q[0] === 0)) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1) }); weg(o, e); return o;
+      }
       case 't': return Object.assign(o, { tx: str(e.tx, '', 20000), c: col(e.c, '#1f2a6b'), s: num(e.s, 24, 0.01, 1e5), f: ['hand', 'sans', 'serif', 'mono'].includes(e.f) ? e.f : 'sans' });
-      case 'g': { const c = (Array.isArray(e.c) ? e.c : []).map((x) => el(x, depth + 1)).filter(Boolean); return c.length ? Object.assign(o, { c }) : null; }
+      case 'g': { const c = (Array.isArray(e.c) ? e.c : []).map((x) => el(x, depth + 1)).filter(Boolean); if (!c.length) return null; o.c = c; if (e.n > 0 && c.every((x) => x.t === 's' && x.n)) nass(o, e); return o; }
       default: return null;
     }
   };

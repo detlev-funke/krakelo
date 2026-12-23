@@ -1,0 +1,208 @@
+// Acrylguss: Zähe, deckende Farbe verdrängt vorhandene, statt sich mit ihr zu vermengen. Jeder Handgriff ist eine
+// flächentreue Verformung, die Farbmenge bleibt also erhalten. Gespeichert wird nur die Liste der Handgriffe;
+// für jeden Bildpunkt wird rückwärts verfolgt, wo er herkommt. Deshalb ist der Guss in jeder Vergrößerung scharf.
+//   [0, x, y, r, farbe]     Gießen: Klecks mit Radius r schiebt alles nach außen
+//   [1, x, y, dx, dy, R]    Ziehen: Stäbchen der Breite R bewegt sich um (dx, dy), daneben strömt Farbe zurück
+//   [2, x, y, R, w]         Rühren: Wirbel mit Radius R um den Winkel w
+//   [3, dx, dy, x, y, W]    Kippen: zähe Strömung, in der Mitte am schnellsten, am Rand (Abstand W) in Ruhe
+//   [4, x, y, r]           Auskratzen: Loch, das spätere Handgriffe mitnehmen und wieder zugießen können
+// mi: Diffusion 0–1, wie weit benachbarte Farben an ihren Grenzen ineinander übergehen
+import { mul, inv, boxOf, emptyBox, addPt, grow, clamp, rng, scaleOf } from './geom.js';
+import { acrylstoff, schicht, kodiert } from './color.js';
+
+export const HOECHSTENS = 2500;
+const FLAECHE = 1.3e6, fertigeListe = new WeakMap(), boxen = new WeakMap(), bilder = new WeakMap();
+
+/** Handgriffe als Zahlenfeld, Farben als Nummern */
+function baue(ops) {
+  let o = fertigeListe.get(ops); if (o) return o; const f = [], nr = new Map(), z = new Float64Array(ops.length * 6);
+  ops.forEach((p, i) => { for (let k = 0; k < p.length; k++) z[i * 6 + k] = p[k]; if (p[0] === 0) { if (!nr.has(p[4])) { nr.set(p[4], f.length); f.push(p[4]); } z[i * 6 + 4] = nr.get(p[4]); } if (p[0] === 3) z[i * 6 + 5] = p[5]; });
+  fertigeListe.set(ops, (o = { z, n: ops.length, farben: f })); return o;
+}
+const LOCH = -2; let U = 0, V = 0;
+/** Verfolgt (x, y) durch die Handgriffe n-1 … ab zurück. Ergebnis: Farbnummer, -1 (davor schon da, Ursprung in U, V) oder LOCH */
+function zurueck(z, n, x, y, ab = 0) {
+  for (let i = n - 1; i >= ab; i--) {
+    const o = i * 6, art = z[o];
+    if (art === 0) { const a = x - z[o + 1], b = y - z[o + 2], r = z[o + 3] * z[o + 3], d = a * a + b * b; if (d < r) return z[o + 4]; const s = Math.sqrt(1 - r / d); x = z[o + 1] + a * s; y = z[o + 2] + b * s; }
+    else if (art === 1) {
+      const a = x - z[o + 1], b = y - z[o + 2], R = z[o + 5], q = (a * a + b * b) / (R * R); if (q > 9) continue;
+      const g = Math.exp(-q), u = z[o + 3], v = z[o + 4], c = (2 * (u * b - v * a)) / (R * R); x -= g * (u - b * c); y -= g * (v + a * c);
+    } else if (art === 2) { const a = x - z[o + 1], b = y - z[o + 2], q = (a * a + b * b) / (z[o + 3] * z[o + 3]); if (q > 12) continue; const w = -z[o + 4] * Math.exp(-q), c = Math.cos(w), s = Math.sin(w); x = z[o + 1] + a * c - b * s; y = z[o + 2] + a * s + b * c; }
+    else if (art === 4) { const a = x - z[o + 1], b = y - z[o + 2]; if (a * a + b * b < z[o + 3] * z[o + 3]) return LOCH; }
+    else { const u = z[o + 1], v = z[o + 2], l = Math.hypot(u, v) || 1, q = ((x - z[o + 3]) * v - (y - z[o + 4]) * u) / l / z[o + 5]; if (q > -1 && q < 1) { const t = 1 - q * q; x -= u * t; y -= v * t; } }
+  }
+  U = x; V = y; return -1;
+}
+/** Bewegt Punkte vorwärts durch einen Handgriff: für Umriss und Begrenzung */
+function vor(p, o) {
+  for (let i = 0; i < p.length; i += 2) {
+    const x = p[i], y = p[i + 1];
+    if (o[0] === 0) { const a = x - o[1], b = y - o[2], d = a * a + b * b || 1e-9, s = Math.sqrt(1 + (o[3] * o[3]) / d); p[i] = o[1] + a * s; p[i + 1] = o[2] + b * s; }
+    else if (o[0] === 1) { const a = x - o[1], b = y - o[2], R = o[5], q = (a * a + b * b) / (R * R); if (q < 9) { const g = Math.exp(-q), c = (2 * (o[3] * b - o[4] * a)) / (R * R); p[i] += g * (o[3] - b * c); p[i + 1] += g * (o[4] + a * c); } }
+    else if (o[0] === 2) { const a = x - o[1], b = y - o[2], w = o[4] * Math.exp(-(a * a + b * b) / (o[3] * o[3])), c = Math.cos(w), s = Math.sin(w); p[i] = o[1] + a * c - b * s; p[i + 1] = o[2] + a * s + b * c; }
+    else if (o[0] === 3) { const l = Math.hypot(o[1], o[2]) || 1, q = ((x - o[3]) * o[2] - (y - o[4]) * o[1]) / l / o[5]; if (q > -1 && q < 1) { const t = 1 - q * q; p[i] += o[1] * t; p[i + 1] += o[2] * t; } }
+  }
+}
+/** Umrisspunkte aller Kleckse nach den Handgriffen ab … Ende, p: Punkte davor */
+function umriss(ops, ab = 0, p = []) {
+  const { z } = baue(ops), b0 = ab ? rahmen(p) : null; p = p.slice();
+  for (let i = ab; i < ops.length; i++) {
+    const o = ops[i]; vor(p, o); if (o[0] === 0) for (let k = 0; k < 32; k++) p.push(o[1] + o[3] * Math.cos(k * 0.19635), o[2] + o[3] * Math.sin(k * 0.19635));
+    // Schmale Zungen vor dem Stäbchen lägen sonst zwischen den Umrisspunkten
+    if (o[0] === 1) { const x = o[1] + o[3], y = o[2] + o[4], R = o[5]; if (farbig(z, i + 1, x, y, ab, b0)) p.push(x - R, y - R, x + R, y + R); }
+  }
+  return p;
+}
+const farbig = (z, n, x, y, ab, b) => { const i = zurueck(z, n, x, y, ab); return i >= 0 || (i === -1 && !!b && U > b[0] && V > b[1] && U < b[2] && V < b[3]); };
+const rahmen = (p) => { const b = emptyBox(); for (let i = 0; i < p.length; i += 2) addPt(b, p[i], p[i + 1]); return grow(b, Math.max(b[2] - b[0], b[3] - b[1]) * 0.03 + 1); };
+export function acrylBox(el) {
+  let b = boxen.get(el.ops); if (!b) boxen.set(el.ops, (b = rahmen(umriss(el.ops)))); return b;
+}
+/** Farbe an einem Punkt (lokal) oder null */
+export function acrylFarbe(el, x, y) { const c = baue(el.ops), i = zurueck(c.z, c.n, x, y); return i < 0 ? null : c.farben[i]; }
+
+// ---------- Bild ----------
+const weich = (f, w, h, r, t) => {
+  // Zweimal gleitender Mittelwert je Richtung nähert die Glockenkurve der Diffusion an
+  r = Math.max(1, Math.round(r)); const g = 1 / (2 * r + 1);
+  for (let k = 0; k < 2; k++) {
+    for (let y = 0; y < h; y++) { const o = y * w; let s = 0; for (let x = -r; x <= r; x++) s += f[o + clamp(x, 0, w - 1)]; for (let x = 0; x < w; x++) { t[o + x] = s * g; s += f[o + Math.min(w - 1, x + r + 1)] - f[o + Math.max(0, x - r)]; } }
+    for (let x = 0; x < w; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[clamp(y, 0, h - 1) * w + x]; for (let y = 0; y < h; y++) { f[y * w + x] = s * g; s += t[Math.min(h - 1, y + r + 1) * w + x] - t[Math.max(0, y - r) * w + x]; } }
+  }
+};
+/** Rechnet den Ausschnitt b (lokal) mit k Bildpunkten je Einheit, in Happen */
+function* rechne(el, b, k) {
+  const { z, n, farben } = baue(el.ops), w = Math.max(1, Math.ceil((b[2] - b[0]) * k)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k)), W = w + 1, id = new Int16Array(W * (h + 1)), F = farben.map((c) => acrylstoff(c));
+  for (let y = 0; y <= h; y++) { const Y = b[1] + y / k; for (let x = 0; x < W; x++) id[y * W + x] = zurueck(z, n, b[0] + x / k, Y); if (y % 4 === 3) yield; }
+  // An Grenzen 16 Proben je Bildpunkt. Wo sie verschieden ausfallen, kommen die Nachbarn dazu: So wird auch eine Schliere,
+  // die schmaler als ein Bildpunkt ist, bis ans Ende verfolgt und reißt nicht zu Punkten auf
+  const N = w * h, feld = [0, 1, 2, 3, 4].map(() => new Float32Array(N)), [A, B, C, S, D] = feld, stapel = [], fein = new Uint8Array(N);
+  const gib = (j, i, a) => { if (i < 0) return; const f = F[i]; A[j] += f.K[0] * a; B[j] += f.K[1] * a; C[j] += f.K[2] * a; S[j] += f.S * a; D[j] += a; };
+  const rundum = (x, y) => { for (let v = Math.max(0, y - 1); v <= Math.min(h - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(w - 1, x + 1); u++) if (!fein[v * w + u]) { fein[v * w + u] = 1; stapel.push(v * w + u); } };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = y * W + x, i = id[o]; if (i !== id[o + 1] || i !== id[o + W] || i !== id[o + W + 1]) rundum(x, y); } yield;
+  // Proben eines Bildpunkts mischen sich wie echte Pigmente über Absorption und Streuung
+  for (let c = 1; stapel.length; c++) {
+    const j = stapel.pop(), x = j % w, y = (j - x) / w; let erst = 0, bunt = false;
+    for (let q = 0; q < 16; q++) { const i = zurueck(z, n, b[0] + (x + ((q & 3) + 0.5) / 4) / k, b[1] + (y + ((q >> 2) + 0.5) / 4) / k); if (!q) erst = i; else if (i !== erst) bunt = true; gib(j, i, 1 / 16); }
+    if (bunt) rundum(x, y); if (c % 200 === 0) yield;
+  }
+  for (let y = 0, j = 0; y < h; y++) for (let x = 0; x < w; x++, j++) if (!fein[j]) gib(j, id[y * W + x], 1); yield;
+  const t = new Float32Array(N), deck = D.slice(), r = (el.mi ?? 0.12) ** 1.5 * 16 * k; if (r >= 0.6) for (const f of feld) { weich(f, w, h, r, t); yield; }
+  const H = deck.slice(); weich(H, w, h, 2.2 * k, t); yield;
+  const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), c = cv.getContext('2d'), im = c.createImageData(w, h), o = im.data;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const j = y * w + x, m = deck[j]; if (!m) continue; const g = 1 / Math.max(1e-6, D[j]), s = S[j] * g;
+      // Wulst am Rand: Licht kommt von links oben
+      const l = clamp((H[Math.min(h - 1, y + 1) * w + Math.min(w - 1, x + 1)] - H[Math.max(0, y - 1) * w + Math.max(0, x - 1)]) * k * 0.7, -0.3, 0.3), q = j * 4;
+      for (let e = 0; e < 3; e++) { const v = kodiert(schicht((e ? (e > 1 ? C : B) : A)[j] * g, s)[0]); o[q + e] = 255 * (l > 0 ? v + (1 - v) * l : v * (1 + l)); } o[q + 3] = 255 * m;
+    }
+    if (y % 16 === 15) yield;
+  }
+  c.putImageData(im, 0, 0); return { cv, x: b[0], y: b[1], k, b };
+}
+const warte = new Map(); let arbeit = 0, haupt = null;
+export const verbindeAcryl = (view) => { haupt = view; };
+function hintergrund() {
+  if (arbeit || !warte.size) return;
+  arbeit = setTimeout(() => { arbeit = 0; const t = performance.now(); while (performance.now() - t < 14 && warte.size) { const [k, a] = [...warte].at(-1), r = a.g.next(); if (!r.done) continue; warte.delete(k); lege(a.ops, a.name, r.value, r.value.b); haupt?.redrawSoon(); } hintergrund(); }, 4);
+}
+const flaeche = (b) => (b[2] - b[0]) * (b[3] - b[1]);
+const stufen = (ops) => { let m = bilder.get(ops); if (!m) bilder.set(ops, (m = new Map())); return m; };
+function lege(ops, name, e, b = acrylBox({ ops })) { e.b = b; const m = stufen(ops); m.delete(name); m.set(name, e); while (m.size > 3) m.delete(m.keys().next().value); return e; }
+const durch = (g) => { let r; do r = g.next(); while (!r.done); return r.value; };
+/** Zeichnet den Guss. S: lokal -> Gerätepixel */
+export function zeichneAcryl(ctx, el, S, env, a) {
+  const K = scaleOf(S), voll = acrylBox(el), m = stufen(el.ops), aufwand = el.ops.length; let k = 2 ** Math.ceil(Math.log2(K) - 0.2), b = voll;
+  if ((b[2] - b[0]) * (b[3] - b[1]) * k * k > FLAECHE) {
+    // Ganz passt nicht: nur den sichtbaren Teil, auf ein Raster gerundet, damit kleines Verschieben nichts neu rechnet
+    const v = boxOf(inv(S), [0, 0, env.w, env.h]), s = Math.max(v[2] - v[0], v[3] - v[1]) / 4; k = Math.min(k, K); b = [Math.max(voll[0], Math.floor(v[0] / s) * s), Math.max(voll[1], Math.floor(v[1] / s) * s), Math.min(voll[2], Math.ceil(v[2] / s) * s), Math.min(voll[3], Math.ceil(v[3] / s) * s)];
+    if (b[2] <= b[0] || b[3] <= b[1]) return; k = Math.min(k, Math.sqrt((FLAECHE * 2.5) / ((b[2] - b[0]) * (b[3] - b[1]))));
+  }
+  const name = [el.mi, k, ...b].join(); let e = el.live ? m.get('grob') : m.get(name);
+  if (!e) {
+    const px = (b[2] - b[0]) * (b[3] - b[1]) * k * k, ersatz = [...m.values()].filter((q) => q.b === voll).at(-1);
+    if (!env.spaet || px * (aufwand + 40) < 6e6) e = lege(el.ops, name, durch(rechne(el, b, k)), b);
+    else {
+      if (!env.probe) { const id = name + '#' + aufwand + el.id; if (!warte.has(id)) { for (const [q, w] of warte) if (w.el === el.id) warte.delete(q); warte.set(id, { el: el.id, ops: el.ops, name, g: rechne(el, b, k) }); hintergrund(); } }
+      e = ersatz || lege(el.ops, 'grob', durch(rechne(el, voll, Math.min(k, Math.sqrt(1.2e6 / (aufwand + 40) / ((voll[2] - voll[0]) * (voll[3] - voll[1])))))));
+    }
+  }
+  const cv = el.weg ? ohne(e, el.weg) : e.cv; ctx.setTransform(...mul(S, [1 / e.k, 0, 0, 1 / e.k, e.x, e.y])); ctx.globalAlpha = a; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(cv, 0, 0); ctx.globalAlpha = 1;
+}
+function ohne(e, weg) {
+  if (e.weg === weg) return e.rest; const c = Object.assign(document.createElement('canvas'), { width: e.cv.width, height: e.cv.height }), x = c.getContext('2d'); x.drawImage(e.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.setTransform(e.k, 0, 0, e.k, -e.x * e.k, -e.y * e.k);
+  x.beginPath(); for (let i = 0; i < weg.length; i += 3) { x.moveTo(weg[i] + weg[i + 2], weg[i + 1]); x.arc(weg[i], weg[i + 1], weg[i + 2], 0, 7); } x.fill(); e.weg = weg; return (e.rest = c);
+}
+/** Bild für den SVG-Export */
+export function acrylBild(el, K = 1) {
+  const b = acrylBox(el), k = Math.min(2 * K, Math.sqrt((3 * FLAECHE) / ((b[2] - b[0]) * (b[3] - b[1])))), e = durch(rechne(el, b, k)), c = el.weg ? ohne(e, el.weg) : e.cv; return { href: c.toDataURL('image/png'), x: e.x, y: e.y, w: c.width / k, h: c.height / k };
+}
+
+// ---------- Eingabe ----------
+/** Ein laufender Handgriff. Solange er dauert, wird nur das Ausgangsbild verzerrt, das geht für jedes Bild schnell genug. */
+export class Handgriff {
+  /** el: vorhandener Guss oder null, m: Lage eines neuen, z: Vergrößerung der Ansicht, denn Maße gelten am Bildschirm */
+  constructor(el, P, m, z = 1) {
+    this.alt = el; this.P = P; this.m = el ? el.m : m; this.k = 1 / (z * scaleOf(this.m)); this.farben = 0; this.stand = null; this.punkte = 1.6e5;
+    // Radierte Stellen werden zu Löchern, die ab jetzt mitfließen
+    this.ops = el ? el.ops.slice() : []; const w = el?.weg || []; for (let i = 0; i < w.length; i += 3) this.ops.push([4, w[i], w[i + 1], w[i + 2]]); this.ab = this.fest = this.ops.length;
+  }
+  get voll() { return this.ops.length >= HOECHSTENS; }
+  get etwas() { return this.ops.length > this.fest; }
+  #farbe(farbe) { const b = this.P.becher; return this.P.schicht && b.length ? b[this.farben % b.length] : farbe; }
+  /** Gießen an (x, y) lokal, dt in Sekunden: Der Strahl füllt einen Klecks, im Schichtbecher folgt nach und nach die nächste Farbe */
+  giesse(x, y, dt, farbe) {
+    const g = this.P.menge * this.k, mehr = g * g * 7 * dt, l = this.etwas && this.ops.at(-1), satt = l && l[3] > g * 0.95;
+    if (l && Math.hypot(l[1] - x, l[2] - y) < Math.max(l[3] * 0.45, 3 * this.k) && !(this.P.schicht && satt)) { this.ops[this.ops.length - 1] = [0, l[1], l[2], Math.sqrt(l[3] * l[3] + mehr), l[4]]; return; }
+    if (this.voll) return; if (l) this.farben++;
+    this.ops.push([0, x, y, Math.max(g * 0.3, Math.sqrt(mehr)), this.#farbe(farbe)]);
+  }
+  /** Stäbchen oder Kamm von (x0,y0) nach (x1,y1). false = noch zu kurz */
+  ziehe(x0, y0, x1, y1) {
+    const R = this.P.breite * this.k, l = Math.hypot(x1 - x0, y1 - y0); if (l < R * 0.12) return false; const n = Math.ceil(l / (R * 0.4)), dx = (x1 - x0) / n, dy = (y1 - y0) / n, z = this.P.kamm ? 2 : 0;
+    for (let i = 0; i < n; i++) for (let q = -z; q <= z; q++) { if (this.voll) return true; const t = (q * R * 2.6) / l; this.ops.push([1, x0 + dx * (i + 0.5) - (y1 - y0) * t, y0 + dy * (i + 0.5) + (x1 - x0) * t, dx, dy, R]); } return true;
+  }
+  /** Rühren: Der Wirbel dreht sich, solange gehalten wird */
+  ruehre(x, y, dt) {
+    const R = this.P.breite * this.k * 2.5, l = this.etwas && this.ops.at(-1); if (l && Math.hypot(l[1] - x, l[2] - y) < R * 0.3 && l[4] < 12) { this.ops[this.ops.length - 1] = [2, l[1], l[2], R, l[4] + dt * 5]; return; }
+    if (!this.voll) this.ops.push([2, x, y, R, dt * 5]);
+  }
+  /** Kippen: Die ganze Farbe läuft in Zugrichtung, am Rand haftet sie */
+  kippe(dx, dy) {
+    const l = Math.hypot(dx, dy); this.ops.length = this.fest; if (l < 2 * this.k) return; const b = acrylBox(this.alt), W = (Math.abs(dy) * (b[2] - b[0]) + Math.abs(dx) * (b[3] - b[1])) / l / 2;
+    this.ops.push([3, dx, dy, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, W]);
+  }
+  /** Zellen: Leichtere Farbe steigt in vielen kleinen Blasen auf und schiebt die obere zu Netzen zusammen. Rückgabe: Anzahl */
+  zellen(n, saat) {
+    const z = rng(saat), b = acrylBox(this.alt), f = baue(this.alt.ops).farben; if (f.length < 2) return 0; let k = 0;
+    for (let v = 0; v < n * 12 && k < n && !this.voll; v++) { const x = b[0] + z() * (b[2] - b[0]), y = b[1] + z() * (b[3] - b[1]), hier = acrylFarbe({ ops: this.ops.slice() }, x, y); if (!hier) continue; const andere = f.filter((c) => c !== hier); this.ops.push([0, x, y, this.P.breite * this.k * (0.2 + 0.8 * z() ** 2), andere[(z() * andere.length) | 0]]); k++; } return k;
+  }
+  #element(id, ops) { const { weg, ...e } = this.alt || { mi: this.P.mi, id, t: 'a', m: this.m }; return { ...e, ops }; }
+  /** Fertiges Element, Zahlen auf Hundertstel Bildpunkte gerundet. Bis es genau gerechnet ist, bleibt das Vorschaubild stehen */
+  fertig(id) {
+    const g = 10 ** (2 - Math.floor(Math.log10(this.k))), el = this.#element(id, this.ops.map((o) => o.map((v, i) => (i && typeof v === 'number' ? (o[0] === 2 && i === 4 ? Math.round(v * 1e3) / 1e3 : Math.round(v * g) / g) : v)))), e = this.bild; if (e) lege(el.ops, 'grob', { ...e, weg: undefined }); return el;
+  }
+  /** Zustand nach n Handgriffen, aus dem letzten Zwischenstand verzerrt. d: Bilddaten */
+  #male(n, K) {
+    const ops = this.ops.slice(0, n), ab = this.ab, B = this.stand, p = umriss(ops, B ? ab : 0, B?.p), b = rahmen(p), w = b[2] - b[0], h = b[3] - b[1], k = Math.min(K, Math.sqrt(this.punkte / (w * h))), W = Math.max(1, Math.ceil(w * k)), H = Math.max(1, Math.ceil(h * k)), { z, farben } = baue(ops);
+    const F = farben.map((c) => { const f = acrylstoff(c); return f.K.map((v) => 255 * kodiert(schicht(v, f.S)[0])); }), d = new ImageData(W, H), o = d.data, s = B?.d.data;
+    for (let y = 0, j = 0; y < H; y++) for (let x = 0; x < W; x++, j += 4) {
+      const i = zurueck(z, n, b[0] + (x + 0.5) / k, b[1] + (y + 0.5) / k, B ? ab : 0); if (i >= 0) { const f = F[i]; o[j] = f[0]; o[j + 1] = f[1]; o[j + 2] = f[2]; o[j + 3] = 255; continue; } if (!B || i === LOCH) continue;
+      const X = Math.floor((U - B.x) * B.k), Y = Math.floor((V - B.y) * B.k); if (X < 0 || Y < 0 || X >= B.d.width || Y >= B.d.height) continue; const q = (Y * B.d.width + X) * 4; o[j] = s[q]; o[j + 1] = s[q + 1]; o[j + 2] = s[q + 2]; o[j + 3] = s[q + 3];
+    }
+    return { d, x: b[0], y: b[1], k, p, b };
+  }
+  /** Element mit schnell gerechnetem Vorschaubild. K: Gerätepixel je lokaler Einheit */
+  live(id, K) {
+    if (this.alt && !this.stand) { const m = stufen(this.alt.ops), e = [...m.values()].filter((q) => q.b === acrylBox(this.alt)).at(-1) || lege(this.alt.ops, 'grob', durch(rechne(this.alt, acrylBox(this.alt), Math.min(K, Math.sqrt(2e5 / flaeche(acrylBox(this.alt))))))), c = this.alt.weg ? ohne(e, this.alt.weg) : e.cv; this.stand = { d: c.getContext('2d').getImageData(0, 0, c.width, c.height), x: e.x, y: e.y, k: e.k, p: umriss(this.alt.ops) }; }
+    // Nach einigen Handgriffen einen neuen Zwischenstand festhalten, damit die Arbeit je Bild gleich bleibt
+    const n = this.ops.length; if (n - this.ab > 16) { this.stand = this.#male(n - 1, K); this.ab = n - 1; }
+    // So fein, wie das Gerät es flüssig schafft
+    const t = performance.now(), e = this.#male(n, K), dauer = performance.now() - t; this.punkte = clamp(this.punkte * clamp(13 / Math.max(1, dauer), 0.8, 1.15), 5e4, 5e5); const cv = Object.assign(document.createElement('canvas'), { width: e.d.width, height: e.d.height }); cv.getContext('2d').putImageData(e.d, 0, 0);
+    const el = this.#element(id, this.ops.slice()); el.live = true; boxen.set(el.ops, e.b); this.bild = { cv, x: e.x, y: e.y, k: e.k }; lege(el.ops, 'grob', this.bild, e.b); return el;
+  }
+}
+/** Nur für Tests */
+export const acrylLaeuft = () => warte.size;

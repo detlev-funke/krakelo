@@ -3,7 +3,8 @@ import { BRUSHES } from './brushes.js';
 const KEY = 'krakelo.prefs';
 const base = {
   tool: 'stift', brush: 'feder', color: '#1f2a6b', sizes: Object.fromEntries(BRUSHES.map((b) => [b.id, b.size])), opacity: 1,
-  level: 'auto', smooth: 0.35, wet: 0.5, wetMix: true, finger: 'auto', holdShape: true, tapUndo: true, theme: 'auto',
+  level: 'auto', smooth: 0.35, wet: 0.5, wetMix: true, nei: 0, finger: 'auto', holdShape: true, tapUndo: true, theme: 'auto',
+  acryl: { art: 'giessen', menge: 46, breite: 14, mi: 0.12, kamm: false, schicht: false, becher: ['#ffffff', '#1488c4', '#0c3a5c', '#f9a80c'] },
   selMode: 'lasso', eraser: 'teil', eraserSize: 24, debug: true, lastDoc: null, keys: {}, recent: [],
   sym: { art: 'aus', n: 8, tiefe: 4, faktor: 0.72, dreh: 30, weite: 160, x: 0, y: 0 }, trainer: [], intro: false,
 };
@@ -11,7 +12,7 @@ const lesen = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; 
 const load = () => {
   try {
     const p = lesen();
-    return { ...structuredClone(base), ...p, sizes: { ...base.sizes, ...p.sizes }, sym: { ...base.sym, ...p.sym } };
+    return { ...structuredClone(base), ...p, sizes: { ...base.sizes, ...p.sizes }, sym: { ...base.sym, ...p.sym }, acryl: { ...base.acryl, ...p.acryl } };
   } catch { return structuredClone(base); }
 };
 let timer, stand = {}; // stand: JSON je Einstellung beim letzten Abgleich mit dem Speicher

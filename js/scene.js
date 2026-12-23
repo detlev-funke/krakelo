@@ -4,6 +4,8 @@ import { vectorize, sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, washBand, bandOf, stampStations, ribbon } from './brushes.js';
 import { generate } from './generators.js';
 import { hexToRgb, rgba } from './color.js';
+import { acrylBox, acrylFarbe, zeichneAcryl } from './acryl.js';
+import { istNass, rechenbar, nassBox, zeichneNass } from './aquarell.js';
 
 const geoCache = new WeakMap(), pathCache = new WeakMap(), subCache = new WeakMap(), boxCache = new WeakMap();
 const keep = (map, obj, key, make, max = 5) => {
@@ -51,7 +53,8 @@ function addCurves(b, c) {
 export function localBox(el) {
   let b = boxCache.get(el); if (b) return b;
   b = emptyBox();
-  if (el.t === 's') {
+  if (istNass(el)) b = nassBox(el);
+  else if (el.t === 's') {
     const g = strokeGeo(el), br = brushOf(el.b); addCurves(b, g.curves);
     // Größter vorkommender Druck bestimmt die Breite, sonst sitzt der Auswahlrahmen zu weit weg
     let p = 0; for (const v of g.press) if (v > p) p = v;
@@ -61,6 +64,7 @@ export function localBox(el) {
     if (el.k) b = grow(b, el.s / 2);
   } else if (el.t === 'i') b = [0, 0, el.w, el.h];
   else if (el.t === 't') { const m = textLayout(el); b = [0, 0, m.w, m.h]; }
+  else if (el.t === 'a') b = acrylBox(el);
   else if (el.t === 'g') for (const c of el.c) b = union(b, boxOf(c.m, localBox(c)));
   boxCache.set(el, b); return b;
 }
@@ -126,7 +130,7 @@ function drawGroup(ctx, el, S, env, a, sb) {
   // Nur so groß wie die Gruppe: Eine große Fläche bei jeder kleinen Gruppe zu kopieren wäre langsam
   const t = (stock[stage] ||= document.createElement('canvas')), fit = (n, m) => (n < m || n > 2 * m + 64 ? m : n), W = fit(t.width, w), H = fit(t.height, h); if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
   const c = t.getContext('2d'), T = [S[0], S[1], S[2], S[3], S[4] - x, S[5] - y]; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.rect(0, 0, w, h); c.clip(); c.clearRect(0, 0, w, h);
-  stage++; try { for (const e of el.c) drawEl(c, e, T, { ...env, w, h, clip: null }); } finally { stage--; c.restore(); }
+  stage++; try { for (const e of el.c) drawEl(c, e, T, { ...env, w, h, clip: null, leer: true }); } finally { stage--; c.restore(); }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.drawImage(t, 0, 0, w, h, x, y, w, h); ctx.globalAlpha = 1;
 }
 /**
@@ -139,12 +143,15 @@ export function drawEl(ctx, el, S0, env, alpha = 1) {
   const sb = boxOf(S, lb), view = [0, 0, env.w, env.h];
   if (!hits(sb, view) || Math.max(sb[2] - sb[0], sb[3] - sb[1]) < 0.25) return;
   const a = alpha * (el.o ?? 1);
+  // Nasse Farbe wird gerechnet. Bis ihr Bild fertig ist, steht der einfache Strich da. Die Deckkraft eines Strichs ist dort seine Pigmentmenge.
+  if (el.n && rechenbar(el) && zeichneNass(ctx, el, S, env, el.t === 'g' ? a : alpha)) return;
   if (el.t === 'g') { if (a < 1) drawGroup(ctx, el, S, env, a, sb); else for (const c of el.c) drawEl(ctx, c, S, env); return; }
   ctx.globalAlpha = a;
   const deep = Math.max(sb[2] - sb[0], sb[3] - sb[1]) > DEEP;
   if (el.t === 's') drawStroke(ctx, el, S, k, env, deep, sb, a);
   else if (el.t === 'p' || el.t === 'f') drawPath(ctx, el, S, k, env, deep);
   else if (el.t === 'i') drawImg(ctx, el, S, env);
+  else if (el.t === 'a') zeichneAcryl(ctx, el, S, env, a);
   else if (el.t === 't') {
     const m = textLayout(el); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
     ctx.font = fontOf(el); ctx.fillStyle = el.c; ctx.textBaseline = 'middle';
@@ -302,6 +309,7 @@ export function probe(el, m, n = 40) {
   else if (el.t === 'p' || el.t === 'f') {
     const subs = subsOf(el), per = Math.max(2, Math.ceil(n / subs.length));
     for (const s of subs) { const c = s.pts || s.curves, st = Math.max(1, Math.floor(c.length / 2 / per)); for (let i = 0; i < c.length; i += 2 * st) add(c[i], c[i + 1]); if (o.length > 400) break; }
+  } else if (el.t === 'a') { const b = localBox(el); for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) { const x = b[0] + ((b[2] - b[0]) * i) / 8, y = b[1] + ((b[3] - b[1]) * j) / 8; if (!wegRadiert(el, x, y) && acrylFarbe(el, x, y)) add(x, y); }
   } else { const b = localBox(el); for (let i = 0; i <= 3; i++) for (let j = 0; j <= 3; j++) add(b[0] + ((b[2] - b[0]) * i) / 3, b[1] + ((b[3] - b[1]) * j) / 3); }
   return o;
 }
@@ -317,10 +325,11 @@ export function hitEl(el, x, y, r, m, wide = 0.7) {
   if (!scaleOf(M)) return false;
   // Der Kreis der Welt ist im Element bei freier Skalierung eine Ellipse: ihr Rahmen genügt zum Aussortieren
   const c = boxOf(inv(M), [x - r, y - r, x + r, y + r]), b = localBox(el);
-  if (!hits(b, c)) return false;
+  if (!hits(b, c) || (el.t !== 'a' && wegRadiert(el, ...apply(inv(M), x, y)))) return false;
   if (el.t === 'g') return el.c.some((q) => hitEl(q, x, y, r, M));
   const [lx, ly] = apply(inv(M), x, y);
   if (el.t === 'i' || el.t === 't') return true;
+  if (el.t === 'a') { for (let i = 0; i < 9; i++) { const q = i ? r * 0.8 : 0, p = apply(inv(M), x + q * Math.cos(i * 0.785), y + q * Math.sin(i * 0.785)); if (!wegRadiert(el, ...p) && acrylFarbe(el, ...p)) return true; } return false; }
   if (el.t === 's') {
     const hw = (el.s / 2) * brushOf(el.b).max * wide;
     for (const run of sample(strokeGeo(el), Math.max((c[2] - c[0]) * 0.05, hw * 0.05), grow(c, hw))) for (let i = 3; i < run.length; i += 3) if (gap(M, x, y, run[i - 3], run[i - 2], run[i], run[i + 1], hw) < r) return true;
@@ -337,6 +346,18 @@ export function hitEl(el, x, y, r, m, wide = 0.7) {
 }
 
 // ---------- Radieren ----------
+/** Liegt der Punkt (lokal) in einer Stelle, die aus getrockneter Wasserfarbe schon herausradiert ist? */
+const wegRadiert = (el, x, y) => { const w = el.weg; if (w) for (let i = 0; i < w.length; i += 3) if (Math.hypot(x - w[i], y - w[i + 1]) < w[i + 2]) return true; return false; };
+/** Wasserfarbe und Acryl werden nicht zerschnitten, sonst liefe der Rest neu aus: Das Element merkt sich, wo radiert wurde */
+function radiereNass(el, x, y, r, m) {
+  const M = m ? mul(m, el.m) : el.m;
+  if (!hitEl(el, x, y, r, m, 1)) return el;
+  const [X, Y] = apply(inv(M), x, y), R = r / scaleOf(M), w = el.weg || [], n = w.length; if (n && Math.hypot(X - w[n - 3], Y - w[n - 2]) < R * 0.2 && w[n - 1] >= R) return el;
+  const neu = { ...el, weg: [...w, X, Y, R].map((v) => Math.round(v * 100) / 100) }, b = localBox(el), g = (el.t === 'a' ? (Math.max(b[2] - b[0], b[3] - b[1]) / 40) * 5 : el.t === 's' ? el.s : Math.max(...el.c.map((e) => e.s * scaleOf(e.m)))) / 5;
+  // Ist nichts mehr übrig, verschwindet das Element ganz
+  for (let v = b[1]; v <= b[3]; v += g) for (let u = b[0]; u <= b[2]; u += g) if (!wegRadiert(neu, u, v) && hitEl({ ...el, m: [1, 0, 0, 1, 0, 0] }, u, v, 1e-6, null, 1)) return [neu];
+  return [];
+}
 /** Entfernt ganze Striche, auch einzeln aus Gruppen. Rückgabe wie eraseAt. */
 export function eraseWhole(el, x, y, r, m) {
   if (!hitEl(el, x, y, r, m)) return el;
@@ -349,6 +370,7 @@ export function eraseWhole(el, x, y, r, m) {
  * Rückgabe: dasselbe Element (kein Treffer) oder Array der Reststücke.
  */
 export function eraseAt(el, x, y, r, m) {
+  if (el.t === 'a' || (el.n && rechenbar(el))) { const q = radiereNass(el, x, y, r, m); return q === el ? el : q; }
   const M = m ? mul(m, el.m) : el.m;
   if (el.t === 'g') {
     if (!hits(boxOf(M, localBox(el)), [x - r, y - r, x + r, y + r])) return el;
