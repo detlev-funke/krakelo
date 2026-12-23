@@ -16,7 +16,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - **Handschrift in Text** auf dem Gerät: für Druckschrift, eigene Zeichen lassen sich anlernen
 - **Befehlspalette** (Strg/⌘+K) mit frei belegbaren Tastenkürzeln
 - **Teilen** als PNG, SVG, `.krakelo` oder als Link, der die ganze Zeichnung enthält
-- **Fehlerbericht** mit rollierendem Debugvideo der letzten 20 bis 40 Sekunden, das nur lokal liegt
+- **Fehlerbericht** mit Ausgangszustand und Aktionsliste mindestens der letzten 20 Sekunden, nur lokal gespeichert
 
 ## Entwickeln
 

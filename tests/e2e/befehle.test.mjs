@@ -1,4 +1,4 @@
-// Befehlspalette, Tastenkürzel, Einstellungen über mehrere Tabs und Debugvideo.
+// Befehlspalette, Tastenkürzel, Einstellungen über mehrere Tabs und Aufzeichnung für Fehlerberichte.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mitApp } from './helfer.mjs';
@@ -65,39 +65,45 @@ test('Mehrere Tabs drehen sich gegenseitig keine Einstellungen zurück', () => m
 }));
 });
 
-describe('Debugvideo', { concurrency: 3 }, () => {
-/** Fertigen Clip abspielen und vermessen */
-const clip = (app) => app(async () => {
-  const d = window.krakelo.debug, b = await d.clip(); if (!b) return null; const v = document.createElement('video'); v.muted = true; v.src = URL.createObjectURL(b);
-  await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error('Video nicht abspielbar: ' + v.error?.message)); });
-  // Bis zum Ende abspielen: ohne Suchindex landet ein Sprung sonst auf dem ersten Bild
-  await new Promise((ok, no) => { v.onended = ok; v.onerror = () => no(new Error('Video beschädigt: ' + v.error?.message)); v.playbackRate = 8; v.play().catch(no); });
-  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const x = c.getContext('2d'); x.drawImage(v, 0, 0);
-  return { dauer: v.duration, bytes: b.size, w: c.width, h: c.height, links: [...x.getImageData(4, c.height / 2 - 10, 1, 1).data], mitte: [...x.getImageData(c.width / 2, c.height / 2 - 10, 1, 1).data], laeufe: d.rec.length };
-});
-const kurz = (app, span) => app((s) => { const k = window.krakelo; k.set('debug', false); k.debug.span = s; k.set('debug', true); }, span);
+describe('Aufzeichnung', { concurrency: 3 }, () => {
+const bericht = (app) => app(() => window.krakelo.debug.bericht()), elemente = (app) => app(() => window.krakelo.store.layers.map((l) => l.items.map((e) => [e.t, e.p?.length])));
+const span = (app, ms) => app((s) => { const k = window.krakelo; k.set('debug', false); k.debug.span = s; k.set('debug', true); }, ms);
 
-test('Rolliert, bleibt begrenzt und reicht auch beim zweiten Abruf weit genug zurück', () => mitApp(async ({ page, app, draw, errors }) => {
-  await kurz(app, 2); await draw((t) => [300 + t * 300, 300]); await page.waitForTimeout(7000);
-  for (let i = 0; i < 2; i++) { const c = await clip(app); assert.ok(c.dauer >= 1.8 && c.dauer < 5.5, `Dauer ${c.dauer}`); assert.ok(c.laeufe <= 2); assert.ok(c.bytes < 2e6); }
-  await app(() => window.krakelo.set('debug', false)); assert.equal(await clip(app), null); assert.equal(await app(() => window.krakelo.debug.rec.length), 0);
-  await app(() => window.krakelo.set('debug', true)); await page.waitForTimeout(600); assert.ok((await clip(app)).dauer > 0); assert.deepEqual(errors, []);
+test('Aus Zustand und Aktionsliste lässt sich die Sitzung nachstellen', () => mitApp(async ({ page, app, draw, set, ctx, base, errors }) => {
+  await draw((t) => [300 + t * 200, 250]); await set({ debug: false }); await set({ debug: true });
+  await draw((t) => [300 + t * 300, 400 + Math.sin(t * 9) * 60]); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+Shift+z'); await set({ smooth: 0.8 }); await page.keyboard.press('+'); await draw((t) => [500, 300 + t * 200]);
+  const b = await bericht(app), soll = await elemente(app); assert.equal(b.zustand.dokument.docs[0].layers[0].items.length, 1); assert.equal(soll[0].length, 3);
+  assert.deepEqual(b.aktionen.filter((a) => a.art === 'befehl').map((a) => a.wert), ['undo', 'redo', 'zoomrein']); assert.ok(b.aktionen.some((a) => a.name === 'smooth' && a.wert === 0.8));
+  const p = await ctx.newPage(); await p.goto(base); await p.waitForSelector('html[data-bereit]');
+  await p.evaluate(async (r) => {
+    const k = window.krakelo, { parse } = await import('/js/format.js'), [d] = parse(JSON.stringify(r.zustand.dokument)); for (const [n, v] of Object.entries(r.zustand.einstellungen)) k.set(n, v); k.store.load(d); k.view.setCam(d.cam);
+    for (const a of r.aktionen) {
+      if (a.art === 'befehl') k.run(a.wert); else if (a.art === 'einstellung') k.set(a.name, a.wert); else if (a.art === 'blick') k.view.setCam({ x: a.x, y: a.y, z: a.z });
+      if (a.art === 'zeiger' && a.ziel === 'blatt') for (let i = 0, n = a.punkte.length; i < n; i += 4) { const [, clientX, clientY, pressure] = a.punkte.slice(i, i + 4); document.querySelector('#blatt').dispatchEvent(new PointerEvent(i === 0 ? 'pointerdown' : i + 4 < n ? 'pointermove' : 'pointer' + a.ende, { bubbles: true, pointerId: 1, pointerType: a.typ, isPrimary: true, button: a.taste, buttons: 1, clientX, clientY, pressure })); }
+    }
+  }, b);
+  assert.deepEqual(await p.evaluate(() => window.krakelo.store.layers.map((l) => l.items.map((e) => [e.t, e.p?.length]))), soll); assert.deepEqual(errors, []);
 }));
 
-test('Übersteht Größenänderung ohne Verzerrung', () => mitApp(async ({ page, app, errors }) => {
-  await app(() => window.krakelo.store.setPaper({ k: 'blank', c: '#ffffff' })); await page.waitForTimeout(800); await page.setViewportSize({ width: 600, height: 900 }); await page.waitForTimeout(1200);
-  const c = await clip(app); assert.deepEqual([c.w, c.h], [640, 420]); assert.ok(c.links[0] < 170, `Rand ${c.links}`); assert.ok(c.mitte[0] > 230, `Blatt ${c.mitte}`); assert.deepEqual(errors, []);
+test('Reicht immer weit genug zurück und bleibt begrenzt, Stillstand verdrängt nichts', () => mitApp(async ({ page, app }) => {
+  await span(app, 600); for (let i = 0; i < 14; i++) { await app((n) => window.krakelo.debug.add('probe', n), i); await page.waitForTimeout(150); }
+  let n = (await bericht(app)).aktionen.filter((a) => a.art === 'probe').map((a) => +a.wert); assert.equal(n.at(-1), 13); assert.ok(n.length >= 4 && n.length < 13, String(n)); assert.ok(await app(() => window.krakelo.debug.teile.length) <= 3);
+  // Zweimal abrufen liefert dasselbe; nach langer Pause sind die letzten Aktionen noch da
+  await page.waitForTimeout(1500); const m = (await bericht(app)).aktionen.filter((a) => a.art === 'probe').map((a) => +a.wert); assert.deepEqual(m, n);
+  await app(() => { for (let i = 0; i < 200; i++) window.krakelo.view.zoomAt(1.001); }); n = (await bericht(app)).aktionen.filter((a) => a.art === 'blick'); assert.equal(n.length, 1);
 }));
 
-test('Verborgene Zeit verdrängt nicht, was vor dem Tab-Wechsel war', () => mitApp(async ({ page, app }) => {
-  await kurz(app, 3); await page.waitForTimeout(2300); const zeigen = (h) => app((v) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }, h);
-  const ids = () => app(() => { const d = window.krakelo.debug; window.erste ||= d.rec[0]; return [d.rec.length, d.rec[0] === window.erste, d.rec[0].mr.state]; });
-  await ids(); await zeigen(true); await page.waitForTimeout(7000); assert.deepEqual(await ids(), [1, true, 'paused']); await zeigen(false); await page.waitForTimeout(400); assert.deepEqual(await ids(), [1, true, 'recording']);
-  const c = await clip(app); assert.ok(c.dauer > 1.8 && c.dauer < 5, `Dauer ${c.dauer}`);
+test('Öffnen eines anderen Scribbles legt dessen Zustand in die Liste', () => mitApp(async ({ app, draw }) => {
+  await draw((t) => [300 + t * 200, 250]); const alt = await app(() => window.krakelo.store.doc.id); await app(() => window.krakelo.newDoc()); await draw((t) => [300 + t * 200, 350]);
+  const b = await bericht(app), i = b.aktionen.findIndex((a) => a.art === 'geladen'); assert.ok(i > 0); assert.notEqual(b.aktionen[i].zustand.dokument.docs[0].id, alt); assert.ok(b.aktionen.slice(i).some((a) => a.art === 'zeiger'));
 }));
 
-test('Ohne MediaRecorder läuft alles außer dem Video', () => mitApp(async ({ ctx, base }) => {
-  const p = await ctx.newPage(), f = []; p.on('pageerror', (e) => f.push(e.message)); await p.addInitScript(() => { delete window.MediaRecorder; }); await p.goto(base); await p.waitForSelector('html[data-bereit]');
-  await p.keyboard.press('Control+Shift+b'); assert.match(await p.locator('dialog[open]').textContent(), /kann kein Video aufnehmen/); assert.deepEqual(f, []);
+test('Fehlerbericht zeigt die Aktionsliste und legt sie nur auf Wunsch bei; aus heißt aus', () => mitApp(async ({ page, app, draw, errors }) => {
+  await draw((t) => [300 + t * 200, 250]); const laden = async () => { const namen = [], f = (d) => namen.push(d); page.on('download', f); await page.getByRole('button', { name: 'Dateien speichern' }).click(); await page.waitForTimeout(1300); page.off('download', f); return namen; };
+  await page.keyboard.press('Control+Shift+b'); assert.equal(await page.locator('dialog[open] video').count(), 0); await page.getByText(/Aktionsliste ansehen/).click(); assert.match(await page.locator('dialog[open] pre').textContent(), /zeiger {2}mouse auf blatt/);
+  const d = await laden(); assert.deepEqual(d.map((x) => x.suggestedFilename().split('-')[1]).sort(), ['aufzeichnung', 'bericht']);
+  const { readFile } = await import('node:fs/promises'), j = JSON.parse(await readFile(await d.find((x) => x.suggestedFilename().includes('aufzeichnung')).path(), 'utf8')); assert.equal(j.format, 'krakelo-aufzeichnung'); assert.ok(j.zustand.dokument.docs.length === 1 && j.aktionen.length > 0);
+  await page.getByText('Aufzeichnung beilegen').click(); assert.equal((await laden()).length, 1); await page.keyboard.press('Escape');
+  await app(() => window.krakelo.set('debug', false)); await draw((t) => [300 + t * 200, 450]); assert.equal(await bericht(app), null); await page.keyboard.press('Control+Shift+b'); assert.match(await page.locator('dialog[open]').textContent(), /Aufzeichnung ist aus/); assert.deepEqual(errors, []);
 }));
 });

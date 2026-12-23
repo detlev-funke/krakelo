@@ -1,59 +1,70 @@
-// Rollierendes Debugvideo: zwei versetzte Aufnahmen, sodass jederzeit mindestens die letzten
-// ~20 Sekunden als fertige Videodatei vorliegen. Alles bleibt auf dem Gerät.
-const FPS = 8, MAXLOG = 400;
+// Rollierende Aufzeichnung für Fehlerberichte: ein Ausgangszustand und die Liste aller Aktionen seither,
+// sodass sich die letzten mindestens 20 Sekunden nachstellen lassen. Alles bleibt auf dem Gerät.
+// Das Dokumentmodell ist unveränderlich, daher kostet ein Zustand nur ein paar Verweise und keine Kopie.
+import { stringify } from './format.js';
+import { VERSION } from './version.js';
+const MAXLOG = 400, MAXPUNKTE = 60000;
+const rund = (v, n = 10) => Math.round(v * n) / n;
 export class DebugRec {
-  span = 20; // Sekunden zwischen zwei Aufnahmestarts
+  span = 20000; // so viele Millisekunden reicht die Aufzeichnung mindestens zurück
   constructor(app) {
-    this.app = app; this.log = []; this.rec = []; this.on = false; this.t0 = Date.now(); this.last = 0; this.ptr = new Map(); this.status = '';
-    this.mime = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((m) => globalThis.MediaRecorder?.isTypeSupported?.(m));
+    this.app = app; this.log = []; this.teile = []; this.on = false; this.t0 = Date.now(); this.ptr = new Map();
     const err = (m) => this.add('FEHLER', m);
     addEventListener('error', (e) => err(`${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
     addEventListener('unhandledrejection', (e) => err(String(e.reason?.stack || e.reason).slice(0, 600)));
-    for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) addEventListener(t, (e) => { if (t === 'pointerdown' || (t === 'pointermove' && this.ptr.has(e.pointerId))) this.ptr.set(e.pointerId, [e.clientX, e.clientY, e.pointerType]); else if (t !== 'pointermove') this.ptr.delete(e.pointerId); if (t !== 'pointermove') this.add(t.slice(7), `${e.pointerType} ${e.clientX | 0},${e.clientY | 0}`); }, { capture: true, passive: true });
-    document.addEventListener('visibilitychange', () => { for (const r of this.rec) { try { if (document.hidden) r.mr.pause(); else r.mr.resume(); } catch { /* schon beendet */ } } });
-    app.view.addEventListener('frame', () => this.capture());
+    for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) addEventListener(t, (e) => this.zeiger(t.slice(7), e), { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => this.aktion('sichtbar', { ja: !document.hidden }));
+    addEventListener('resize', () => this.aktion('größe', { W: innerWidth, H: innerHeight, dpr: devicePixelRatio }, true));
+    app.view.addEventListener('cam', () => { if (this.on) this.aktion('blick', { ...app.view.cam }, true); });
+    app.addEventListener('pref', ({ detail: k }) => { const v = k === 'size' ? app.size : app.prefs[k]; if (!['tool', 'debug', 'trainer', 'recent'].includes(k)) this.aktion('einstellung', { name: k, wert: v && typeof v === 'object' ? structuredClone(v) : v }, true); });
+    app.store.addEventListener('layers', () => this.aktion('ebene', { aktiv: app.store.layers.indexOf(app.store.layer) }, true));
+    // Anderes Scribble geöffnet: neuer Ausgangszustand, sobald auch der Blick gesetzt ist
+    app.store.addEventListener('load', () => queueMicrotask(() => { if (this.on) this.teil(true); }));
   }
-  add(k, m = '') { this.log.push([Date.now() - this.t0, k, String(m).slice(0, 700)]); if (this.log.length > MAXLOG) this.log.shift(); if (!['down', 'up', 'cancel'].includes(k)) { this.status = `${k} ${m}`.slice(0, 90); this.capture(k === 'FEHLER'); } }
-  get supported() { return !!(this.mime && HTMLCanvasElement.prototype.captureStream); }
-  start() {
-    if (this.on || !this.supported) return; this.on = true;
-    this.cv = document.createElement('canvas'); this.fit(); this.x = this.cv.getContext('2d', { alpha: false });
-    try { this.stream = this.cv.captureStream(FPS); } catch (e) { this.on = false; this.add('video', e); return; }
-    this.capture(true); this.spawn(); let sek = 0;
-    // Regelmäßig ein Bild, damit auch Stillstand sichtbar ist. Verborgene Zeit zählt nicht mit,
-    // sonst verdrängt sie die Sekunden vor dem Tab-Wechsel.
-    this.beat = setInterval(() => { if (document.hidden) return; this.capture(true); if (++sek % this.span === 0) { this.spawn(); this.retire(); } }, 1000);
+  /** Ereignis fürs Protokoll, das auch ohne Aufzeichnung mitläuft */
+  add(k, m = '') {
+    this.log.push([Date.now() - this.t0, k, String(m).slice(0, 700)]); if (this.log.length > MAXLOG) this.log.shift();
+    this.aktion(k, m === '' ? {} : { wert: String(m).slice(0, 700) });
   }
-  stop() { if (!this.on) return; this.on = false; clearInterval(this.beat); for (const r of this.rec) this.kill(r); this.rec = []; this.stream.getTracks().forEach((t) => t.stop()); }
-  fit() { const v = this.app.view, W = Math.max(v.W, 320), H = Math.max(v.H, 240), k = Math.min(1, 640 / Math.max(W, H)); this.cv.width = (Math.round(W * k) >> 1) * 2; this.cv.height = ((Math.round(H * k) + 20) >> 1) * 2; }
-  spawn() {
-    try {
-      const mr = new MediaRecorder(this.stream, { mimeType: this.mime, videoBitsPerSecond: 500000 }), r = { mr, t: Date.now(), parts: [] };
-      mr.ondataavailable = (e) => { if (e.data.size) r.parts.push(e.data); }; mr.onerror = () => { this.rec = this.rec.filter((q) => q !== r); };
-      mr.start(); if (document.hidden) mr.pause(); this.rec.push(r);
-    } catch (e) { this.stop(); this.add('video', e); }
+  start() { if (this.on) return; this.on = true; this.teil(); }
+  stop() { this.on = false; this.teile = []; this.ptr.clear(); }
+  /** Beginnt einen Abschnitt mit dem jetzigen Zustand und verwirft Abschnitte, die nicht mehr gebraucht werden */
+  teil(geladen = false) {
+    const { store: S, view: v, prefs } = this.app, { trainer, recent, recentCmd, lastDoc, ...einstellungen } = prefs, t = Date.now();
+    this.teile.push({ t, n: 0, geladen, aktionen: [], zustand: { doc: { ...S.doc, cam: { ...v.cam }, assets: { ...S.doc.assets } }, ebene: S.layers.indexOf(S.layer), auswahl: [...S.sel], fenster: [innerWidth, innerHeight, devicePixelRatio], einstellungen: structuredClone(einstellungen) } });
+    while (this.teile.length > 2 && (this.teile[1].t <= t - this.span || this.teile.length > 8)) this.teile.shift();
   }
-  kill(r) { r.mr.ondataavailable = null; try { r.mr.stop(); } catch { /* egal */ } }
-  retire() { while (this.rec.length > 2) this.kill(this.rec.shift()); }
-  capture(force) {
-    if (!this.on || !this.x) return; const n = performance.now(); if (!force && n - this.last < 1000 / FPS) return; this.last = n;
-    const { x, cv } = this, v = this.app.view, h = cv.height - 20;
-    // Die Videogröße bleibt fest, damit laufende Aufnahmen Drehen und Größenänderung überstehen: einpassen statt verzerren
-    const k = Math.min(cv.width / v.W, h / v.H), w = v.W * k, q = v.H * k, ox = (cv.width - w) / 2, oy = (h - q) / 2;
-    if (ox > 1 || oy > 1) { x.fillStyle = '#6b7280'; x.fillRect(0, 0, cv.width, h); }
-    x.drawImage(v.canvas, ox, oy, w, q);
-    for (const [px, py, t] of this.ptr.values()) { x.beginPath(); x.arc(ox + (px - v.left) * k, oy + (py - v.top) * k, 8, 0, 7); x.strokeStyle = t === 'pen' ? '#2f55d4' : t === 'touch' ? '#d23c32' : '#0b7d62'; x.lineWidth = 2; x.stroke(); }
-    x.fillStyle = '#1c2340'; x.fillRect(0, h, cv.width, 20); x.fillStyle = '#fff'; x.font = '11px ui-monospace,monospace'; x.textBaseline = 'middle';
-    x.fillText(`${new Date().toLocaleTimeString('de')}  ${this.app.prefs.tool}/${this.app.prefs.brush}  ${this.status}`, 6, h + 10);
+  /** Hängt eine Aktion an. folge: schnelle Wiederholungen derselben Art (Zoomen, Regler) ergeben einen Eintrag. */
+  aktion(art, daten, folge = false) {
+    if (!this.on) return null; let a = this.teile.at(-1); const t = Date.now();
+    // Nicht mitten im Strich teilen und nicht nach einer Änderung, die der Zustand schon enthielte
+    if (!this.ptr.size && art !== 'änderung' && (t - a.t >= this.span || a.n > MAXPUNKTE)) { this.teil(); a = this.teile.at(-1); }
+    const l = a.aktionen.at(-1); if (folge && l?.art === art && l.name === daten.name && t - this.t0 - l.t < 1000) return Object.assign(l, daten, { bis: t - this.t0 });
+    const e = { t: t - this.t0, art, ...daten }; a.aktionen.push(e); a.n++; return e;
   }
-  /** Fertiges Video der letzten 20–40 Sekunden. Die Aufnahme läuft weiter, damit auch der nächste Bericht so weit zurückreicht. */
-  async clip() {
-    if (!this.on || !this.rec.length) return null; this.capture(true);
-    await new Promise((ok) => setTimeout(ok, 2000 / FPS)); // letztes Bild noch in die Aufnahme lassen
-    const r = this.rec[0]; if (!r) return null; const webm = this.mime.includes('webm');
-    // WebM ist an jeder Stelle abspielbar, MP4 erst nach dem Beenden
-    if (!webm) { this.rec.shift(); if (!this.rec.length) this.spawn(); }
-    await new Promise((ok) => { setTimeout(ok, 3000); r.mr.addEventListener(webm ? 'dataavailable' : 'stop', ok, { once: true }); try { if (webm) r.mr.requestData(); else r.mr.stop(); } catch { ok(); } });
-    return r.parts.length ? new Blob(r.parts, { type: this.mime.split(';')[0] }) : null;
+  zeiger(art, e) {
+    const punkt = (p, c) => p.punkte.push(rund(c.timeStamp - p.t0), rund(c.clientX), rund(c.clientY), rund(c.pressure, 1000));
+    let p = this.ptr.get(e.pointerId);
+    if (art === 'down') {
+      this.add0(art, e); if (!this.on) return;
+      const k = e.target?.closest?.('button,label,a,li,summary,[role]'), a = this.aktion('zeiger', { typ: e.pointerType, taste: e.button, ...(e.shiftKey && { umschalt: true }), ...(e.altKey && { alt: true }), ziel: e.target?.id === 'blatt' ? 'blatt' : k?.id || k?.getAttribute('aria-label') || k?.className || e.target?.tagName?.toLowerCase() || '', punkte: [] });
+      p = { a, t0: e.timeStamp, punkte: a.punkte }; this.ptr.set(e.pointerId, p); punkt(p, e); return;
+    }
+    if (art !== 'move') this.add0(art, e); if (!p) return;
+    if (art === 'move') { const c = e.getCoalescedEvents?.(); if (p.punkte.length < MAXPUNKTE * 4) for (const q of c?.length ? c : [e]) punkt(p, q); else p.a.gekürzt = true; return; }
+    punkt(p, e); p.a.ende = art; this.ptr.delete(e.pointerId); const l = this.teile.at(-1); if (l) l.n += p.punkte.length / 4;
+  }
+  add0(art, e) { this.log.push([Date.now() - this.t0, art, `${e.pointerType} ${e.clientX | 0},${e.clientY | 0}`]); if (this.log.length > MAXLOG) this.log.shift(); }
+  /** Ausgangszustand und Aktionsliste, oder null, wenn die Aufzeichnung aus ist */
+  bericht() {
+    if (!this.on || !this.teile.length) return null;
+    const fest = ({ doc, ...z }) => ({ ...z, dokument: JSON.parse(stringify([doc])) }), [a, ...rest] = this.teile;
+    // Spätere Zustände ergeben sich aus den Aktionen, außer wenn ein anderes Scribble geladen wurde
+    return structuredClone({ format: 'krakelo-aufzeichnung', version: 1, krakelo: VERSION, beginn: a.t - this.t0, zustand: fest(a.zustand), aktionen: [...a.aktionen, ...rest.flatMap((r) => [...(r.geladen ? [{ t: r.t - this.t0, art: 'geladen', zustand: fest(r.zustand) }] : []), ...r.aktionen])] });
   }
 }
+/** Aktion als lesbare Zeile */
+export const zeile = (a) => {
+  const w = a.art === 'zeiger' ? `${a.typ} auf ${a.ziel || '?'}, ${a.punkte.length / 4} Punkte` : a.art === 'blick' ? `Zoom ${(a.z * 100).toPrecision(3)} %` : a.art === 'einstellung' ? `${a.name} = ${JSON.stringify(a.wert)}` : a.art === 'geladen' ? a.zustand.dokument.docs[0].name : a.art === 'größe' ? `${a.W} × ${a.H}` : a.art === 'ebene' ? a.aktiv + 1 : a.art === 'sichtbar' ? (a.ja ? 'ja' : 'nein') : a.wert ?? '';
+  return `${(a.t / 1000).toFixed(1).replace('.', ',')} s  ${a.art}  ${w}`.slice(0, 200);
+};
