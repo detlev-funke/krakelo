@@ -37,14 +37,27 @@ function subGeo(s) {
 }
 
 // ---------- Begrenzungen (lokal) ----------
+/** Echte Grenzen kubischer Kurven über ihre Extremstellen; Kontrollpunkte lägen oft weit draußen */
+function addCurves(b, c) {
+  for (let i = 0; i < c.length; i += 8) {
+    addPt(b, c[i], c[i + 1]); addPt(b, c[i + 6], c[i + 7]);
+    for (let k = 0; k < 2; k++) {
+      const p = c[i + k], q = c[i + k + 2], r = c[i + k + 4], s = c[i + k + 6]; if (Math.min(q, r) >= b[k] && Math.max(q, r) <= b[k + 2]) continue;
+      const A = s - 3 * r + 3 * q - p, B = 2 * (r - 2 * q + p), C = q - p, D = Math.sqrt(Math.max(0, B * B - 4 * A * C)), Q = -0.5 * (B + (B < 0 ? -D : D));
+      for (const t of [Q / A, C / Q]) if (t > 0 && t < 1) { const u = 1 - t, v = u * u * u * p + 3 * u * u * t * q + 3 * u * t * t * r + t * t * t * s; if (v < b[k]) b[k] = v; if (v > b[k + 2]) b[k + 2] = v; }
+    }
+  }
+}
 export function localBox(el) {
   let b = boxCache.get(el); if (b) return b;
   b = emptyBox();
   if (el.t === 's') {
-    const c = strokeGeo(el).curves; for (let i = 0; i < c.length; i += 2) addPt(b, c[i], c[i + 1]);
-    b = grow(b, (el.s / 2) * brushOf(el.b).max * (el.b === 'aqua' ? 1.35 : 1));
+    const g = strokeGeo(el), br = brushOf(el.b); addCurves(b, g.curves);
+    // Größter vorkommender Druck bestimmt die Breite, sonst sitzt der Auswahlrahmen zu weit weg
+    let p = 0; for (const v of g.press) if (v > p) p = v;
+    const w = br.max * (br.id === 'aqua' ? 1.35 : 1) * (br.w.length > 1 ? 1 : br.w(p) / br.w(1)); b = grow(b, (el.s / 2) * (br.id === 'ranke' ? Math.max(w, 3.1) : w));
   } else if (el.t === 'p' || el.t === 'f') {
-    for (const s of subsOf(el)) { const c = s.pts || s.curves; for (let i = 0; i < c.length; i += 2) addPt(b, c[i], c[i + 1]); }
+    for (const s of subsOf(el)) if (s.pts) for (let i = 0; i < s.pts.length; i += 2) addPt(b, s.pts[i], s.pts[i + 1]); else addCurves(b, s.curves);
     if (el.k) b = grow(b, el.s / 2);
   } else if (el.t === 'i') b = [0, 0, el.w, el.h];
   else if (el.t === 't') { const m = textLayout(el); b = [0, 0, m.w, m.h]; }

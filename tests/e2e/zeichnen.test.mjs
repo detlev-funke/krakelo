@@ -120,6 +120,20 @@ describe('Zeichnen', { concurrency: 4 }, () => {
     assert.deepEqual(r, { tipp: 'a', dazu: 'a,b', leer: '', lasso: 'a', rahmen: 'b', ziehen: '60,40,60,40', ziehSprung: 0, prop: '2.0,2.0', frei: '2.0,1.0', spiegel: true, altMitte: '3,2.0,2.0', dreh: '0,1,-1,0', altZiehen: '4,1,0,60', altDirekt: 4, punkt: '1,0,0,1,60,40', gruppe: '2,g,0', loesen: '3,2,0' });
   }));
 
+  test('Rahmen um Striche: eng, aber kein Pinsel malt darüber hinaus', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { BRUSHES } = await import('/js/brushes.js'), { worldBox } = await import('/js/scene.js'), out = {}, W = V.canvas.width;
+      for (const b of BRUSHES) for (const druck of [0.1, 0.6, 1]) {
+        const p = []; for (let i = 0; i <= 60; i++) { const t = i / 60; p.push(Math.cos(t * 12) * 110 * (0.3 + t), Math.sin(t * 10) * 110, druck); }
+        const e = strich('a', p, { b: b.id, s: b.size, w: 1 }); leer(e); const d = bild(), q = worldBox(e), k = [640, 400, 640, 400]; let aus = 0;
+        for (let y = 0; y < 800; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4] < 250) { k[0] = Math.min(k[0], x); k[1] = Math.min(k[1], y); k[2] = Math.max(k[2], x); k[3] = Math.max(k[3], y); if (x + 1 < q[0] + 640 || x > q[2] + 641 || y + 1 < q[1] + 400 || y > q[3] + 401) aus++; }
+        const luft = Math.max(k[0] - q[0] - 640, k[1] - q[1] - 400, q[2] + 640 - k[2], q[3] + 400 - k[3]); out[b.id + ' ' + druck] = [aus, luft > 6 + b.size * (b.id === 'ranke' ? 2.4 : 1.1) ? Math.round(luft) : 0];
+      }
+      return out;
+    });
+    for (const [k, v] of Object.entries(r)) assert.deepEqual(v, [0, 0], k);
+  }));
+
   test('Ziehen zeigt Elemente in ihrer Reihenfolge und Ebene, auch bei vielen Elementen am Ende richtig', () => mit(async ({ app }) => {
     const r = await app(() => {
       const viele = Array.from({ length: 260 }, (_, i) => strich('v' + i, linie(-400 + i * 3, -200, -380 + i * 3, 200, 6))), o = {}; K.set('tool', 'auswahl');
