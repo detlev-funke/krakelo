@@ -37,7 +37,11 @@ const probe = (c, W, H, k, x0, els) => {
   const d = Math.min(2, devicePixelRatio || 1); c.width = W * d; c.height = H * d; const x = c.getContext('2d');
   for (const el of els) drawEl(x, { id: 'x', t: 's', l: 3, g: 0.6, m: [1, 0, 0, 1, 0, 0], ...el }, [k * d, 0, 0, k * d, x0 * d, (H / 2) * d], { w: c.width, h: c.height, dpr: d, assets: () => null, dark: document.documentElement.dataset.theme === 'dark' });
 };
-export function probeStroke(c, W, H, el) { probe(c, W, H, (W * 0.8) / 100, W * 0.1, [{ p: el.b === 'aqua' ? SCHWUNG : SCHWUNG.slice(), n: 1, l: 1, g: 0.1, ...el }]); }
+export function probeStroke(c, W, H, el) {
+  // Aquarell ist durchscheinend: helle Farbe auf dunkler Tafel bliebe unsichtbar, daher auf Papier zeigen
+  const papier = el.b === 'aqua' && document.documentElement.dataset.theme === 'dark'; c.style.background = papier ? '#fff' : ''; c.style.borderRadius = papier ? '7px' : ''; if (papier && el.c === '#eaeefb') el = { ...el, c: '#1f2a6b' };
+  probe(c, W, H, (W * 0.8) / 100, W * 0.1, [{ p: el.b === 'aqua' ? SCHWUNG : SCHWUNG.slice(), n: 1, l: 1, g: 0.1, ...el }]);
+}
 /** Zeigt, was eine Vektorstufe aus einem zittrigen Strich macht; „Form“ macht aus einem Kringel einen Kreis */
 export function probeLevel(c, W, H, l, g) {
   const s = { b: 'fine', c: inkOf('#1f2a6b'), s: 4, l, g }, k = Math.min((W - 10) / 134, (H - 6) / 58), x0 = (W - 130 * k) / 2;

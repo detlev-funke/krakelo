@@ -166,6 +166,24 @@ describe('Oberfläche', { concurrency: 4 }, () => {
     await befehl(app, 'farbe'); await app(() => window.krakelo.cmd.setKeys('pipette', ['Alt+9'])); assert.match(await page.getAttribute('#panel .farbe button', 'title'), /9\)$/); assert.deepEqual(errors, []);
   }));
 
+  it('Tafeln, Dialoge und Menüs sind durchscheinend und seitlich nicht abgeschnitten', async () => {
+    const lauf = (theme, viewport) => mitApp(async ({ page, app, set, errors }) => {
+      await set({ theme }); const f = [];
+      const check = async (wo, sel) => f.push(...await app(([wo, sel]) => {
+        const e = [...document.querySelectorAll(sel)].at(-1); if (!e) return [wo + ' fehlt'];
+        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.fillStyle = getComputedStyle(e).backgroundColor; c.fillRect(0, 0, 1, 1);
+        const a = c.getImageData(0, 0, 1, 1).data[3] / 255, b = e.querySelector('.body') || e;
+        return [(a < 0.5 || a > 0.9) && `${wo}: Deckkraft ${a}`, b.scrollWidth > b.clientWidth + 1 && `${wo}: seitlich abgeschnitten`].filter(Boolean);
+      }, [wo, sel]));
+      for (const id of TAFELN) { await befehl(app, id); await check(id, '#panel:not([hidden])'); }
+      await page.keyboard.press('Escape');
+      for (const id of ['palette', 'einstellungen', 'teilen', 'galerie', 'fehlerbericht']) { await befehl(app, id); await page.waitForSelector('dialog[open]'); await check(id, 'dialog[open]'); await page.keyboard.press('Escape'); await page.waitForSelector('dialog[open]', { state: 'detached' }); }
+      await app(() => window.krakelo.dispatchEvent(new CustomEvent('menu', { detail: { x: 90, y: 200, world: [0, 0] } }))); await check('Menü', '.menu');
+      assert.deepEqual([theme, viewport.width, f, errors], [theme, viewport.width, [], []]);
+    }, { context: { viewport } });
+    await Promise.all([lauf('light', { width: 1280, height: 800 }), lauf('dark', { width: 390, height: 844 }), lauf('light', { width: 320, height: 568 })]);
+  });
+
   it('hidden versteckt jedes Bedienelement, und nur das', () => mitApp(async ({ page, app, draw, errors }) => {
     const f = [], versteckt = {};
     const check = async (wo) => {
