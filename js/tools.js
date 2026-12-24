@@ -1,5 +1,5 @@
 // Eingabe: Stift, Finger, Maus, Gesten, Auswahl und Radieren.
-import { mul, inv, apply, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
+import { mul, inv, apply, boxOf, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
 import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox } from './scene.js';
@@ -119,7 +119,7 @@ export class Tools {
     clearTimeout(this.hold); clearTimeout(this.press);
     if (m.t === 'xf') this.view.drag(null);
     if (m.t === 'erase') this.app.store.key = null;
-    if (m.g) { cancelAnimationFrame(m.raf); if (m.g.alt) { this.view.hidden = null; this.view.redraw(); } }
+    if (m.g) { cancelAnimationFrame(m.raf); m.g.ende?.(); if (m.g.alt) { this.view.hidden = null; this.view.redraw(); } }
     if (m.zug) { m.zug.weg(); if (this.view.hidden) { this.view.hidden = null; this.view.redraw(); } }
     this.view.live = null; this.app.dispatchEvent(new Event('live')); this.view.request();
   }
@@ -252,8 +252,10 @@ export class Tools {
       else if (m.art === 'giessen') { m.g.giesse(...p, 0.004, this.app.prefs.color); m.neu = true; }
     }
   }
+  /** Sichtbarer Ausschnitt in den Maßen eines Elements */
+  sicht(m) { const { view: v } = this; return boxOf(inv(m), [...v.toWorld(0, 0), ...v.toWorld(v.W, v.H)]); }
   zeigAcryl(m) {
-    const { view, app } = this, el = m.g.live(m.el, view.cam.z * view.dpr * scaleOf(m.g.m)); m.neu = false;
+    const { view, app } = this, el = m.g.live(m.el, view.cam.z * view.dpr * scaleOf(m.g.m), this.sicht(m.g.m)); m.neu = false;
     if (m.g.alt && !view.hidden) { view.hidden = new Set([m.g.alt.id]); view.redraw(); }
     view.live = { items: [[el, I]] }; app.dispatchEvent(new CustomEvent('live', { detail: el })); view.request();
   }
@@ -263,12 +265,12 @@ export class Tools {
     this.legeAcryl(g, m.el, { giessen: 'Gießen', ziehen: 'Ziehen', ruehren: 'Rühren', kippen: 'Kippen' }[m.art]); if (g.voll) app.toast('Dieser Guss ist voll. Gieße daneben einen neuen.');
     view.redraw();
   }
-  legeAcryl(g, id, label) { const el = g.fertig(id), S = this.app.store; if (g.alt) { S.merke(el.id); S.edit(label, (e) => (e.id === el.id ? el : e)); } else S.add([el], label); this.letzter = el.id; }
+  legeAcryl(g, id, label) { const el = g.fertig(id); g.ende(); const S = this.app.store; if (g.alt) { S.merke(el.id); S.edit(label, (e) => (e.id === el.id ? el : e)); } else S.add([el], label); this.letzter = el.id; }
   /** Der zuletzt bearbeitete, sonst der oberste Guss der Ebene */
   letzterGuss() { const it = this.app.store.layer.items.filter((e) => e.t === 'a'); return it.find((e) => e.id === this.letzter) || it.at(-1) || null; }
   zellen() {
     const { app, view } = this, L = app.store.layer, el = this.letzterGuss(); if (L.lock || !L.v || !el) { app.toast(el ? 'Diese Ebene ist gesperrt oder ausgeblendet.' : 'Gieße zuerst Farbe aufs Blatt.'); return; }
-    const g = new Handgriff(el, app.prefs.acryl, el.m, view.cam.z); if (!g.zellen(60, el.ops.length * 7919 + 1)) { app.toast(g.voll ? 'Dieser Guss ist voll. Gieße daneben einen neuen.' : 'Zellen brauchen mindestens zwei Farben.'); return; } g.live(el.id, view.cam.z * view.dpr * scaleOf(el.m)); this.legeAcryl(g, el.id, 'Zellen');
+    const g = new Handgriff(el, app.prefs.acryl, el.m, view.cam.z); if (!g.zellen(60, el.ops.length * 7919 + 1)) { app.toast(g.voll ? 'Dieser Guss ist voll. Gieße daneben einen neuen.' : 'Zellen brauchen mindestens zwei Farben.'); return; } g.live(el.id, view.cam.z * view.dpr * scaleOf(el.m), this.sicht(el.m)); this.legeAcryl(g, el.id, 'Zellen');
   }
 
   /** Farbe und Deckung der Striche unter dem Pinsel, ohne Papier, Bilder und Flächen. null = trockenes Blatt */
