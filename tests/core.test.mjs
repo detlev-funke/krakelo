@@ -89,3 +89,24 @@ test('Linien vektorisieren: Kreuz wird zu zwei Strichen', () => {
   const o = traceLines(image(100, 100, (x, y) => (Math.abs(x - y) < 3 && x > 12 && x < 88) || (Math.abs(x + y - 99) < 3 && x > 12 && x < 88) ? [10, 10, 10] : [240, 238, 230]), { sens: 0.5, color: '#000000' });
   assert.equal(o.length, 2); assert.ok(o.every((s) => s.p.length > 150 && s.s > 2 && s.s < 7), JSON.stringify(o.map((s) => [s.p.length, s.s])));
 });
+// Wilder Krakel: schnelle Schleifen und Zacken mit etwas Zittern
+const krakel = (n) => { const p = []; for (let i = 0; i < n; i++) { const t = i / 60; p.push(260 * Math.sin(t * 5.1) + 120 * Math.sin(t * 13.7 + 1) + t * 12 + noise(0.7), 190 * Math.cos(t * 6.3) + 90 * Math.sin(t * 17.1) + noise(0.7), 0.5 + 0.2 * Math.sin(t * 4)); } return p; };
+test('Beim Weiterzeichnen steht der fertige Teil still', () => {
+  const p = krakel(420);
+  for (const lv of LEVELS.map((l) => l.id).filter((l) => l !== 5)) for (const gl of [0, 0.35, 1]) {
+    let alt = null;
+    for (let n = 300; n <= 420; n += 5) {
+      const g = vectorize(p.slice(0, n * 3), lv, gl);
+      if (alt) { const m = g.cum.findIndex((v) => v > alt.cum.at(-1) * 0.8); assert.ok(m > 3); assert.deepEqual(g.curves.slice(0, m * 8 - 8), alt.curves.slice(0, m * 8 - 8), `Stufe ${lv}, Glätte ${gl}, ${n} Punkte`); assert.deepEqual(g.press.slice(0, g.cum[m - 1] | 0), alt.press.slice(0, g.cum[m - 1] | 0)); }
+      alt = g;
+    }
+  }
+});
+test('Stück für Stück gezeichnet ergibt genau dasselbe wie auf einmal', () => {
+  for (const f of [krakel(300), curve((t) => [t * 500, 60 * Math.sin(t * 30)], 200, 0.8), curve((t) => [Math.abs(((t * 8) % 2) - 1) * 200, t * 200], 240, 0.3)]) for (const lv of ['auto', 2, 4]) for (const gl of [0, 0.35, 1])
+    for (let n = 3; n <= f.length / 3; n += 7) { const q = f.slice(0, n * 3), a = vectorize(q, lv, gl); vectorize([0, 0, 0.5, 900, 10, 0.5, 30, 700, 0.5], lv, gl); const b = vectorize(q, lv, gl); assert.deepEqual([a.curves, a.cum, a.press], [b.curves, b.cum, b.press], `${lv} ${gl} ${n}`); if (n > 10) vectorize(f.slice(0, (n - 5) * 3), lv, gl); }
+});
+test('Schnelle Schwünge gelten nicht als Zittern', () => {
+  const p = curve((t) => [150 * Math.cos(t * 40), 150 * Math.sin(t * 40)], 160), s = sample(vectorize(p, 'auto', 0.35), 0.1).flat(); let d = 0;
+  for (let i = 60; i < s.length - 60; i += 3) d = Math.max(d, Math.abs(Math.hypot(s[i], s[i + 1]) - 150)); assert.ok(d < 4, String(d));
+});

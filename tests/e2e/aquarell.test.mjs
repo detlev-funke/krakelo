@@ -31,9 +31,9 @@ describe('Aquarell', { concurrency: 4 }, () => {
     await farbe('#f7e017'); await draw(waagrecht(420)); await trocken(); await farbe('#1488c4'); await app(() => { window.krakelo.prefs.wetMix = false; }); await draw(waagrecht(432, 350, 500)); await trocken();
     assert.deepEqual(await app(() => S.layer.items.map((e) => e.t)), ['g', 's', 's']);
     for (const y of [256, 426]) { const [r, g, b] = await px(425, y); assert.ok(g > r * 1.2 && g > b * 1.2, `grün bei ${y}: ${[r, g, b]}`); }
-    // Breite des Übergangs am linken Ende des blauen Strichs
-    const breite = async (y) => { const v = []; for (let x = 318; x < 350; x += 1) v.push((await px(x, y, 1))[0]); const a = Math.max(...v), b = Math.min(...v); return v.filter((q) => q < a - (a - b) * 0.2 && q > b + (a - b) * 0.2).length; };
-    const [weich, hart] = [await breite(262), await breite(432)]; assert.ok(weich > hart + 1, `weich ${weich}, hart ${hart}`);
+    // Breite des Übergangs am linken Ende des blauen Strichs, zwischen den Pixeln gerechnet: ganze Pixel zu zählen schwankt mit dem Maustempo
+    const breite = async (y) => { const v = []; for (let x = 318; x < 350; x += 1) v.push((await px(x, y, 1))[0]); const a = Math.max(...v), b = Math.min(...v); const bei = (t) => { const g = b + (a - b) * t, i = v.findIndex((q) => q < g); return i - (g - v[i]) / (v[i - 1] - v[i]); }; return bei(0.2) - bei(0.8); };
+    const [weich, hart] = [await breite(262), await breite(432)]; assert.ok(weich > hart * 1.4, `weich ${weich}, hart ${hart}`);
   }));
 
   it('Rückgängig trennt eine Pfütze wieder und sie trocknet zu Ende', mit(async ({ app, draw, farbe, trocken, bild, anders }) => {

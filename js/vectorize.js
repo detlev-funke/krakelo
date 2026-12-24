@@ -84,17 +84,9 @@ function gauss(p, a, b, sigma, out) {
   }
 }
 
-/** Mittlere hochfrequente Abweichung = Zittern in Bildschirmpixeln beim Zeichnen. */
-export function jitter(p) {
-  const n = p.length / 3;
-  if (n < 5) return 0;
-  let s = 0, c = 0;
-  for (let i = 2; i < n - 2; i++) {
-    const mx = (p[(i - 2) * 3] + p[(i - 1) * 3] + p[(i + 1) * 3] + p[(i + 2) * 3]) / 4;
-    const my = (p[(i - 2) * 3 + 1] + p[(i - 1) * 3 + 1] + p[(i + 1) * 3 + 1] + p[(i + 2) * 3 + 1]) / 4;
-    s += Math.hypot(p[i * 3] - mx, p[i * 3 + 1] - my); c++;
-  }
-  return s / c;
+/** Abweichung eines Punkts vom ruhigen Verlauf seiner Nachbarn = Zittern in Bildschirmpixeln. Kurven selbst zählen nicht, sonst gälte jeder schnelle Schwung als Zittern. */
+function wobble(p, i) {
+  i *= 3; const d = (k) => p[k] - (4 * (p[k - 3] + p[k + 3]) - p[k - 6] - p[k + 6]) / 6; return Math.hypot(d(i), d(i + 1)) * 0.8;
 }
 
 // ---------- Bézier-Einpassung (Schneider) ----------
@@ -174,6 +166,57 @@ export function fitCurves(P, cs, tol) {
     fitCubic(P, a, b, tangent(P, a, 1, a, b), tangent(P, b, -1, a, b), tol * tol, out, 0);
   }
   return out;
+}
+/** Eine einzelne Kurve von a bis b, oder null, wenn sie die Toleranz nicht einhält */
+function fitOne(P, a, b, t1, t2, tol2) {
+  let u = [0];
+  for (let i = a + 1; i <= b; i++) u.push(u[i - a - 1] + Math.hypot(P[i * 3] - P[i * 3 - 3], P[i * 3 + 1] - P[i * 3 - 2]));
+  const L = u[u.length - 1] || 1; u = u.map((v) => v / L);
+  for (let it = 0; it < 5; it++) {
+    const c = generate(P, a, b, u, t1, t2); let max = 0;
+    for (let i = a + 1; i < b; i++) { const q = bez(c, 0, u[i - a]), e = (q[0] - P[i * 3]) ** 2 + (q[1] - P[i * 3 + 1]) ** 2; if (e > max) max = e; }
+    if (max <= tol2) return c;
+    if (max > tol2 * 24) return null;
+    u = reparam(P, a, c, u);
+  }
+  return null;
+}
+/**
+ * Wie fitCurves, aber von vorn nach hinten: Jede Kurve wächst, bis die Toleranz erreicht ist, und steht dann fest.
+ * Kommen hinten Punkte dazu, ändert sich nur das letzte Stück; der Strich zittert beim Zeichnen nicht nach.
+ * Weil sie die Toleranz dabei stets ausreizt, gilt davon nur ein Teil, sonst läge sie weiter daneben als eine halbierte Kurve.
+ * tolAt(i): Toleranz für die Kurve ab Punkt i. knots: Punktindex jedes Kurvenendes.
+ * Schritte des vorigen Aufrufs werden übernommen, solange alles gleich ist, wovon sie abhingen (need: letzter
+ * betrachteter Punkt, fix: Abschnittsende, falls es mitentschied). Das hält auch sehr lange Striche beim Zeichnen flüssig.
+ */
+let zuletzt = null;
+function fitOnward(P, cs, tolAt) {
+  const out = [], knots = [0], alt = zuletzt, neu = { P, steps: [] }; let same = 0, at = 0;
+  if (alt) { const m = Math.min(P.length, alt.P.length); while (same < m && P[same] === alt.P[same]) same++; same = Math.floor(same / 3); }
+  for (let k = 0; k + 1 < cs.length; k++) {
+    const b = cs[k + 1]; let a = cs[k], t1 = tangent(P, a, 1, a, b); if (b <= a) continue;
+    const t9 = tangent(P, b, -1, a, b), start = a;
+    const mid = (i) => { const f = tangent(P, i, 1, start, b), g = tangent(P, i, -1, start, b); return g[0] === f[0] && g[1] === f[1] ? [-f[1], f[0]] : unit(g[0] - f[0], g[1] - f[1]); };
+    while (a < b) {
+      const tol2 = (tolAt(a) * 0.7) ** 2, v = alt?.steps[at];
+      if (v && v.a === a && v.start === start && v.tol2 === tol2 && v.need < same && (v.fix < 0 ? b >= v.need : b === v.fix)) {
+        for (const x of v.curves) out.push(x); for (let i = 1, m = v.curves.length / 8; i <= m; i++) knots.push(a + ((v.e - a) * i) / m);
+        neu.steps.push(v); at++; a = v.e; if (v.all) break; t1 = [-v.te[0], -v.te[1]]; continue;
+      }
+      at = Infinity; let need = Math.min(b, a + 8), fix = a + 8 > b ? b : -1; // ab der ersten Abweichung neu rechnen
+      let best = null, e = 0, te = null, all = false;
+      for (let n = 4; ; n = Math.max(n + 2, Math.ceil(n * 1.25))) {
+        // Vor dem Ende braucht die Richtung am Übergang noch ein paar Punkte dahinter
+        if (a + n + 4 > b) { need = fix = b; const c = b - a < 2 ? lineCurves([P[a * 3], P[a * 3 + 1], P[b * 3], P[b * 3 + 1]]) : fitOne(P, a, b, t1, t9, tol2); if (c) { best = c; e = b; all = true; } break; }
+        need = Math.max(need, a + n + 4); const t = mid(a + n), c = fitOne(P, a, a + n, t1, t, tol2); if (!c) break; best = c; e = a + n; te = t;
+      }
+      if (!best) { e = Math.min(b, a + 4); all = e === b; te = all ? t9 : mid(e); best = []; fitCubic(P, a, e, t1, te, tol2, best, 0); }
+      for (const v of best) out.push(v);
+      for (let i = 1, m = best.length / 8; i <= m; i++) knots.push(a + ((e - a) * i) / m);
+      neu.steps.push({ a, start, tol2, need, fix, e, te, all, curves: best }); a = e; if (all) break; t1 = [-te[0], -te[1]];
+    }
+  }
+  zuletzt = neu; return { curves: out, knots };
 }
 export const lineCurves = (pts, st = 2, closed = false) => {
   const o = [], n = pts.length / st;
@@ -342,24 +385,38 @@ function squareUp(q) {
 }
 
 // ---------- Gesamtablauf ----------
-/** Druckverlauf in gleichen Wegabständen; lange Striche bekommen mehr Stützstellen, sonst verwischt ihr Druck. */
-function pressureTable(p, len) {
-  const PN = clamp(Math.ceil(len / 5), 128, 2048), r = resample(p, PN), t = new Float32Array(PN);
-  for (let i = 0; i < PN; i++) {
-    let s = 0, w = 0;
-    for (let j = -3; j <= 3; j++) { const k = clamp(i + j, 0, PN - 1), g = 4 - Math.abs(j); s += r[k * 3 + 2] * g; w += g; }
-    t[i] = s / w;
+/** Punkte in festem Abstand vom Anfang aus, zuletzt der Endpunkt. Anders als bei resample wandern sie nicht, wenn der Strich wächst. */
+function walk(p, step) {
+  const o = [p[0], p[1], p[2]]; let need = step;
+  for (let i = 3; i < p.length; i += 3) {
+    const x = p[i - 3], y = p[i - 2], w = p[i - 1], d = Math.hypot(p[i] - x, p[i + 1] - y);
+    for (; need <= d; need += step) { const t = need / d; o.push(x + (p[i] - x) * t, y + (p[i + 1] - y) * t, w + (p[i + 2] - w) * t); }
+    need -= d;
   }
+  const n = o.length, e = p.length - 3;
+  if (n > 3 && Math.hypot(p[e] - o[n - 3], p[e + 1] - o[n - 2]) < step * 0.3) { o[n - 3] = p[e]; o[n - 2] = p[e + 1]; o[n - 1] = p[e + 2]; } else o.push(p[e], p[e + 1], p[e + 2]);
+  return o;
+}
+/** Druckverlauf an den Punkten von walk, leicht beruhigt */
+function pressureOf(q) {
+  const n = q.length / 3, t = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0, w = 0; for (let j = -4; j <= 4; j++) { const k = clamp(i + j, 0, n - 1), g = 5 - Math.abs(j); s += q[k * 3 + 2] * g; w += g; } t[i] = s / w; }
   return t;
 }
-function finish(curves, press, extra) {
-  const n = curves.length / 8, cum = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) {
-    let l = 0, x = curves[i * 8], y = curves[i * 8 + 1];
-    for (let k = 1; k <= 8; k++) { const q = bez(curves, i * 8, k / 8); l += Math.hypot(q[0] - x, q[1] - y); x = q[0]; y = q[1]; }
-    cum[i + 1] = cum[i] + l;
+/** knots: Lage jedes Kurvenendes im Druckverlauf (Punktindex) */
+function finish(curves, press, knots, extra) { return { curves, cum: Float64Array.from(knots), press, closed: false, ...extra }; }
+const evenly = (curves, last) => { const n = curves.length / 8; return Array.from({ length: n + 1 }, (_, i) => (last * i) / n); };
+/** Automatische Toleranz ab Punkt i: nur aus dem Strich bis kurz dahinter, damit Fertiges fertig bleibt */
+function autoTol(p, n, step) {
+  const J = new Float64Array(n), E = new Float64Array(n), box = emptyBox(), m = p.length / 3; let s = 0, c = 0, at = 0, k = 0;
+  for (let i = 0; i < m; i++) {
+    if (i) at += Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]);
+    for (; k < n && k * step < at; k++) { J[k] = c ? s / c : 0; E[k] = Math.hypot(box[2] - box[0], box[3] - box[1]); }
+    addPt(box, p[i * 3], p[i * 3 + 1]);
+    if (i > 1 && i < m - 2) { s += wobble(p, i); c++; }
   }
-  return { curves, cum, press, closed: false, ...extra };
+  for (; k < n; k++) { J[k] = c ? s / c : 0; E[k] = Math.hypot(box[2] - box[0], box[3] - box[1]); }
+  return (i) => { const h = Math.min(n - 1, i + 100); return clamp(0.5 + J[h] * 1.1, 0.5, 4) * clamp(E[h] / 90, 0.45, 1.6); };
 }
 /**
  * Rohpunkte (x,y,druck,…) -> Kurvengeometrie.
@@ -370,26 +427,20 @@ export function vectorize(raw, level = 'auto', smooth = 0.35) {
   let p = dedupe(raw);
   if (p.length < 6) {
     const x = p[0] || 0, y = p[1] || 0;
-    return finish([x, y, x, y, x, y, x, y], new Float32Array(2).fill(p[2] ?? 0.5), { dot: true });
+    return finish([x, y, x, y, x, y, x, y], new Float32Array(2).fill(p[2] ?? 0.5), [0, 1], { dot: true });
   }
-  const len = lengthOf(p), press = pressureTable(p, len);
-  if (level === 0 && smooth <= 0.001) return finish(lineCurves(p, 3), press);
+  // Fester Abstand; nur bei sehr langen Strichen verdoppelt er sich, statt mit jedem Punkt ein wenig zu wachsen
+  const step = 1.5 * 2 ** Math.max(0, Math.ceil(Math.log2(lengthOf(p) / 24000))), q = walk(p, step), n = q.length / 3, press = pressureOf(q);
+  if (level === 0 && smooth <= 0.001) { let at = 0; return finish(lineCurves(p, 3), press, Array.from({ length: p.length / 3 }, (_, i) => { if (i) at += Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]); return i * 3 === p.length - 3 ? n - 1 : Math.min(n - 1, at / step); })); }
   if (level === 5) {
     const s = recognizeShape(p);
-    if (s) return finish(s.curves, press, { closed: s.closed, shape: s.name });
+    if (s) return finish(s.curves, press, evenly(s.curves, n - 1), { closed: s.closed, shape: s.name });
   }
   const box = emptyBox();
   for (let i = 0; i < p.length; i += 3) addPt(box, p[i], p[i + 1]);
-  const ext = Math.hypot(box[2] - box[0], box[3] - box[1]);
-  let tol;
-  if (level === 'auto') {
-    // Zittern hoch -> toleranter; kleine Schrift -> strenger.
-    const j = jitter(p);
-    tol = clamp(0.35 + j * 1.1, 0.35, 4) * clamp(ext / 90, 0.45, 1.6);
-  } else tol = Math.min(TOL[level], Math.max(0.3, ext * 0.09));
-  tol *= 0.6 + smooth * 1.4;
-  const step = clamp(len / 1600, 1.5, 1e9), n = Math.max(4, Math.min(2400, Math.ceil(len / step) + 1));
-  const q = resample(p, n);
+  const ext = Math.hypot(box[2] - box[0], box[3] - box[1]), soft = 0.6 + smooth * 1.4;
+  // Zittern hoch -> toleranter; kleine Schrift -> strenger.
+  const auto = level === 'auto' && autoTol(p, n, step), tolAt = auto ? (i) => auto(i) * soft : () => Math.min(TOL[level], Math.max(0.3, ext * 0.09)) * soft;
   const lv = level === 'auto' ? 2 : level;
   const w = clamp(Math.round((5 + smooth * 6) / step), 2, 12);
   const cs = corners(q, w, 0.95 + smooth * 0.75);
@@ -402,8 +453,8 @@ export function vectorize(raw, level = 'auto', smooth = 0.35) {
       if (m > 1) gauss(q, cs[k], cs[k + 1], Math.min(sigma, m / 5 + 0.3), s);
     }
   }
-  if (level === 0) return finish(lineCurves(s, 3), press);
-  return finish(fitCurves(s, cs, tol), press);
+  if (level === 0) return finish(lineCurves(s, 3), press, Array.from({ length: n }, (_, i) => i));
+  const f = fitOnward(s, cs, tolAt); return finish(f.curves, press, f.knots);
 }
 
 /**
