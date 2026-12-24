@@ -24,7 +24,7 @@ export const reId = (el) => (el.t === 'g' ? { ...el, id: uid(), c: el.c.map(reId
 export class Store extends EventTarget {
   constructor(doc) { super(); this.load(doc); }
   load(doc) {
-    this.doc = doc; this.undoStack = []; this.redoStack = []; this.sel = new Set();
+    this.doc = doc; this.undoStack = []; this.redoStack = []; this.sel = new Set(); this.folge = [];
     this.active = doc.layers[doc.layers.length - 1].id; this.dirty = false; this.key = null;
     this.emit('load');
   }
@@ -54,8 +54,17 @@ export class Store extends EventTarget {
   redo() { return this.#swap(this.redoStack, this.undoStack); }
 
   // ---------- Elemente ----------
+  /** Merkt sich, woran zuletzt gezeichnet wurde */
+  merke(id) { if (id) { this.folge.push(id); if (this.folge.length > 400) this.folge.shift(); } }
+  /** Auswählbare Elemente, das zuletzt gezeichnete zuerst. Was nicht aus dieser Sitzung stammt, folgt nach Lage: aktive Ebene, dann von oben nach unten. */
+  zuletzt() {
+    const da = new Map(), frei = (l) => l.v && !l.lock, L = this.layer;
+    for (const l of [L, ...this.layers.filter((l) => l !== L).reverse()]) if (frei(l)) for (let i = l.items.length - 1; i >= 0; i--) da.set(l.items[i].id, l.items[i]);
+    const neu = [...new Set(this.folge.slice().reverse())].filter((id) => da.has(id)), alt = new Set(neu);
+    return [...neu, ...[...da.keys()].filter((id) => !alt.has(id))];
+  }
   add(items, label = 'Zeichnen') {
-    const L = this.layer;
+    const L = this.layer; this.merke(items.at(-1)?.id);
     this.commit(label, { layers: this.layers.map((l) => (l === L ? { ...l, items: l.items.concat(items) } : l)) }, null, { added: items, layer: L.id });
   }
   /** fn(el, layer) -> el | null (löschen) | Array (ersetzen). Gesperrte/unsichtbare Ebenen bleiben unberührt. */

@@ -27,6 +27,22 @@ const mit = (f, o) => mitApp(async (a) => {
 }, o);
 
 describe('Zeichnen', { concurrency: 4 }, () => {
+  test('Langer wilder Strich zittert beim Weiterzeichnen nicht: alle Pinsel', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { BRUSHES } = await import('/js/brushes.js'), out = {}; let s = 7; const z = () => (s = (s * 16807) % 2147483647) / 2147483647 - 0.5;
+      // links ein wilder Krakel, danach rechts weiter: links darf sich nichts mehr rühren
+      const p = Array.from({ length: 420 }, (_, i) => { const t = i / 60, k = i < 300 ? 0 : 1; return [330 + k * 640 + 150 * Math.sin(t * 5.1) + 90 * Math.sin(t * 13.7) + z(), 400 + 200 * Math.cos(t * 6.3) + 100 * Math.sin(t * 17.1) + z()]; });
+      const links = () => { V.frame(); return V.ctx.getImageData(0, 0, Math.round(600 * V.dpr), V.canvas.height).data; };
+      for (const b of BRUSHES.filter((b) => b.id !== 'aqua')) { // Aquarell verläuft beim Malen absichtlich weiter
+        leer(); K.set('brush', b.id); zeig('down', ...p[0]); let a = null, m = 0;
+        p.slice(1).forEach((q, i) => { zeig('move', ...q); if (i > 330 && i % 8 === 0) { const n = links(); if (a) m = Math.max(m, diff(a, n)); a = n; } }); zeig('up', ...p.at(-1)); out[b.id] = m;
+      }
+      return out;
+    });
+    // Einzelne Kantenpixel schwanken durch die Kantenglättung des Browsers; vor der Korrektur waren es rund 55000
+    assert.deepEqual(Object.entries(r).filter(([, v]) => v > 20), []);
+  }));
+
   test('Live-Strich und Ergebnis sind gleich: alle Pinsel, Stufen, lange Striche', () => mit(async ({ app }) => {
     const r = await app(async () => {
       const { BRUSHES } = await import('/js/brushes.js'), out = {}, g = (t) => [640 + Math.cos(t * 9) * (120 + t * 150) + 3 * Math.sin(t * 190), 400 + Math.sin(t * 11) * (90 + t * 130)];
@@ -107,6 +123,27 @@ describe('Zeichnen', { concurrency: 4 }, () => {
       assert.equal(await fall(() => { neu(); zeig('down', 640, 650); }, () => { zeig('up', 640, 650); return menue; }), 0, art + ': Maus');
     }
     assert.deepEqual(await fall(() => { neu(); K.set('tool', 'stift'); zeig('down', 640, 650, F()); }, ende).then((r) => [r[0], r[3]]), [0, 2], 'Zeichnen');
+  }));
+
+  test('Letzter Strich ist mit einem Tipp ausgewählt, jeder weitere geht einen zurück', () => mit(async ({ app, page }) => {
+    const wahl = () => app(() => [K.prefs.tool, [...S.sel].map((i) => namen[i] || i).join()]), knopf = page.locator('#b-letzter'), taste = () => page.keyboard.press('a');
+    await app(() => { document.body.classList.remove('zen'); leer(); window.namen = {}; window.neu = (n, y) => { zieh(weg(300, y, 700, y)); namen[S.layer.items.at(-1).id] = n; }; });
+    assert.equal(await knopf.isDisabled(), true, 'leeres Blatt'); await taste(); assert.deepEqual(await wahl(), ['stift', '']);
+    await app(() => { neu('a', 250); neu('b', 350); neu('c', 450); }); assert.equal(await knopf.isEnabled(), true);
+    await knopf.click(); assert.deepEqual(await wahl(), ['auswahl', 'c']); await knopf.click(); assert.deepEqual(await wahl(), ['auswahl', 'b']); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'a']); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'c']);
+    // Direkt verschieben, dann weiterzeichnen: der neue ist der letzte
+    await app(() => { const m = S.selected()[0].m[5]; zieh(weg(500, 450, 500, 500)); window.weit = S.selected()[0].m[5] - m; }); assert.equal(await app(() => weit), 50);
+    await app(() => { K.set('tool', 'stift'); neu('d', 550); }); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'd']);
+    // Reihenfolge des Zeichnens zählt, nicht die Lage; Rückgängig und Gesperrtes zählen nicht
+    await app(() => { S.order('bottom'); S.select([]); }); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'd'], 'nach hinten gelegt');
+    await app(() => { S.undo(); S.undo(); S.select([]); }); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'c'], 'zurückgenommen');
+    await app(() => { S.select([]); S.addLayer(); K.set('tool', 'stift'); neu('e', 300); S.patchLayer(S.layer.id, { lock: true }); }); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'c'], 'gesperrt');
+    await app(() => { S.patchLayer(S.layer.id, { lock: false }); S.select([]); }); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'e']);
+    // Nach dem Laden fehlt die Reihenfolge, dann entscheidet die Lage; außerhalb des Bildes wird hingeblättert
+    await app(() => { S.load(S.doc); V.setCam({ x: 9000, y: 9000, z: 1 }, false); }); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'e']); assert.ok(await app(() => Math.abs(V.cam.x) < 1000));
+    // Nasse Farbe, die zu einer Pfütze verschmilzt, und das Kontextmenü
+    await app(() => { leer(); K.set('tool', 'stift'); K.set('brush', 'aqua'); zieh(weg(300, 300, 600, 300)); zieh(weg(450, 200, 450, 400)); K.set('tool', 'auswahl'); K.dispatchEvent(new CustomEvent('menu', { detail: { x: 900, y: 600, world: [0, 0] } })); });
+    await page.getByRole('menuitem', { name: /Letzten Strich auswählen/ }).click(); assert.equal(await app(() => S.selected()[0].t), 'g');
   }));
 
   test('Stufe und Glätte nachträglich auf Auswahl, Rohdaten bleiben', () => mit(async ({ app }) => {

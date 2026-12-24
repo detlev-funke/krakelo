@@ -216,7 +216,7 @@ export class Tools {
     if (m.zug) {
       const E = m.zug.element(el), alt = m.zug.ersetzt, L = app.store.layer; view.hidden = null;
       if (m.sym && E.n) { m.zug.weg(); app.store.add([pfuetze(m.sym.map((T) => ({ ...E, id: uid(), m: mul(T, E.m) })))], 'Ornament'); return; }
-      if (!m.sym) { m.zug.los(); if (!alt.size) app.store.add([E]); else app.store.commit('Zeichnen', { layers: app.store.layers.map((l) => (l === L ? { ...l, items: [...l.items.filter((e) => !alt.has(e.id)), E] } : l)) }); return; }
+      if (!m.sym) { m.zug.los(); if (alt.size) app.store.merke(E.id); if (!alt.size) app.store.add([E]); else app.store.commit('Zeichnen', { layers: app.store.layers.map((l) => (l === L ? { ...l, items: [...l.items.filter((e) => !alt.has(e.id)), E] } : l)) }); return; }
     }
     if (!m.sym) { app.store.add([el]); return; }
     app.store.add([{ id: uid(), t: 'g', m: I, c: m.sym.map((T) => ({ ...el, id: uid(), m: mul(T, el.m) })) }], 'Ornament');
@@ -263,7 +263,7 @@ export class Tools {
     this.legeAcryl(g, m.el, { giessen: 'Gießen', ziehen: 'Ziehen', ruehren: 'Rühren', kippen: 'Kippen' }[m.art]); if (g.voll) app.toast('Dieser Guss ist voll. Gieße daneben einen neuen.');
     view.redraw();
   }
-  legeAcryl(g, id, label) { const el = g.fertig(id), S = this.app.store; if (g.alt) S.edit(label, (e) => (e.id === el.id ? el : e)); else S.add([el], label); this.letzter = el.id; }
+  legeAcryl(g, id, label) { const el = g.fertig(id), S = this.app.store; if (g.alt) { S.merke(el.id); S.edit(label, (e) => (e.id === el.id ? el : e)); } else S.add([el], label); this.letzter = el.id; }
   /** Der zuletzt bearbeitete, sonst der oberste Guss der Ebene */
   letzterGuss() { const it = this.app.store.layer.items.filter((e) => e.t === 'a'); return it.find((e) => e.id === this.letzter) || it.at(-1) || null; }
   zellen() {

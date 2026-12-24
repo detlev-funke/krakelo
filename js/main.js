@@ -190,6 +190,12 @@ function commands() {
   C.add('dicker', 'Stift dicker', 'Stift', ']', () => app.setSize(Math.min(300, Math.round(app.size * 1.15 * 10) / 10 + 0.1)), { repeat: true }); C.add('duenner', 'Stift dünner', 'Stift', '[', () => app.setSize(Math.max(0.5, Math.round((app.size / 1.15) * 10) / 10)), { repeat: true });
   C.add('glatter', 'Glätte erhöhen', 'Stift', 'Shift+ArrowUp', () => app.set('smooth', Math.min(1, app.prefs.smooth + 0.05)), { repeat: true }); C.add('rauer', 'Glätte verringern', 'Stift', 'Shift+ArrowDown', () => app.set('smooth', Math.max(0, app.prefs.smooth - 0.05)), { repeat: true });
   C.add('alles', 'Alles auswählen', 'Auswahl', 'Mod+A', () => { app.set('tool', 'auswahl'); S.select(S.layers.filter((l) => l.v && !l.lock).flatMap((l) => l.items.map((e) => e.id))); });
+  C.add('letzter', 'Letzten Strich auswählen', 'Auswahl', 'A', () => {
+    if (app.tools.mode || app.preview) return; const l = S.zuletzt(); if (!l.length) { app.toast('Hier ist noch nichts zum Auswählen.'); return; }
+    // Noch einmal: einen Strich weiter zurück, nach dem ältesten wieder von vorn
+    const id = l[app.prefs.tool === 'auswahl' && S.sel.size === 1 ? (l.indexOf([...S.sel][0]) + 1) % l.length : 0]; app.set('tool', 'auswahl'); S.select([id]);
+    const b = boxOfAll(S.selected()), [x0, y0] = v.toScreen(b[0], b[1]), [x1, y1] = v.toScreen(b[2], b[3]); if (x1 < 0 || y1 < 0 || x0 > v.W || y0 > v.H) v.setCam({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 });
+  }, { words: 'zuletzt gezeichnet voriger strich markieren', repeat: true });
   C.add('nichts', 'Auswahl aufheben', 'Auswahl', 'Escape', () => { if (app.preview) app.preview.cancel(); else if (app.tools.mode) app.tools.cancel(); else if (S.sel.size) S.select([]); else if (ui.open) ui.close(); });
   C.add('kopieren', 'Kopieren', 'Bearbeiten', 'Mod+C', () => { app.copy(); app.toast('Kopiert.'); }, has); C.add('ausschneiden', 'Ausschneiden', 'Bearbeiten', 'Mod+X', () => { app.copy(true); S.removeSel(); }, has);
   C.add('einfuegen', 'Einfügen', 'Bearbeiten', 'Mod+V', async (at) => {
