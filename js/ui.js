@@ -1,4 +1,5 @@
 // Rahmen der Oberfläche: Kopfzeile, Werkzeuge, Dock und seitliche Tafeln.
+import { MI } from './acryl.js';
 import { h, add, fill, btn, tbtn, icon, slider, seg, toggle, select, askText } from './dom.js';
 import { app } from './app.js';
 import { BRUSHES, brushOf } from './brushes.js';
@@ -257,7 +258,7 @@ export const ui = {
     const was = { giessen: 'Halten gießt weiter, Ziehen legt eine Spur. Neue Farbe schiebt die vorhandene beiseite.', ziehen: 'Mit dem Stäbchen durch die Farbe ziehen.', ruehren: 'In der Farbe halten: Je länger, desto feiner wird sie vermengt.', kippen: 'Auf der Farbe in die Richtung ziehen, in die sie laufen soll.' }[A.art];
     return [this.acrylArt(), h('p', { class: 'note' }, was), napf, toggle('Schichtbecher', A.schicht, (v) => { A.schicht = v; neu(); }, 'Mehrere Farben fließen nacheinander heraus'), becher,
       slider('Menge', { min: 8, max: 200, value: A.menge, log: true, on: (v) => { A.menge = v; app.save(); this.dock(); app.view.request(); } }), slider('Breite', { min: 3, max: 90, value: A.breite, log: true, on: (v) => { A.breite = v; app.save(); this.dock(); app.view.request(); } }), toggle('Kamm', A.kamm, (v) => { A.kamm = v; app.save(); }, 'Fünf Stäbchen nebeneinander beim Ziehen'),
-      slider('Vermengen', { min: 0, max: 100, value: Math.round(A.mi * 100), fmt: (v) => v + ' %', on: (v) => { A.mi = v / 100; app.save(); const g = app.tools.letzterGuss(); if (g) this.still(() => app.store.edit('Vermengen', (e) => (e.id === g.id ? { ...e, mi: A.mi } : e), 'mi' + g.id)); } }),
+      slider('Vermengen', { min: 0, max: 100, value: Math.round((Math.max(0, A.mi - MI) / (1 - MI)) * 100), fmt: (v) => v + ' %', on: (v) => { A.mi = MI + (v / 100) * (1 - MI); app.save(); const g = app.tools.letzterGuss(); if (g) this.still(() => app.store.edit('Vermengen', (e) => (e.id === g.id ? { ...e, mi: A.mi } : e), 'mi' + g.id)); } }),
       tbtn('Zellen aufsteigen lassen', () => app.run('acrylzellen'))];
   },
 

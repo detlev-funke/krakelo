@@ -62,9 +62,15 @@ const save = async () => {
       if (e.weg) doc.rev = await put(); // anderswo gelöscht, hier weitergezeichnet
       else { doc.id = uid(); doc.name = `${doc.name.slice(0, 100)} (2. Fenster)`; doc.rev = await put(); ui.syncHead(); app.toast('Dieses Scribble wurde auch in einem anderen Fenster geändert. Deine Fassung liegt jetzt als eigene Kopie vor.'); }
     }
-    doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); if (!view) channel?.postMessage({ saved: doc.id, tab });
+    doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); try { if (JSON.parse(localStorage.getItem(NOT))?.id === doc.id) localStorage.removeItem(NOT); } catch { /* egal */ } if (!view) channel?.postMessage({ saved: doc.id, tab });
     return true;
   } catch (e) { if (S().doc === doc) S().dirty = true; app.debug.add('FEHLER', 'Speichern: ' + e); app.toast('Speichern fehlgeschlagen. Sichere das Scribble als Datei.', ['Sichern', () => app.cmd.run('speichern')]); return false; }
+};
+// Beim Verlassen der Seite bricht der Browser laufendes Speichern ab. Offenes kommt deshalb sofort in den localStorage und beim nächsten Start zurück
+const NOT = 'krakelo.notfall', notfall = () => { const d = S().doc; if (d.modified === d.stand || !(d.saved || d.keep || d.layers.some((l) => l.items.length))) return; try { localStorage.setItem(NOT, JSON.stringify({ id: d.id, rev: d.rev ?? null, json: stringify([d]) })); } catch { /* zu groß: dann bleibt es beim gewöhnlichen Speichern */ } };
+const gerettet = async () => {
+  let n; try { n = JSON.parse(localStorage.getItem(NOT)); } catch { /* unlesbar */ } if (!n) return null; const [d] = parse(n.json), alt = await load(n.id).catch(() => null);
+  if (alt && alt.modified >= d.modified) { localStorage.removeItem(NOT); return null; } return Object.assign(d, { id: n.id, keep: true, ...(alt && { saved: true, rev: n.rev, stand: alt.modified }) });
 };
 /** Legt das offene Scribble ab; false, wenn das nicht gelang */
 app.saveNow = () => (saving = saving.then(save));
@@ -92,6 +98,7 @@ app.newDoc = () => queue(async () => { await settled(); show(blank()); });
 app.openId = (id) => queue(async () => { if (id === S().doc.id) return; const d = await load(id); if (!d) throw new Error('Dieses Scribble wurde nicht gefunden.'); await settled(); show(d); app.prefs.lastDoc = id; app.save(); });
 /** Löscht ein Scribble; ist es gerade offen, folgt ein leeres Blatt */
 app.deleteId = (id) => queue(async () => {
+  try { if (JSON.parse(localStorage.getItem(NOT))?.id === id) localStorage.removeItem(NOT); } catch { /* egal */ }
   const st = await storage(); if (id !== S().doc.id) { await st.del(id); return; }
   clearTimeout(timer); S().dirty = false; await saving; await st.del(id); show(blank());
 });
@@ -253,7 +260,7 @@ async function boot() {
   addEventListener('keyup', (e) => { if (e.key === ' ') { app.tools.space = false; app.tools.updateCursor(); } }); addEventListener('blur', () => { app.tools.space = false; });
   addEventListener('paste', async (e) => { if (e.target.closest?.('input,textarea') || document.querySelector('dialog[open]')) return; const f = [...(e.clipboardData?.files || [])], t = e.clipboardData?.getData('text/plain'); if (!f.length && !t && !clip) return; e.preventDefault(); try { if (f.length) await app.openFiles(f); else app.pasteText(t || clip); } catch (x) { app.cmd.fail(x); } });
   const drag = (on) => document.body.classList.toggle('drop', on); addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); drag(true); } }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) drag(false); }); addEventListener('drop', (e) => { drag(false); if (!e.dataTransfer?.files.length) return; e.preventDefault(); app.openFiles([...e.dataTransfer.files], app.view.toWorld(e.clientX - app.view.left, e.clientY - app.view.top)).catch((x) => app.cmd.fail(x)); });
-  const leave = () => { if (document.hidden) { app.flush(); app.saveNow(); } else refresh(); }; document.addEventListener('visibilitychange', leave); addEventListener('pagehide', () => { app.flush(); app.saveNow(); });
+  const leave = () => { if (document.hidden) { notfall(); app.flush(); app.saveNow(); } else refresh(); }; document.addEventListener('visibilitychange', leave); addEventListener('pagehide', () => { notfall(); app.flush(); app.saveNow(); });
   if (channel) channel.onmessage = ({ data }) => { if (data.saved === S.doc.id && data.tab !== tab) refresh(); };
   app.updater.addEventListener('state', () => { if (app.updater.state === 'bereit' && !app.asked) { app.asked = true; updateDa(); } });
 
@@ -263,6 +270,7 @@ async function boot() {
   const openLink = () => { const x = location.hash; if (!x.includes('k=')) return; history.replaceState(null, '', location.pathname); links = links.then(async () => { try { const d = await fromLink(x); if (d) await app.importDocs(d); } catch (e) { app.cmd.fail(e); } }); };
   addEventListener('hashchange', openLink); openLink();
   try { const st = await storage(), id = app.prefs.lastDoc, d = id && !q.has('neu') && (await load(id)); if (d) show(d); else greet = !(await st.list()).length && !link; } catch (e) { app.cmd.fail(e); }
+  try { const d = await gerettet(); if (d) { if (!q.has('neu') && !link) show(d); else { const leer = S.doc; show(d); S.dirty = true; await app.saveNow(); show(leer); } S.dirty = true; greet = false; await app.saveNow(); } } catch (e) { app.cmd.fail(e); }
   if (q.has('neu')) S.doc.name = 'Gekrakel ' + new Date().toLocaleDateString('de', { day: 'numeric', month: 'long' });
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   los(); await links;

@@ -1,13 +1,13 @@
-// Acryl auf der Grafikeinheit: dieselbe Rückverfolgung wie in acryl.js, aber in voller Geräteauflösung und geglättet.
-// Zeigt den Guss, solange ein Handgriff läuft und bis das genaue Bild fertig ist. Ohne WebGL 2 rechnet acryl.js selbst.
-const STUECK = 24; // Handgriffe je Durchgang
+// Acryl auf der Grafikeinheit: dieselbe Rückverfolgung wie in acryl.js, für jeden Bildpunkt direkt aus den Handgriffen.
+// Kanten sind dadurch in jeder Vergrößerung scharf und geglättet. Ohne WebGL 2 rechnet acryl.js selbst.
+const KACHEL = 1024, GANZ = 4e5; // Kacheln halten den Speicher klein. GANZ: Bildpunkte für die Übersicht über den ganzen Guss
 const KOPF = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;`;
 const ECKEN = `${KOPF}
 void main() { gl_Position = vec4(vec2((gl_VertexID & 1) * 4 - 1, (gl_VertexID & 2) * 2 - 1), 0., 1.); }`;
-// b: Ecke und Bildpunkte je Einheit, o/f: Handgriffe und Farben, rückwärts sortiert
+// b: Ecke und Bildpunkte je Einheit, o/f: Handgriffe und Farben, der letzte zuerst
 const SPUR = `
-uniform vec3 b; uniform int n; uniform vec3 o[${STUECK * 2}]; uniform vec3 f[${STUECK}];
+uniform vec3 b; uniform int n; uniform vec3 o[STUECK * 2]; uniform vec3 f[STUECK];
 /** -1: davor schon da, -2: Loch, sonst Nummer des Kleckses */
 int zurueck(inout vec2 p) {
   for (int i = 0; i < n; i++) {
@@ -20,114 +20,164 @@ int zurueck(inout vec2 p) {
   }
   return -1;
 }`;
-const PROBEN = 'const vec2 J[4] = vec2[4](vec2(.375, .125), vec2(.875, .375), vec2(.125, .625), vec2(.625, .875));';
 const TEILE = {
-  // Aus dem Zwischenstand verzerrt, vier Proben je Bildpunkt
-  zug: `${KOPF}${SPUR}
-uniform sampler2D S; uniform vec4 s; uniform float h; out vec4 aus; ${PROBEN}
-void main() { vec4 c = vec4(0.); for (int j = 0; j < 4; j++) { vec2 g = floor(gl_FragCoord.xy) + J[j], p = b.xy + g / b.z; int i = zurueck(p);
-  if (i >= 0) c += vec4(f[i], 1.); else if (i == -1 && s.z > 0.) { vec2 u = (p - s.xy) * s.z / vec2(textureSize(S, 0)); if (u.x > 0. && u.y > 0. && u.x < 1. && u.y < 1.) c += textureLod(S, u, 0.); } }
-  aus = c / 4.; }`,
-  // Genau: Orte statt Farben weiterreichen, z = 0 unterwegs, 1 angekommen
+  // Orte weiterreichen. z: 0 unterwegs, < 0 leer, > 0 Farbe als Zahl. t: Ecke der Kachel, j: Lage der Probe, E: nur an Kanten
   ort: `${KOPF}${SPUR}
-uniform sampler2D S; uniform vec2 j; uniform bool erst; layout(location = 0) out vec4 ort; layout(location = 1) out vec4 aus;
-void main() { vec4 v = erst ? vec4(b.xy + (floor(gl_FragCoord.xy) + j) / b.z, 0., 0.) : texelFetch(S, ivec2(gl_FragCoord.xy), 0); aus = vec4(0.); if (v.z > 0.) { ort = v; return; }
-  vec2 p = v.xy; int i = zurueck(p); if (i >= 0) aus = vec4(f[i], 1.) * .25; ort = vec4(p, i == -1 ? 0. : 1., 0.); }`,
-  // Enge Spalte zulaufen lassen wie freiraum() in acryl.js: erst Platz für einen Papierkreis suchen, dann von dort aus weiten
+uniform sampler2D S, E; uniform vec2 j, t; uniform bool erst, nur; out vec4 ort;
+void main() { vec4 v; if (erst) { vec2 g = floor(gl_FragCoord.xy) + t; if (nur && texelFetch(E, ivec2(g), 0).r < .5) { ort = vec4(0., 0., -1., 0.); return; } v = vec4(b.xy + (g + j) / b.z, 0., 0.); } else v = texelFetch(S, ivec2(gl_FragCoord.xy), 0);
+  if (v.z != 0.) { ort = v; return; } vec2 p = v.xy; int i = zurueck(p); if (i >= 0) { vec3 c = floor(f[i] * 255. + .5); v.z = 1. + c.r + c.g * 256. + c.b * 65536.; } else if (i == -2) v.z = -1.; ort = vec4(p, v.z, 0.); }`,
+  summe: `${KOPF}
+uniform sampler2D S; uniform vec2 t; uniform float g; out vec4 aus;
+void main() { float z = texelFetch(S, ivec2(gl_FragCoord.xy - t), 0).z - 1.; if (z < 0.) { aus = vec4(0.); return; } float l = floor(z / 65536.), m = floor((z - l * 65536.) / 256.); aus = vec4(vec3(z - l * 65536. - m * 256., m, l) / 255., 1.) * g; }`,
+  // Kanten finden, auch haarfeine Schlieren, die nur alle paar Bildpunkte getroffen werden. Alles andere ist schon fertig
+  kante: `${KOPF}
+uniform sampler2D S; layout(location = 0) out vec4 aus; layout(location = 1) out vec4 k;
+void main() { ivec2 p = ivec2(gl_FragCoord.xy), g = textureSize(S, 0) - 1; vec4 c = texelFetch(S, p, 0); float e = 0.; for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) { vec4 d = abs(texelFetch(S, clamp(p + ivec2(x, y), ivec2(0), g), 0) - c); e = max(e, max(max(d.r, d.g), max(d.b, d.a))); } bool an = e > .004; aus = an ? vec4(0.) : c; k = vec4(an ? 1. : 0.); }`,
+  // Aus dem Zwischenstand S verzerrt, außerhalb davon aus der Übersicht U. Er wird scharf (Catmull-Rom) und nur einmal gelesen
+  zug: `${KOPF}${SPUR}
+uniform sampler2D S, U; uniform vec4 s, u; out vec4 aus; const vec2 J[4] = vec2[4](vec2(.375, .125), vec2(.875, .375), vec2(.125, .625), vec2(.625, .875));
+bool drin(vec2 v) { return v.x > 0. && v.y > 0. && v.x < 1. && v.y < 1.; }
+vec4 lies(vec2 p) {
+  vec2 g = vec2(textureSize(S, 0)), q = (p - s.xy) * s.z; if (s.z > 0. && drin(q / g)) {
+    vec2 c = floor(q - .5) + .5, t = q - c, a = t * (-.5 + t * (1. - .5 * t)), d = t * t * (-.5 + .5 * t), m = 1. - a - d, h = c + t * (.5 + t * (2. - 1.5 * t)) / m; vec2 A = (c - 1.) / g, M = h / g, D = (c + 2.) / g;
+    vec4 r = textureLod(S, M, 0.) * m.x * m.y + textureLod(S, vec2(A.x, M.y), 0.) * a.x * m.y + textureLod(S, vec2(D.x, M.y), 0.) * d.x * m.y + textureLod(S, vec2(M.x, A.y), 0.) * m.x * a.y + textureLod(S, vec2(M.x, D.y), 0.) * m.x * d.y; r /= 1. - (a.x + d.x) * (a.y + d.y); r.a = clamp(r.a, 0., 1.); return vec4(clamp(r.rgb, 0., r.a), r.a); }
+  vec2 v = (p - u.xy) * u.z / vec2(textureSize(U, 0)); return u.z > 0. && drin(v) ? textureLod(U, v, 0.) : vec4(0.); }
+void main() { vec2 g = floor(gl_FragCoord.xy), p = b.xy + (g + .5) / b.z; int m = zurueck(p); vec4 c = vec4(0.), e = m == -1 ? lies(p) : vec4(0.);
+  for (int j = 0; j < 4; j++) { vec2 q = b.xy + (g + J[j]) / b.z; int i = zurueck(q); if (i >= 0) c += vec4(f[i], 1.); else if (i == -1) c += m == -1 ? e : lies(q); } aus = c / 4.; }`,
+  // Enge Spalte zulaufen lassen wie freiraum() in acryl.js: erst Platz für einen Papierkreis suchen, dann den Abstand dorthin.
+  // Der Abstand ändert sich überall gleich schnell, deshalb endet auch ein flach zulaufender Spalt mit scharfem Rand
   platz: `${KOPF}
-uniform sampler2D S; uniform float R; uniform bool um; uniform vec2 gr; out vec4 aus;
-void main() { float m = 0.; int q = int(ceil(R));
-  for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { vec2 d = vec2(x, y); float w = clamp(R + .5 - length(d), 0., 1.); if (w <= 0.) continue;
-    vec2 v = (gl_FragCoord.xy + d) / gr; bool aussen = v.x < 0. || v.y < 0. || v.x > 1. || v.y > 1.; vec4 c = textureLod(S, v, 0.); m = max(m, w * (um ? (aussen ? 1. : c.r) : (aussen ? 0. : c.a))); }
-  aus = vec4(um ? m : 1. - m); }`,
+uniform sampler2D S; uniform float R; uniform vec2 gr; out vec4 aus;
+void main() { float m = 0.; int q = int(ceil(R)); for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { vec2 d = vec2(x, y); float w = clamp(R + .5 - length(d), 0., 1.); if (w <= 0.) continue;
+    vec2 v = (gl_FragCoord.xy + d) / gr; if (v.x >= 0. && v.y >= 0. && v.x <= 1. && v.y <= 1.) m = max(m, w * textureLod(S, v, 0.).a); } aus = vec4(1. - m); }`,
+  abstand: `${KOPF}
+uniform sampler2D S; uniform float R; uniform vec2 gr; out vec4 aus;
+void main() { float m = 12.; int q = int(ceil(R + 2.)); for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { vec2 d = vec2(x, y), v = (gl_FragCoord.xy + d) / gr; bool aussen = v.x < 0. || v.y < 0. || v.x > 1. || v.y > 1.; m = min(m, length(d) + (aussen ? 0. : (R + 4.) * (1. - textureLod(S, v, 0.).r))); } aus = vec4(m / 12.); }`,
   zu: `${KOPF}
-uniform sampler2D S, P; uniform float R; out vec4 aus;
-void main() { vec2 t = 1. / vec2(textureSize(S, 0)), u = gl_FragCoord.xy * t; vec4 c = textureLod(S, u, 0.); float z = smoothstep(.35, .75, 1. - textureLod(P, u, 0.).r);
-  if (z > 0. && c.a < .999) { vec4 m = c * 4.; for (int k = 1; k <= 6; k++) { float r = R * 1.3 * float(k) / 6.; for (int i = 0; i < 12; i++) { float w = (float(i) + .5 * float(k & 1)) * .5235988; m += textureLod(S, u + r * vec2(cos(w), sin(w)) * t, 0.) / pow(max(r, 1.), 3.); } } if (m.a > .001) c += (1. - c.a) * z * vec4(m.rgb / m.a, 1.); }
+uniform sampler2D S, P; uniform float R, A, g; out vec4 aus;
+void main() { vec2 t = 1. / vec2(textureSize(S, 0)), u = gl_FragCoord.xy * t; vec4 c = texelFetch(S, ivec2(gl_FragCoord.xy), 0); vec2 e = 1. / vec2(textureSize(P, 0)); float D = 0.; for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) D += textureLod(P, u + vec2(x, y) * e * .8, 0.).r * float((3 - abs(x)) * (3 - abs(y))) / 81.;
+  float z = clamp((D * 12. - A) * g + .5, 0., 1.);
+  if (z > 0. && c.a < .999) { vec4 m = c * 4.; for (int k = 1; k <= 8; k++) { float r = R * 1.3 * float(k) / 8.; for (int i = 0; i < 16; i++) { float w = (float(i) + .5 * float(k & 1)) * .3926991; m += textureLod(S, u + r * vec2(cos(w), sin(w)) * t, 0.) / pow(max(r, 1.), 6.); } } if (m.a > 1e-5) c += (1. - c.a) * z * vec4(m.rgb / m.a, 1.); }
   aus = c; }`,
+  weich: `${KOPF}
+uniform sampler2D S; uniform vec2 r; uniform bool um; uniform vec2 gr; out vec4 aus;
+void main() { float m = 0., g = 0.; for (int i = -7; i <= 7; i++) { float w = exp(-float(i * i) / 11.); vec2 v = (gl_FragCoord.xy + float(i) * r) / gr; vec4 c = textureLod(S, v, 0.); m += w * (v.x < 0. || v.y < 0. || v.x > 1. || v.y > 1. ? 0. : um ? c.r : c.a); g += w; } aus = vec4(m / g); }`,
+  // Wulst am Rand: Licht kommt von links oben
   bild: `${KOPF}
-uniform sampler2D S; out vec4 aus; void main() { ivec2 g = textureSize(S, 0); aus = texelFetch(S, ivec2(gl_FragCoord.x, float(g.y) - gl_FragCoord.y), 0); }`,
+uniform sampler2D S, H; uniform float g; out vec4 aus;
+void main() { ivec2 G = textureSize(S, 0); vec2 p = vec2(gl_FragCoord.x, float(G.y) - gl_FragCoord.y); vec4 c = texelFetch(S, ivec2(p), 0); if (g > 0. && c.a > 0.) { vec2 u = p / vec2(G), t = 1. / vec2(textureSize(H, 0)); float l = clamp((textureLod(H, u + t, 0.).r - textureLod(H, u - t, 0.).r) * g, -.3, .3); vec3 v = c.rgb / c.a; c.rgb = (l > 0. ? v + (1. - v) * l : v * (1. + l)) * c.a; } aus = c; }`,
 };
-let G, tempo = 0, pixel = 0; // G null: geht hier nicht. tempo: Bildpunkte mal Handgriffe je Millisekunde, pixel: so viele je Bild laufen flüssig
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), eins = new Uint8Array(4), warte = () => G.g.readPixels(0, 0, 1, 1, G.g.RGBA, G.g.UNSIGNED_BYTE, eins);
+let G, tempo = 0, pixel = 4e6, STUECK = 48; // G null: geht hier nicht. tempo: Bildpunkte mal Handgriffe je Millisekunde, pixel: so viele je Bild laufen flüssig
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), eins = new Uint8Array(4), warte = () => { const { g, eck } = G; g.bindFramebuffer(g.FRAMEBUFFER, G.fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, eck.t, 0); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT1, g.TEXTURE_2D, null, 0); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, eins); };
+const durch = (it) => { let r; do r = it.next(); while (!r.done); return r.value; };
 function start() {
   if (G !== undefined) return G; G = null;
   try {
     const cv = document.createElement('canvas'), g = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false }); if (!g) return null;
-    const bau = (art, q) => { const s = g.createShader(art); g.shaderSource(s, q); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s) || 'Shader'); return s; }, ecken = bau(g.VERTEX_SHADER, ECKEN), prog = {};
+    STUECK = g.getParameter(g.MAX_FRAGMENT_UNIFORM_VECTORS) >= 176 ? 48 : 24;
+    const bau = (art, q) => { const s = g.createShader(art); g.shaderSource(s, q.replaceAll('STUECK', STUECK)); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s) || 'Shader'); return s; }, ecken = bau(g.VERTEX_SHADER, ECKEN), prog = {};
     for (const [k, q] of Object.entries(TEILE)) { const p = g.createProgram(); g.attachShader(p, ecken); g.attachShader(p, bau(g.FRAGMENT_SHADER, q)); g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(p) || 'Programm'); const u = {}; for (let i = g.getProgramParameter(p, g.ACTIVE_UNIFORMS) - 1; i >= 0; i--) { const { name } = g.getActiveUniform(p, i); u[name.replace('[0]', '')] = g.getUniformLocation(p, name); } prog[k] = { p, u }; }
     cv.addEventListener('webglcontextlost', () => { G = undefined; }); g.bindVertexArray(g.createVertexArray()); g.disable(g.BLEND);
-    G = { cv, g, prog, fb: g.createFramebuffer(), weit: !!g.getExtension('EXT_color_buffer_float'), max: Math.min(4096, g.getParameter(g.MAX_TEXTURE_SIZE)) };
+    G = { cv, g, prog, fb: g.createFramebuffer(), weit: !!g.getExtension('EXT_color_buffer_float'), max: Math.min(4096, g.getParameter(g.MAX_TEXTURE_SIZE)), frisch: null }; G.eck = tafel(1, 1);
     // Wie schnell ist das Gerät? Ein kleiner Probelauf, beim ersten Mal wird noch übersetzt
-    const ops = Array.from({ length: STUECK }, (_, i) => [2, i * 9, i * 7, 200, 0.1]), A = tafel(256, 256), werte = { b: [0, 0, 1], s: [0, 0, 0, 0], ...stueck(ops, 0, STUECK, null, 0, 0) }; let t = 0;
-    for (let i = 0; i < 3; i++) { t = performance.now(); gang('zug', [A], 256, 256, { S: null }, werte); warte(); t = performance.now() - t; } weg(A); tempo = (65536 * STUECK) / Math.max(0.3, t); pixel = clamp((16 * tempo) / STUECK, 1.2e5, 4e6);
+    const ops = Array.from({ length: STUECK }, (_, i) => [2, i * 9, i * 7, 200, 0.1]), n = 384, A = tafel(n, n, null, G.weit), werte = { b: [0, 0, 1], j: [0.5, 0.5], t: [0, 0], erst: true, nur: false, s: [0, 0, 0, 0], u: [0, 0, 0, 0], ...stueck(ops, 0, STUECK, null, 0, 0) }; let t = 0;
+    for (let i = 0; i < 3; i++) { t = performance.now(); gang(G.weit ? 'ort' : 'zug', [A], n, n, {}, werte); warte(); t = performance.now() - t; } weg(A); tempo = (n * n * STUECK) / Math.max(0.2, t); pixel = clamp(tempo, 1.2e5, 4e6);
   } catch (e) { G = null; console.warn('Acryl ohne Grafikeinheit:', e.message); }
   return G;
 }
 export const kannGL = () => !!start() && !G.g.isContextLost();
-/** Größte Auflösung, die ein Ausschnitt mit w × h Einheiten bekommt */
-export const feinGL = (w, h, k) => Math.min(k, (start()?.max || 1) / Math.max(w, h) * 0.99, Math.sqrt((start() ? pixel : 1) / (w * h)));
+/** Kann die Grafikeinheit den Ausschnitt genau rechnen (Speicher, Rechengenauigkeit)? Dann die geschätzte Dauer in ms, sonst Infinity */
+export function dauerGL(b, k, n) {
+  if (!kannGL() || !G.weit) return Infinity; const [w, h] = masse(b, k); if (w > G.max || h > G.max || w * h > 6e6 || Math.max(1000, ...b.map(Math.abs)) * k * 6e-8 * Math.sqrt(n + 1) > 0.15) return Infinity;
+  return (w * h * (n * 1.6 + 40)) / tempo;
+}
 function tafel(w, h, daten, weit = false) {
-  const { g } = G, t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); const F = weit ? g.NEAREST : g.LINEAR; for (const [k, v] of [[g.TEXTURE_MIN_FILTER, F], [g.TEXTURE_MAG_FILTER, F], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v);
+  const { g } = G, t = g.createTexture(); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, t); const F = weit ? g.NEAREST : g.LINEAR; for (const [k, v] of [[g.TEXTURE_MIN_FILTER, F], [g.TEXTURE_MAG_FILTER, F], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v);
   if (daten) { g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, g.RGBA, g.UNSIGNED_BYTE, daten); } else g.texStorage2D(g.TEXTURE_2D, 1, weit ? g.RGBA32F : g.RGBA8, w, h); return { t, w, h };
 }
-const weg = (...l) => { for (const t of l) if (t) G.g.deleteTexture(t.t); };
-/** Ein Durchgang: Programm, Ziele (null = Bild), Tafeln, Werte */
-function gang(name, ziele, w, h, tafeln, werte) {
+const weg = (...l) => { if (G) for (const t of l) if (t) G.g.deleteTexture(t.t); };
+/** Ein Durchgang: Programm, Ziele (null = Bild), Größe, Tafeln, Werte. x, y: Ecke im Ziel, dazu: aufsummieren statt ersetzen */
+function gang(name, ziele, w, h, tafeln, werte, x = 0, y = 0, dazu = false) {
   const { g, prog, fb } = G, { p, u } = prog[name]; g.useProgram(p); g.bindFramebuffer(g.FRAMEBUFFER, ziele ? fb : null);
   if (ziele) { for (let i = 0; i < 2; i++) g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + i, g.TEXTURE_2D, ziele[i]?.t || null, 0); g.drawBuffers(ziele.map((_, i) => g.COLOR_ATTACHMENT0 + i)); }
-  g.viewport(0, 0, w, h); Object.entries(tafeln).forEach(([k, t], i) => { g.activeTexture(g.TEXTURE0 + i); g.bindTexture(g.TEXTURE_2D, t?.t || null); if (u[k]) g.uniform1i(u[k], i); }); g.activeTexture(g.TEXTURE0);
+  g.viewport(x, y, w, h); let i = 0; for (const k of ['S', 'E', 'U', 'P', 'H']) { if (!u[k]) continue; g.activeTexture(g.TEXTURE0 + i); g.bindTexture(g.TEXTURE_2D, (tafeln[k] || G.eck).t); g.uniform1i(u[k], i++); } g.activeTexture(g.TEXTURE0);
   for (const [k, v] of Object.entries(werte)) { if (!u[k]) continue; if (k === 'n' || typeof v === 'boolean') g.uniform1i(u[k], +v); else if (k === 'o' || k === 'f') g.uniform3fv(u[k], v); else if (typeof v === 'number') g.uniform1f(u[k], v); else g[`uniform${v.length}f`](u[k], ...v); }
-  g.drawArrays(g.TRIANGLES, 0, 3);
+  if (dazu) { g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE); } g.drawArrays(g.TRIANGLES, 0, 3); if (dazu) g.disable(g.BLEND);
 }
-/** Handgriffe ab … bis als Zahlen für die Grafikeinheit, der letzte zuerst. mx, my: neue Mitte, damit die Zahlen klein bleiben */
+/** Handgriffe ab … bis als Zahlen, der letzte zuerst. mx, my: neue Mitte, damit die Zahlen klein bleiben */
 function stueck(ops, ab, bis, farbe, mx, my) {
   const o = new Float32Array(STUECK * 6), f = new Float32Array(STUECK * 3); let i = 0;
   for (let e = bis - 1; e >= ab; e--, i++) { const p = ops[e], q = i * 6; if (p[0] === 3) o.set([3, p[3] - mx, p[4] - my, p[1], p[2], p[5]], q); else o.set([p[0], p[1] - mx, p[2] - my, p[3], p[0] === 1 || p[0] === 2 ? p[4] : 0, p[5] || 0], q); if (p[0] === 0) f.set(farbe(p[4]), i * 3); }
   return { n: i, o, f };
 }
 /** Lässt enge Spalte in A zulaufen und legt das Ergebnis nach ziel */
-function schliesse(A, ziel, w, h, k, spalt) {
-  const { g } = G, kb = Math.min(k, 3 / spalt), R = Math.max(1.5, spalt * kb), W = Math.max(1, Math.round((w * kb) / k)), H = Math.max(1, Math.round((h * kb) / k)), p = tafel(W, H), q = tafel(W, H);
-  gang('platz', [p], W, H, { S: A }, { R, um: false, gr: [W, H] }); gang('platz', [q], W, H, { S: p }, { R: R + 1, um: true, gr: [W, H] }); gang('zu', [ziel], w, h, { S: A, P: q }, { R: (R * k) / kb }); weg(p, q); g.bindTexture(g.TEXTURE_2D, null);
+function schliesse(A, ziel, w, h, k, spalt, fein = 3) {
+  const kb = Math.min(k, fein / spalt), R = Math.max(1.5, spalt * kb), W = Math.max(1, Math.round((w * kb) / k)), H = Math.max(1, Math.round((h * kb) / k)), p = tafel(W, H), q = tafel(W, H);
+  gang('platz', [p], W, H, { S: A }, { R, gr: [W, H] }); gang('abstand', [q], W, H, { S: p }, { R, gr: [W, H] }); gang('zu', [ziel], w, h, { S: A, P: q }, { R: (R * k) / kb, A: R + 1.4, g: Math.max(1, k / kb) }); weg(p, q);
 }
-function zeige(t, c = document.createElement('canvas')) {
-  const { cv } = G; if (cv.width < t.w || cv.height < t.h) { cv.width = Math.max(cv.width, t.w); cv.height = Math.max(cv.height, t.h); } if (c.width !== t.w || c.height !== t.h) { c.width = t.w; c.height = t.h; }
-  gang('bild', null, t.w, t.h, { S: t }, {}); warte(); const x = c.getContext('2d'); x.globalCompositeOperation = 'copy'; x.drawImage(cv, 0, cv.height - t.h, t.w, t.h, 0, 0, t.w, t.h); x.globalCompositeOperation = 'source-over'; return c;
+/** Tafel als Bild, mit Wulst */
+function zeige(t, k, glanz = true, c = document.createElement('canvas')) {
+  const { cv } = G, kb = Math.min(k, 1.3), W = Math.max(1, Math.round((t.w * kb) / k)), H = Math.max(1, Math.round((t.h * kb) / k)); let p = null, q = null; if (glanz) { p = tafel(W, H); q = tafel(W, H); gang('weich', [p], W, H, { S: t }, { r: [1, 0], um: false, gr: [W, H] }); gang('weich', [q], W, H, { S: p }, { r: [0, 1], um: true, gr: [W, H] }); }
+  if (cv.width < t.w || cv.height < t.h) { cv.width = Math.max(cv.width, t.w); cv.height = Math.max(cv.height, t.h); } if (c.width !== t.w || c.height !== t.h) { c.width = t.w; c.height = t.h; }
+  gang('bild', null, t.w, t.h, { S: t, H: q }, { g: glanz ? kb * 0.7 : 0 }); const x = c.getContext('2d'); x.globalCompositeOperation = 'copy'; x.drawImage(cv, 0, cv.height - t.h, t.w, t.h, 0, 0, t.w, t.h); x.globalCompositeOperation = 'source-over'; weg(p, q); return c;
 }
-const masse = (b, k) => [Math.max(1, Math.ceil((b[2] - b[0]) * k)), Math.max(1, Math.ceil((b[3] - b[1]) * k))];
+const masse = (b, k) => [Math.max(1, Math.ceil((b[2] - b[0]) * k - 1e-6)), Math.max(1, Math.ceil((b[3] - b[1]) * k - 1e-6))];
+const PROBEN = Array.from({ length: 8 }, (_, e) => [(e + 0.5) / 8, (((e * 3) & 7) + 0.5) / 8]);
+/** Rechnet die ersten n Handgriffe im Ausschnitt b genau, in Happen. Ergebnis: Tafel ohne Wulst, null nach einem Verlust der Grafikeinheit */
+function* tafelAus(ops, n, b, k, farbe, spalt, takt = false) {
+  const da = G, [w, h] = masse(b, k), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, kw = Math.min(w, KACHEL), kh = Math.min(h, KACHEL), teile = [], alle = [], neu = (...a) => { const t = tafel(...a); alle.push(t); return t; };
+  for (let e = n; e > 0 || !teile.length; e -= STUECK) teile.push(stueck(ops, Math.max(0, e - STUECK), Math.max(0, e), farbe, mx, my));
+  try {
+    let P = neu(kw, kh, null, true), Q = neu(kw, kh, null, true); const C = neu(w, h), A = neu(w, h), E = neu(w, h), Z = neu(w, h);
+    const lauf = function* (ziel, j, nur, g) {
+      for (let y = 0; y < h; y += kh) for (let x = 0; x < w; x += kw) {
+        for (let i = 0; i < teile.length; i++) { gang('ort', [Q], kw, kh, { S: P, E }, { b: [b[0] - mx, b[1] - my, k], j, t: [x, y], erst: !i, nur, ...teile[i] }); [P, Q] = [Q, P]; if (takt) { warte(); yield; if (G !== da) return; } }
+        gang('summe', [ziel], Math.min(kw, w - x), Math.min(kh, h - y), { S: P }, { t: [x, y], g }, x, y, nur);
+      }
+    };
+    yield* lauf(C, [0.5, 0.5], false, 1); if (G !== da) return null; gang('kante', [A, E], w, h, { S: C }, {}); for (const j of PROBEN) { yield* lauf(A, j, true, 1 / 8); if (G !== da) return null; }
+    schliesse(A, Z, w, h, k, spalt, 5); alle.splice(alle.indexOf(Z), 1); return { ...Z, x: b[0], y: b[1], k, b };
+  } finally { if (G === da) weg(...alle); }
+}
+/** Fertiges Bild eines Gusses im Ausschnitt b, in Happen. Die Tafel dazu bleibt liegen, damit der nächste Handgriff sofort weitergeht */
+export function* genauGL(ops, b, k, farbe, spalt, takt) {
+  const da = G, t = yield* tafelAus(ops, ops.length, b, k, farbe, spalt, takt); if (!t || G !== da) return null; const cv = zeige(t, k); weg(G.frisch); G.frisch = { ...t, ops }; return { cv, x: b[0], y: b[1], k, b };
+}
 
-/** Laufender Handgriff: hält den Zwischenstand auf der Grafikeinheit */
+const enthaelt = (a, b, t = 1e-6) => a[0] <= b[0] + t && a[1] <= b[1] + t && a[2] >= b[2] - t && a[3] >= b[3] - t;
+/** Laufender Handgriff */
 export class Zug {
-  /** bild: { cv, x, y, k } oder null, farbe: Hexwert -> [r, g, b] 0–1 */
-  constructor(bild, farbe, spalt) { this.G = G; this.farbe = farbe; this.spalt = spalt; this.S = bild && { ...tafel(bild.cv.width, bild.cv.height, bild.cv), x: bild.x, y: bild.y, k: bild.k }; }
+  /** ops, fest: Handgriffe des vorhandenen Gusses, vorlage(b, k): Bild davon, falls er sich nicht schnell genug rechnen lässt */
+  constructor(farbe, spalt, fest, alt, vorlage) { Object.assign(this, { da: G, farbe, spalt, fest, alt, vorlage, S: null, U: null, ab: 0, glanz: true }); }
   /** Nach einem Verlust der Grafikeinheit sind die Tafeln weg */
-  get gilt() { return this.G === G; }
-  #rechne(ops, ab, bis, b, k) {
-    const [w, h] = masse(b, k), S = this.S, A = tafel(w, h), Z = tafel(w, h), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2;
-    gang('zug', [A], w, h, { S }, { b: [b[0] - mx, b[1] - my, k], s: S ? [S.x - mx, S.y - my, S.k, 0] : [0, 0, 0, 0], ...stueck(ops, ab, bis, this.farbe, mx, my) }); schliesse(A, Z, w, h, k, this.spalt); weg(A); return { ...Z, x: b[0], y: b[1], k };
+  get gilt() { return this.da === G; }
+  #zieh(ops, ab, bis, b, k) {
+    const [w, h] = masse(b, k), { S, U } = this, A = tafel(w, h), Z = tafel(w, h), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, lage = (t) => (t ? [t.x - mx, t.y - my, t.k, 0] : [0, 0, 0, 0]);
+    gang('zug', [A], w, h, { S, U }, { b: [b[0] - mx, b[1] - my, k], s: lage(S), u: lage(U), ...stueck(ops, ab, bis, this.farbe, mx, my) }); schliesse(A, Z, w, h, k, this.spalt); weg(A); return { ...Z, x: b[0], y: b[1], k, b };
   }
-  /** Schreibt die Handgriffe ab … bis im Zwischenstand fest. rand(i): Ausschnitt nach i Handgriffen */
-  fest(ops, ab, bis, rand, k) { while (ab < bis) { const e = Math.min(bis, ab + STUECK), n = this.#rechne(ops, ab, e, rand(e), k); weg(this.S); this.S = n; ab = e; } }
-  bild(ops, ab, b, k) { const zeit = performance.now(), t = this.#rechne(ops, ab, ops.length, b, k), cv = (this.cv = zeige(t, this.cv)); weg(t); pixel = clamp(pixel * clamp(16 / Math.max(1, performance.now() - zeit), 0.7, 1.15), 1.2e5, 4e6); return { cv, x: b[0], y: b[1], k }; }
-  ende() { if (this.gilt && G) weg(this.S); this.S = null; }
+  #genau(ops, n, b, k) { return durch(tafelAus(ops, n, b, k, this.farbe, this.spalt)); }
+  /** Neuer Zwischenstand nach bis Handgriffen, möglichst genau gerechnet statt aus dem vorigen verzerrt */
+  #stand(ops, bis, b, K, k, voll, ku) {
+    const F = G.frisch, anfang = !this.S; let S = null, U = null; if (dauerGL(b, K, bis) < (anfang ? 150 : 40) || (F && F.ops === this.alt && F.k > K * 0.99)) k = K; // so scharf wie der Bildschirm
+    if (anfang && F && bis === this.fest && F.ops === this.alt && F.k > k * 0.99 && enthaelt(F.b, b)) { S = F; G.frisch = null; } else if (dauerGL(b, k, bis) < (anfang ? 150 : 40)) S = this.#genau(ops, bis, b, k);
+    if (dauerGL(voll, ku, bis) < (anfang ? 150 : 40)) U = this.#genau(ops, bis, voll, ku);
+    if (S && U) { weg(this.S, this.U); this.S = S; this.U = U; this.ab = bis; return; } weg(S, U);
+    if (anfang) { this.ab = this.fest; if (this.fest) { this.glanz = false; const lade = (b, k) => { const e = this.vorlage(b, k); return { ...tafel(e.cv.width, e.cv.height, e.cv), x: b[0], y: b[1], k: e.k, b }; }; const alt = this.vorlage.voll; this.S = lade(alt.enge, alt.k); this.U = lade(alt.b, Math.min(alt.k, Math.sqrt(GANZ / ((alt.b[2] - alt.b[0]) * (alt.b[3] - alt.b[1]))))); } }
+    while (this.ab < bis) { const e = Math.min(bis, this.ab + STUECK), s = this.#zieh(ops, this.ab, e, b, k), u = this.#zieh(ops, this.ab, e, voll, ku); weg(this.S, this.U); this.S = s; this.U = u; this.ab = e; }
+  }
+  /** Bild im Ausschnitt b. voll: Ausschnitt des ganzen Gusses, K: Gerätepixel je Einheit */
+  bild(ops, b, voll, K) {
+    const zeit = performance.now(), n = ops.length, vor = Math.max(this.fest, n - 1), w = b[2] - b[0], h = b[3] - b[1], kv = Math.min(K, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(6e6 / (w * h))), schnell = !this.S && dauerGL(b, kv, n) < 20, k = schnell ? kv : Math.min(kv, Math.sqrt(pixel / (w * h))), ku = this.ku(voll, k); let t;
+    if (schnell) t = this.#genau(ops, n, b, k);
+    else { if (!this.S || n - this.ab > STUECK || (n - this.ab > 12 && dauerGL(b, k, vor) < 25)) this.#stand(ops, vor, b, kv, k, voll, ku); t = this.#zieh(ops, this.ab, n, b, k); }
+    this.cv = zeige(t, k, this.glanz, this.cv); weg(t); warte(); if (!schnell && n > this.ab) pixel = clamp(pixel * clamp(28 / Math.max(1, performance.now() - zeit), 0.75, 1.6), 1.2e5, 6e6); return { cv: this.cv, x: b[0], y: b[1], k, b };
+  }
+  ku(voll, k) { const w = voll[2] - voll[0], h = voll[3] - voll[1]; return Math.min(k, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(GANZ / (w * h))); }
+  /** Übersicht über den ganzen Guss, auch außerhalb des Sichtbaren */
+  ganz(ops, voll, K) { const k = this.ku(voll, K); if (n(ops) - this.ab > STUECK) return null; const t = dauerGL(voll, k, ops.length) < 60 || !this.S ? this.#genau(ops, ops.length, voll, k) : this.#zieh(ops, this.ab, ops.length, voll, k), cv = zeige(t, k, this.glanz); weg(t); return { cv, x: voll[0], y: voll[1], k, b: voll }; }
+  ende() { if (this.gilt) weg(this.S, this.U); this.S = this.U = null; }
 }
-/** Ganzer Guss im Ausschnitt b, ohne Umweg über Zwischenbilder. null, wenn es nicht geht oder zu lange dauert */
-export function genauGL(ops, b, k, farbe, spalt, zeit = 250) {
-  if (!kannGL() || !G.weit) return null; const [w, h] = masse(b, k); if (w > G.max || h > G.max || w * h > 5e6 || (w * h * (ops.length + 20)) / tempo > zeit || Math.max(Math.abs(b[2] - b[0]), 1) * 1e-6 * k > 0.2) return null;
-  const { g } = G, mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, A = tafel(w, h), Z = tafel(w, h), J = [[0.375, 0.125], [0.875, 0.375], [0.125, 0.625], [0.625, 0.875]], teile = []; let P = tafel(w, h, null, true), Q = tafel(w, h, null, true);
-  for (let e = ops.length; e > 0; e -= STUECK) teile.push(stueck(ops, Math.max(0, e - STUECK), e, farbe, mx, my));
-  // Farben aufsummieren, Orte überschreiben: Nur das zweite Ziel wird gemischt, deshalb je Durchgang zwei Schritte
-  g.bindFramebuffer(g.FRAMEBUFFER, G.fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, A.t, 0); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT1, g.TEXTURE_2D, null, 0); g.drawBuffers([g.COLOR_ATTACHMENT0]); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT);
-  for (const j of J) teile.forEach((t, i) => {
-    const werte = { b: [b[0] - mx, b[1] - my, k], j, erst: !i, ...t }, { g } = G; if (i < teile.length - 1) gang('ort', [Q], w, h, { S: P }, werte);
-    g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE); gangFarbe(A, w, h, P, werte); g.disable(g.BLEND); [P, Q] = [Q, P];
-  });
-  schliesse(A, Z, w, h, k, spalt); const cv = zeige(Z); weg(A, Z, P, Q); return { cv, x: b[0], y: b[1], k };
-}
-function gangFarbe(A, w, h, P, werte) {
-  const { g, prog, fb } = G, { p, u } = prog.ort; g.useProgram(p); g.bindFramebuffer(g.FRAMEBUFFER, fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, null, 0); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT1, g.TEXTURE_2D, A.t, 0); g.drawBuffers([g.NONE, g.COLOR_ATTACHMENT1]);
-  g.viewport(0, 0, w, h); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, P.t); g.uniform1i(u.S, 0); g.uniform3f(u.b, ...werte.b); g.uniform2f(u.j, ...werte.j); g.uniform1i(u.erst, +werte.erst); g.uniform1i(u.n, werte.n); g.uniform3fv(u.o, werte.o); g.uniform3fv(u.f, werte.f); g.drawArrays(g.TRIANGLES, 0, 3);
-}
-/** Nur für Tests: Grafikeinheit abschalten oder wieder erlauben */
+const n = (l) => l.length;
+/** Nur für Tests: Grafikeinheit abschalten oder wieder erlauben, Tempo vorgeben */
 export const ohneGL = (aus) => { G = aus ? null : undefined; };
+export const tempoGL = (t, p) => { start(); if (t) tempo = t; if (p) pixel = p; return [tempo, pixel]; };

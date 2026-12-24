@@ -155,6 +155,11 @@ test('Texte setzen, ändern und leeren; Einstellungen', () => start(async ({ pag
   await page.mouse.dblclick(615, 400); await feld.fill('  '); await knopf('Übernehmen').click(); await page.waitForFunction(() => texte().length === 0); await app(() => window.krakelo.run('undo')); assert.deepEqual(await app(() => texte()), ['neu']);
   await app(() => window.krakelo.run('einstellungen')); await page.waitForSelector('dialog[open]'); await page.getByLabel('Aussehen').selectOption({ label: 'Dunkel' }); await app(() => window.krakelo.saveNow()); await neuLaden(page); assert.equal(await app(() => window.krakelo.prefs.theme), 'dark'); assert.deepEqual(errors, []);
 }));
+test('Sofort nach dem Zeichnen neu geladen geht nichts verloren, und es entstehen keine Kopien', () => start(async ({ page, app, draw, errors }) => {
+  const stand = () => app(async () => { const { storage } = await import('/js/storage.js'); return [window.krakelo.store.doc.id, window.krakelo.store.layer.items.length, (await (await storage()).list()).length]; }); let id;
+  for (let i = 1; i <= 6; i++) { await draw((t) => [300 + 400 * t, 200 + 50 * i]); id ??= (await stand())[0]; await neuLaden(page); assert.deepEqual(await stand(), [id, i, 1], `Strich ${i}`); }
+  assert.equal(await app(() => localStorage.getItem('krakelo.notfall')), null, 'aufgeräumt'); assert.deepEqual(errors, []);
+}));
 test('Fehlerbericht: Aufzeichnung dabei, keine Zeichnungsinhalte ohne Zustimmung', () => start(async ({ page, app, draw, knopf, errors }) => {
   await app(() => { T('GEHEIM'); window.krakelo.renameDoc('STRENGVERTRAULICH'); }); for (let i = 0; i < 4; i++) { await draw((t) => [300 + 400 * t, 300 + 60 * i + 40 * Math.sin(9 * t)]); await page.waitForTimeout(400); }
   const dateien = async (tun) => { const l = [], f = (d) => l.push(d); page.on('download', f); await tun(); await page.waitForTimeout(1500); page.off('download', f); return Promise.all(l.map(async (d) => ({ name: d.suggestedFilename(), buf: await readFile(await d.path()) }))); };

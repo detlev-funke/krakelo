@@ -34,6 +34,8 @@ describe('Acryl', { concurrency: 3 }, () => {
       const innen = [-30, -185, 280, 125];
       for (const z of [0.25, 0.5, 1, 2.5, 6]) { const [x, y] = z > 2 ? [230, -20] : [125, -30], w = 900, h = 700, c = Object.assign(document.createElement('canvas'), { width: w, height: h }); A.zeichneAcryl(c.getContext('2d'), { ...el, ops: ops.slice() }, [z, 0, 0, z, w / 2 - x * z, h / 2 - y * z], { w, h }, 1); out['Zoom ' + z] = licht(c, x - w / 2 / z, y - h / 2 / z, z, innen); }
       for (const punkte of [2e4, 6e4, 2e5, 0]) { GL.ohneGL(!!punkte); const h = new A.Handgriff({ ...el, ops: ops.slice(0, 10) }, window.krakelo.prefs.acryl, el.m); for (const o of ops.slice(10)) { h.ops.push(o); h.punkte = punkte; h.live('x', 2); } out['Vorschau ' + (punkte || 'Grafikeinheit')] = licht(h.bild.cv, h.bild.x, h.bild.y, h.bild.k, innen); }
+      // Wo ein Spalt endet, liegt kein Schleier: Halbgedecktes ist überall nur ein, zwei Bildpunkte breit
+      GL.ohneGL(false); GL.kannGL(); const it = GL.genauGL(ops, A.acrylBox({ ops }), 3, (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255), 3); let e; do e = it.next(); while (!e.done); { const { cv } = e.value, W = cv.width, H = cv.height, d = cv.getContext('2d').getImageData(0, 0, W, H).data, halb = (x, y) => { const a = d[(y * W + x) * 4 + 3]; return a > 12 && a < 243; }; let n = 0; for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (halb(x, y) && halb(x - 1, y) && halb(x + 1, y) && halb(x, y - 1) && halb(x, y + 1) && halb(x - 1, y - 1) && halb(x + 1, y + 1) && halb(x + 1, y - 1) && halb(x - 1, y + 1)) n++; out.Schleier = n; }
       const w = A.acrylBild({ ...el, ops: [[0, -60, 0, 40, '#d23c32'], [0, 60, 0, 40, '#2746b8']] }), im = new Image(); im.src = w.href; await im.decode(); const c = Object.assign(document.createElement('canvas'), { width: im.width, height: im.height }); c.getContext('2d').drawImage(im, 0, 0); return { ...out, weit: licht(c, w.x, w.y, c.width / w.w, [-8, -5, 8, 5]) };
     }, VIER);
     const { weit, ...eng } = r; assert.deepEqual(Object.entries(eng).filter(([, n]) => n), [], 'Papier zwischen den Farben'); assert.ok(weit > 100, 'getrennte Kleckse bleiben getrennt');
@@ -52,9 +54,35 @@ describe('Acryl', { concurrency: 3 }, () => {
       const ops = [...zwei]; for (let i = 0; i < 40; i++) ops.push([1, -80 + i * 4, 5, 4, 1, 14]); ops.push([2, 20, 10, 40, 2.5], [3, 5, 40, 0, 0, 100], [4, -40, 20, 12], [0, 50, 20, 25, '#f7e017']); for (let i = 0; i < 20; i++) ops.push([2, i * 3, -i * 2, 30, 0.2]);
       const farbe = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }, vergleiche = (e) => { const d = e.cv.getContext('2d').getImageData(0, 0, e.cv.width, e.cv.height), el = { ops: ops.slice() }; let falsch = 0, n = 0; for (let y = -130; y < 170; y += 5) for (let x = -130; x < 150; x += 5) { const c = A.acrylFarbe(el, x, y); if ([[6, 0], [-6, 0], [0, 6], [0, -6], [4, 4], [-4, -4], [4, -4], [-4, 4], [2, 0], [0, 2]].some(([a, b]) => A.acrylFarbe(el, x + a, y + b) !== c)) continue; n++; const i = (Math.floor((y - e.y) * e.k) * d.width + Math.floor((x - e.x) * e.k)) * 4, drin = x > e.x && y > e.y && x < e.x + d.width / e.k && y < e.y + d.height / e.k, a = drin ? d.data[i + 3] : 0; if (c ? a < 250 || farbe(c).some((v, j) => Math.abs(v - d.data[i + j]) > 14) : a > 5) falsch++; } return [n > 500, falsch / n < 0.01, falsch]; };
       out.zug = vergleiche(live(ops, null, 1)); out.stufen = vergleiche(live(ops.slice(30), { id: 'a', t: 'a', m: I, mi: 0, ops: ops.slice(0, 30) }, 1));
-      const hex = (c) => farbe(c).map((v) => v / 255), g = GL.genauGL(ops, A.acrylBox({ ops: ops.slice() }), 1, hex, 3, 1e9); out.genau = g ? vergleiche(g) : 'fehlt'; return out;
+      const hex = (c) => farbe(c).map((v) => v / 255), lauf = GL.genauGL(ops, A.acrylBox({ ops: ops.slice() }), 1, hex, 3); let g; do g = lauf.next(); while (!g.done); out.genau = vergleiche(g.value); return out;
     });
     assert.equal(r.gl, true); for (const k of ['fertig 0', 'fertig 0.12', 'cpu', 'grafik']) assert.ok(r[k] < 0.6, `${k}: ${r[k]} harte Zeilen`); for (const k of ['zug', 'stufen', 'genau']) assert.deepEqual(r[k].slice(0, 2), [true, true], `${k}: ${r[k]}`);
+  }));
+
+  it('Ränder bleiben scharf: im fertigen Bild, beim Handgriff und nach vielen Handgriffen', mit(async ({ app }) => {
+    const r = await app(async () => {
+      const R = '#d23c32', B = '#2746b8', I = [1, 0, 0, 1, 0, 0], zwei = [[0, 0, 0, 90, R], [0, 0, 0, 60, B]], out = {};
+      // So viele Bildpunkte breit ist der Übergang von Rot nach Blau in der mittleren Zeile
+      const breit = (cv, x, y, k) => { const d = cv.getContext('2d').getImageData(Math.round((-80 - x) * k), Math.round(-y * k), Math.round(35 * k), 1).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 185 && d[i] > 60) n++; return n; };
+      const el = (ops) => ({ id: 'a', t: 'a', m: I, mi: 0.12, ops: ops.slice() });
+      for (const gl of [true, false]) for (const z of [1, 3]) { GL.ohneGL(!gl); const c = Object.assign(document.createElement('canvas'), { width: 700, height: 500 }), e = el(zwei), env = { w: 700, h: 500, spaet: true }, male = () => A.zeichneAcryl(c.getContext('2d'), e, [z, 0, 0, z, 350.4, 250.3], env, 1); male(); while (A.acrylLaeuft()) await new Promise((o) => setTimeout(o, 20)); c.getContext('2d').clearRect(0, 0, 700, 500); male(); out[`fertig ${gl} ${z}`] = breit(c, -350.4 / z, -250.3 / z, z); }
+      GL.ohneGL(false); for (const [name, tempo] of [['genau', 1e9], ['schnell genug', 2e6]]) {
+        const lang = [...zwei]; for (let i = 0; i < 150; i++) lang.push([1, 60 - i * 0.2, 20, 0.1, 0.05, 8]); GL.tempoGL(tempo, 6e6); const h = new A.Handgriff(el(zwei), window.krakelo.prefs.acryl, I); for (let i = 2; i < lang.length; i++) { h.ops.push(lang[i]); if (i % 10 === 0) { GL.tempoGL(tempo, 6e6); h.live('a', 2); } } GL.tempoGL(tempo, 6e6); h.live('a', 2); out['Handgriff ' + name] = [h.bild.k, breit(h.bild.cv, h.bild.x, h.bild.y, h.bild.k)]; h.ende(); }
+      GL.ohneGL(false); return out;
+    });
+    for (const [k, v] of Object.entries(r)) if (Array.isArray(v)) assert.ok(v[0] === 2 && v[1] <= 3, `${k}: ${v}`); else assert.ok(v <= 2, `${k}: ${v} Bildpunkte`);
+  }));
+
+  it('Farbe fließt außerhalb des Bildschirms weiter und fehlt beim Hinblättern nicht', mit(async ({ page, app, art }) => {
+    for (const gl of [true, false]) {
+      await app((gl) => { GL.ohneGL(!gl); const R = '#d23c32', B = '#2746b8'; S.load({ ...S.doc, layers: [{ ...S.doc.layers[0], items: [{ id: 'a', t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0.12, ops: [[0, 0, 0, 260, R], [0, 300, 0, 160, B], [0, 500, 40, 120, '#f7e017'], [0, -250, 60, 90, B]] }] }] }); window.krakelo.view.setCam({ x: -250, y: 0, z: 1.5 }, false); }, gl); await art({ art: 'kippen' });
+      // Stichproben im ganzen sichtbaren Ausschnitt gegen die Rechnung in acryl.js, abseits der Kanten
+      const falsch = () => app(() => { const V = window.krakelo.view, el = S.layer.items[0]; V.redraw(); V.frame(); const d = V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height), hex = (c) => { const n = parseInt((c || '#ffffff').slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }; let f = 0, n = 0; for (let y = 10; y < V.H - 10; y += 15) for (let x = 10; x < V.W - 10; x += 15) { const [u, v] = V.toWorld(x, y), c = A.acrylFarbe(el, u, v), r = 14 / V.cam.z; if ([[r, 0], [-r, 0], [0, r], [0, -r], [r / 2, r / 2], [-r / 2, r / 2], [r / 2, -r / 2], [-r / 2, -r / 2]].some(([a, b]) => A.acrylFarbe(el, u + a, v + b) !== c)) continue; n++; const i = (Math.round(y * V.dpr) * d.width + Math.round(x * V.dpr)) * 4; if (hex(c).some((q, j) => Math.abs(q - d.data[i + j]) > 40)) f++; } return [n > 200, f]; });
+      await page.mouse.move(500, 300); await page.mouse.down(); await page.mouse.move(450, 380, { steps: 4 }); await page.waitForTimeout(150); await page.mouse.up(); assert.equal(await app(() => S.layer.items[0].ops.length), 5);
+      // Sofort nach dem Loslassen hinblättern, dann das fertige Bild
+      for (const x of [500, 100]) { await app((x) => window.krakelo.view.setCam({ x, y: 0, z: 0.9 }, false), x); assert.deepEqual(await falsch(), [true, 0], `sofort, ${x}, ${gl}`); } await page.waitForFunction(() => !A.acrylLaeuft(), null, { timeout: 30000 }); assert.deepEqual(await falsch(), [true, 0], `fertig, ${gl}`);
+    }
+    await app(() => GL.ohneGL(false));
   }));
 
   it('Abbrechen lässt den Guss unverändert, ohne Farbe gibt es nichts zu ziehen', mit(async ({ page, app, draw, art, halt, fertig, px, items }) => {
@@ -77,7 +105,7 @@ describe('Acryl', { concurrency: 3 }, () => {
     await becher.first().click(); assert.equal(await becher.count(), 3); await page.getByRole('group', { name: 'Farben', exact: true }).getByRole('button', { name: 'Karmin' }).click(); assert.equal(await becher.count(), 4);
     await halt(400, 350, 1500); const farben = await app(() => new Set(S.layer.items[0].ops.map((o) => o[4])).size); assert.ok(farben >= 3, `${farben} Farben`);
     const n = (await items())[0][1]; await page.getByRole('button', { name: 'Zellen aufsteigen lassen' }).click(); assert.ok((await items())[0][1] > n + 20);
-    const undo = await app(() => S.undoStack.length); await page.locator('#panel').getByRole('slider', { name: 'Vermengen' }).fill('80'); assert.equal(await app(() => S.layer.items[0].mi), 0.8); assert.equal(await app(() => S.undoStack.length), undo + 1); await fertig();
+    const undo = await app(() => S.undoStack.length); await page.locator('#panel').getByRole('slider', { name: 'Vermengen' }).fill('80'); assert.ok(Math.abs(await app(() => S.layer.items[0].mi) - 0.824) < 1e-6); assert.equal(await app(() => S.undoStack.length), undo + 1); await fertig();
     await page.locator('#panel').getByRole('radio', { name: 'Rühren' }).click(); assert.equal(await app(() => window.krakelo.prefs.acryl.art), 'ruehren'); await page.reload(); await page.waitForSelector('html[data-bereit]'); assert.equal(await app(() => window.krakelo.prefs.acryl.art), 'ruehren'); assert.equal(await app(() => window.krakelo.store.layer.items[0]?.t), 'a', 'gespeichert');
   }));
 
