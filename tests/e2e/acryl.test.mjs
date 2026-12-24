@@ -24,6 +24,21 @@ describe('Acryl', { concurrency: 3 }, () => {
     await app(() => S.undo()); await app(() => S.undo()); assert.equal((await items())[0][1], n); await app(() => { S.undo(); S.undo(); S.undo(); }); assert.deepEqual(await items(), []); await app(() => S.redo()); assert.deepEqual(await items(), [['a', 1]]);
   }));
 
+  // Aus einem Fehlerbericht: vier Farben nacheinander gegossen, [x, y, r, Farbe]
+  const VIER = [[0, 0, 143, 0], [-32, -26, 138, 1], [19, 10, 76, 1], [47, 30, 50, 1], [68, 38, 51, 1], [91, 40, 53, 1], [116, 43, 51, 1], [138, 45, 48, 1], [160, 42, 75, 1], [193, 32, 57, 1], [310, 138, 79, 2], [280, 120, 47, 2], [265, 105, 50, 2], [250, 87, 48, 2], [234, 72, 30, 2], [224, 62, 47, 2], [210, 46, 46, 2], [194, 32, 58, 2], [172, 18, 56, 2], [148, 8, 64, 2], [122, -6, 55, 2], [100, -17, 59, 2], [14, 189, 54, 3], [34, 174, 46, 3], [53, 166, 48, 3], [70, 152, 53, 3], [88, 136, 69, 3], [111, 114, 72, 3], [134, 92, 92, 3], [166, 65, 51, 3]];
+  it('Zwischen zusammengeschobenen Farben bleibt kein Papier stehen, breite Lücken schon', mit(async ({ app }) => {
+    const r = await app(async (vier) => {
+      const ops = vier.map(([x, y, r, f]) => [0, x, y, r, ['#d23c32', '#c22a86', '#2746b8', '#1488c4'][f]]), el = { id: 'a', t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0, ops }, out = {};
+      // Nicht gedeckte Bildpunkte in einem Rechteck (Welt), das ganz im Guss liegt. x, y: linke obere Bildecke, k: Bildpunkte je Einheit
+      const licht = (c, X, Y, k, [x0, y0, x1, y1]) => { const a = Math.max(0, Math.round((x0 - X) * k)), b = Math.max(0, Math.round((y0 - Y) * k)), d = c.getContext('2d').getImageData(a, b, Math.min(c.width, Math.round((x1 - X) * k)) - a, Math.min(c.height, Math.round((y1 - Y) * k)) - b).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 250) n++; return n; };
+      const innen = [-30, -185, 280, 125];
+      for (const z of [0.25, 0.5, 1, 2.5, 6]) { const [x, y] = z > 2 ? [230, -20] : [125, -30], w = 900, h = 700, c = Object.assign(document.createElement('canvas'), { width: w, height: h }); A.zeichneAcryl(c.getContext('2d'), { ...el, ops: ops.slice() }, [z, 0, 0, z, w / 2 - x * z, h / 2 - y * z], { w, h }, 1); out['Zoom ' + z] = licht(c, x - w / 2 / z, y - h / 2 / z, z, innen); }
+      for (const punkte of [2e4, 6e4, 2e5]) { const h = new A.Handgriff({ ...el, ops: ops.slice(0, 10) }, window.krakelo.prefs.acryl, el.m); for (const o of ops.slice(10)) { h.ops.push(o); h.punkte = punkte; h.live('x', 2); } out['Vorschau ' + punkte] = licht(h.bild.cv, h.bild.x, h.bild.y, h.bild.k, innen); }
+      const w = A.acrylBild({ ...el, ops: [[0, -60, 0, 40, '#d23c32'], [0, 60, 0, 40, '#2746b8']] }), im = new Image(); im.src = w.href; await im.decode(); const c = Object.assign(document.createElement('canvas'), { width: im.width, height: im.height }); c.getContext('2d').drawImage(im, 0, 0); return { ...out, weit: licht(c, w.x, w.y, c.width / w.w, [-8, -5, 8, 5]) };
+    }, VIER);
+    const { weit, ...eng } = r; assert.deepEqual(Object.entries(eng).filter(([, n]) => n), [], 'Papier zwischen den Farben'); assert.ok(weit > 100, 'getrennte Kleckse bleiben getrennt');
+  }));
+
   it('Abbrechen lässt den Guss unverändert, ohne Farbe gibt es nichts zu ziehen', mit(async ({ page, app, draw, art, halt, fertig, px, items }) => {
     await art({ art: 'ziehen' }); await draw((t) => [300 + 100 * t, 300]); assert.deepEqual(await items(), []);
     await halt(450, 350, 500, ROT); await fertig(); const vor = await app(() => JSON.stringify(S.layer.items)); await art({ art: 'ziehen' }); await page.mouse.move(450, 350); await page.mouse.down(); await page.mouse.move(520, 420, { steps: 6 }); assert.equal(await app(() => window.krakelo.view.hidden?.size), 1);

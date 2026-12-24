@@ -71,6 +71,45 @@ const weich = (f, w, h, r, t) => {
     for (let x = 0; x < w; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[clamp(y, 0, h - 1) * w + x]; for (let y = 0; y < h; y++) { f[y * w + x] = s * g; s += t[Math.min(h - 1, y + r + 1) * w + x] - t[Math.max(0, y - r) * w + x]; } }
   }
 };
+// Reine Verdrängung ließe zwischen zwei Farben immer einen haarfeinen Spalt Papier stehen. Echte Farbe zieht die
+// Oberflächenspannung dort zusammen: Papier bleibt nur frei, wo ein Kreis mit diesem Radius hineinpasst.
+const SPALT = 3;
+const scheiben = new Map(), scheibe = (r) => { let s = scheiben.get(r); if (!s) { s = []; for (let y = Math.ceil(-r); y <= r; y++) for (let x = Math.ceil(-r); x <= r; x++) if (x * x + y * y <= r * r) s.push(x, y, x * x + y * y); if (scheiben.size > 40) scheiben.clear(); scheiben.set(r, s); } return s; };
+/** Abstand jedes Bildpunkts zum nächsten Ort, an dem ein Papierkreis mit Radius R frei liegt. farbe: 1, wo Farbe ist, außerhalb ist Papier */
+function freiraum(farbe, w, h, R) {
+  const q = Math.ceil(R) + 3, W = w + 2 * q, H = h + 2 * q, voll = new Uint8Array(W * H), eng = new Uint8Array(W * H), d = new Float32Array(W * H).fill(1e6), S = scheibe(R), T = scheibe(q);
+  for (let y = 0; y < h; y++) voll.set(farbe.subarray(y * w, (y + 1) * w), (y + q) * W + q);
+  const rand = (f, i, v) => f[i - 1] !== v || f[i + 1] !== v || f[i - W] !== v || f[i + W] !== v; eng.set(voll);
+  for (let y = q; y < q + h; y++) for (let x = q, i = y * W + q; x < q + w; x++, i++) if (voll[i] && rand(voll, i, 1)) for (let k = 0; k < S.length; k += 3) eng[i + S[k] + S[k + 1] * W] = 1;
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) if (!eng[i]) {
+    d[i] = 0; if (!(x && y && x < W - 1 && y < H - 1) || !rand(eng, i, 0)) continue;
+    for (let k = 0; k < T.length; k += 3) { const u = x + T[k], v = y + T[k + 1]; if (u >= 0 && v >= 0 && u < W && v < H && T[k + 2] < d[i + T[k] + T[k + 1] * W]) d[i + T[k] + T[k + 1] * W] = T[k + 2]; }
+  }
+  const o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) o[y * w + x] = Math.sqrt(d[(y + q) * W + x + q]); return o;
+}
+/** Nächster Bildpunkt mit Farbe für alle in leer. hat: 1, wo Farbe ist */
+function naechster(leer, hat, w, h) {
+  const von = new Int32Array(w * h).fill(-1), weit = new Float32Array(w * h).fill(1e9), offen = new Uint8Array(w * h); for (const j of leer) offen[j] = 1;
+  const nimm = (j, q) => { const a = (j % w) - (q % w), b = ((j / w) | 0) - ((q / w) | 0), e = a * a + b * b; if (e >= weit[j]) return false; weit[j] = e; von[j] = q; return true; };
+  const um = (j, f) => { const x = j % w, y = (j / w) | 0; for (let v = Math.max(0, y - 1); v <= Math.min(h - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(w - 1, x + 1); u++) f(v * w + u); }, reihe = [];
+  for (const j of leer) { um(j, (q) => { if (hat[q]) nimm(j, q); }); if (von[j] >= 0) reihe.push(j); }
+  for (let i = 0; i < reihe.length; i++) { const q = von[reihe[i]]; um(reihe[i], (j) => { if (offen[j] && nimm(j, q)) reihe.push(j); }); }
+  return von;
+}
+/** Wie weit jeder Bildpunkt zugelaufen ist, 0–1. D: Deckung. ganz: Der Ausschnitt enthält den ganzen Guss */
+function* zugelaufen(z, n, b, k, w, h, D, ganz) {
+  const g = Math.min(k, 12 / SPALT), R = Math.max(1.5, SPALT * g), o = new Float32Array(w * h);
+  if (ganz && g === k) { const f = freiraum(D.map((v) => (v >= 0.5 ? 1 : 0)), w, h, R); yield; for (let j = 0; j < o.length; j++) o[j] = clamp(f[j] - R - 1, 0, 1); return o; }
+  // Ausschnitt: Der Rand zählt mit, sonst hinge das Zulaufen davon ab, was gerade zu sehen ist
+  const m = 2 * SPALT + 3 / g, X = b[0] - m, Y = b[1] - m, W = Math.ceil((b[2] - b[0] + 2 * m) * g) + 1, H = Math.ceil((b[3] - b[1] + 2 * m) * g) + 1, F = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { for (let x = 0; x < W; x++) F[y * W + x] = zurueck(z, n, X + (x + 0.5) / g, Y + (y + 0.5) / g) >= 0 ? 1 : 0; if (y % 4 === 3) yield; }
+  const f = freiraum(F, W, H, R); yield;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = (b[0] + (x + 0.5) / k - X) * g - 0.5, v = (b[1] + (y + 0.5) / k - Y) * g - 0.5, i = u | 0, j = v | 0, s = u - i, t = v - j, q = j * W + i;
+    o[y * w + x] = clamp(((f[q] * (1 - s) + f[q + 1] * s) * (1 - t) + (f[q + W] * (1 - s) + f[q + W + 1] * s) * t - R - 1.5) * (k / g) + 0.5, 0, 1);
+  }
+  return o;
+}
 /** Rechnet den Ausschnitt b (lokal) mit k Bildpunkten je Einheit, in Happen */
 function* rechne(el, b, k) {
   const { z, n, farben } = baue(el.ops), w = Math.max(1, Math.ceil((b[2] - b[0]) * k)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k)), W = w + 1, id = new Int16Array(W * (h + 1)), F = farben.map((c) => acrylstoff(c));
@@ -88,6 +127,10 @@ function* rechne(el, b, k) {
     if (bunt) rundum(x, y); if (c % 200 === 0) yield;
   }
   for (let y = 0, j = 0; y < h; y++) for (let x = 0; x < w; x++, j++) if (!fein[j]) gib(j, id[y * W + x], 1); yield;
+  const zu = yield* zugelaufen(z, n, b, k, w, h, D, b === acrylBox(el)), leer = [], hat = new Uint8Array(N); yield;
+  for (let j = 0; j < N; j++) { if (D[j] > 0) hat[j] = 1; else if (zu[j]) leer.push(j); }
+  if (leer.length) { const von = naechster(leer, hat, w, h), alt = feld.map((f) => f.slice()); for (const j of leer) { const q = von[j]; if (q < 0) zu[j] = 0; else for (let i = 0; i < 5; i++) feld[i][j] = alt[i][q] / alt[4][q]; } yield; }
+  for (let j = 0; j < N; j++) if (zu[j]) { const d = hat[j] ? D[j] : 0, f = (d + (1 - d) * zu[j]) / D[j]; for (const q of feld) q[j] *= f; }
   const t = new Float32Array(N), deck = D.slice(), r = (el.mi ?? 0.12) ** 1.5 * 16 * k; if (r >= 0.6) for (const f of feld) { weich(f, w, h, r, t); yield; }
   const H = deck.slice(); weich(H, w, h, 2.2 * k, t); yield;
   const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), c = cv.getContext('2d'), im = c.createImageData(w, h), o = im.data;
@@ -192,6 +235,9 @@ export class Handgriff {
       const i = zurueck(z, n, b[0] + (x + 0.5) / k, b[1] + (y + 0.5) / k, B ? ab : 0); if (i >= 0) { const f = F[i]; o[j] = f[0]; o[j + 1] = f[1]; o[j + 2] = f[2]; o[j + 3] = 255; continue; } if (!B || i === LOCH) continue;
       const X = Math.floor((U - B.x) * B.k), Y = Math.floor((V - B.y) * B.k); if (X < 0 || Y < 0 || X >= B.d.width || Y >= B.d.height) continue; const q = (Y * B.d.width + X) * 4; o[j] = s[q]; o[j + 1] = s[q + 1]; o[j + 2] = s[q + 2]; o[j + 3] = s[q + 3];
     }
+    const R = Math.max(1.5, SPALT * k), M = new Uint8Array(W * H), leer = [], hat = new Uint8Array(W * H); for (let j = 0; j < M.length; j++) { M[j] = o[j * 4 + 3] > 127 ? 1 : 0; hat[j] = o[j * 4 + 3] ? 1 : 0; }
+    const f = freiraum(M, W, H, R); for (let j = 0; j < M.length; j++) if (f[j] > R + 1.5) { if (hat[j]) o[j * 4 + 3] = 255; else leer.push(j); }
+    if (leer.length) { const von = naechster(leer, hat, W, H); for (const j of leer) { const q = von[j] * 4; if (q < 0) continue; for (let e = 0; e < 3; e++) o[j * 4 + e] = o[q + e]; o[j * 4 + 3] = 255; } }
     return { d, x: b[0], y: b[1], k, p, b };
   }
   /** Element mit schnell gerechnetem Vorschaubild. K: Gerätepixel je lokaler Einheit */
