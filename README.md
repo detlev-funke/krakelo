@@ -17,7 +17,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - **Letzten Strich auswählen** mit einem Tipp oder der Taste A, noch einmal für den davor
 - **Befehlspalette** (Strg/⌘+K) mit frei belegbaren Tastenkürzeln
 - **Teilen** als PNG, SVG, `.krakelo` oder als Link, der die ganze Zeichnung enthält
-- **Fehlerbericht** mit Ausgangszustand und Aktionsliste mindestens der letzten 20 Sekunden, nur lokal gespeichert
+- **Fehlerbericht** in einer Datei, mit Ausgangszustand und Aktionsliste mindestens der letzten 20 Sekunden, nur lokal gespeichert
 
 ## Entwickeln
 

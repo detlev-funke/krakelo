@@ -100,11 +100,11 @@ test('Öffnen eines anderen Scribbles legt dessen Zustand in die Liste', () => m
 }));
 
 test('Fehlerbericht zeigt die Aktionsliste und legt sie nur auf Wunsch bei; aus heißt aus', () => mitApp(async ({ page, app, draw, errors }) => {
-  await draw((t) => [300 + t * 200, 250]); const laden = async () => { const namen = [], f = (d) => namen.push(d); page.on('download', f); await page.getByRole('button', { name: 'Dateien speichern' }).click(); await page.waitForTimeout(1300); page.off('download', f); return namen; };
+  await draw((t) => [300 + t * 200, 250]); const laden = async () => { const namen = [], f = (d) => namen.push(d); page.on('download', f); await page.getByRole('button', { name: 'Datei speichern' }).click(); await page.waitForTimeout(1300); page.off('download', f); return namen; };
   await page.keyboard.press('Control+Shift+b'); assert.equal(await page.locator('dialog[open] video').count(), 0); await page.getByText(/Aktionsliste ansehen/).click(); assert.match(await page.locator('dialog[open] pre').textContent(), /zeiger {2}mouse auf blatt/);
-  const d = await laden(); assert.deepEqual(d.map((x) => x.suggestedFilename().split('-')[1]).sort(), ['aufzeichnung', 'bericht']);
-  const { readFile } = await import('node:fs/promises'), j = JSON.parse(await readFile(await d.find((x) => x.suggestedFilename().includes('aufzeichnung')).path(), 'utf8')); assert.equal(j.format, 'krakelo-aufzeichnung'); assert.ok(j.zustand.dokument.docs.length === 1 && j.aktionen.length > 0);
-  await page.getByText('Aufzeichnung beilegen').click(); assert.equal((await laden()).length, 1); await page.keyboard.press('Escape');
+  const d = await laden(); assert.deepEqual(d.map((x) => x.suggestedFilename().split('-')[1]), ['bericht'], 'nur eine Datei'); const { readFile } = await import('node:fs/promises'), lies = async (x) => JSON.parse(await readFile(await x.path(), 'utf8'));
+  const j = (await lies(d[0])).aufzeichnung; assert.equal(j.format, 'krakelo-aufzeichnung'); assert.ok(j.zustand.dokument.docs.length === 1 && j.aktionen.length > 0);
+  await page.getByText('Aufzeichnung beilegen').click(); const ohne = await laden(); assert.equal(ohne.length, 1); assert.equal((await lies(ohne[0])).aufzeichnung, undefined); await page.keyboard.press('Escape');
   await app(() => window.krakelo.set('debug', false)); await draw((t) => [300 + t * 200, 450]); assert.equal(await bericht(app), null); await page.keyboard.press('Control+Shift+b'); assert.match(await page.locator('dialog[open]').textContent(), /Aufzeichnung ist aus/); assert.deepEqual(errors, []);
 }));
 });

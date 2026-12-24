@@ -70,6 +70,8 @@ export function neutral(bericht) {
   for (const z of [b.zustand, ...b.aktionen.map((a) => a.zustand).filter(Boolean)]) for (const d of z.dokument.docs) { d.name = 'Scribble'; d.layers.forEach((l, i) => { l.n = `Ebene ${i + 1}`; l.items.forEach(el); }); for (const a of Object.values(d.assets)) a.src = LEER; }
   return b;
 }
+/** Bericht, Aufzeichnung und Zeichnung in einer Datei. Jeder Abschnitt steht in einer eigenen Zeile, das bleibt lesbar und klein. */
+export const alsDatei = (bericht) => `{\n${Object.entries(bericht).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n}\n`;
 /** Aktion als lesbare Zeile */
 export const zeile = (a) => {
   const w = a.art === 'zeiger' ? `${a.typ} auf ${a.ziel || '?'}, ${a.punkte.length / 4} Punkte` : a.art === 'blick' ? `Zoom ${(a.z * 100).toPrecision(3)} %` : a.art === 'einstellung' ? `${a.name} = ${JSON.stringify(a.wert)}` : a.art === 'geladen' ? 'anderes Scribble' : a.art === 'größe' ? `${a.W} × ${a.H}` : a.art === 'ebene' ? a.aktiv + 1 : a.art === 'sichtbar' ? (a.ja ? 'ja' : 'nein') : a.wert ?? '';
