@@ -69,6 +69,11 @@ export function nassSchritte(N, zahl) {
   felder.forEach((f, e) => { if (e !== 2 && e !== 3) f.set(sicht(e), a); }); on.set(new Uint8Array(B, p[1], n), a);
   const neu = new Int32Array(B, p[4], new Int32Array(B, p[5], 1)[0]); for (let e = 0; e < neu.length; e++) liste[N.zahl++] = neu[e] + a; return [m & 65535, m > 65535];
 }
+/** Pinselabdrücke in ein Fenster b × h setzen, siehe abdruecke() in aquarell.js. Das Ergebnis gilt nur bis zum nächsten Aufruf */
+export function auftragKern(T, b, h, rau, papier) {
+  if (!K) return null; const m = b * h, p = lege([Float32Array.from(T), rau, papier, (m + 4) * 4, (m + 4) * 4]); if (!p) return null; new Float32Array(B, p[3], 2 * m + 12).fill(0);
+  K.auftrag(p[0], T.length / 6, b, h, p[1], p[2], p[3], p[4]); return { deckung: f32(p[3], m), stand: f32(p[4], m) };
+}
 /** Rauschen glätten, siehe prepare() in trace.js */
 export function glaette(bild, w, h, R) {
   if (!K) return null; const n = (w + 10) * (h + 6) * 16, p = lege([bild, n]); if (!p) return null; new Uint8Array(B, p[1], n).fill(0); K.glaette(p[0], w, h, R, p[1]); return new Uint8ClampedArray(B, p[0], w * h * 4).slice();

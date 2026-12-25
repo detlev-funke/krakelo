@@ -2,7 +2,7 @@
 import { app } from './app.js';
 import { h, ask, askText } from './dom.js';
 import { Store, newDoc, reId, leaves, mapLeaves } from './model.js';
-import { View, renderTo, docBox } from './view.js';
+import { View, renderTo, renderRuhig, docBox } from './view.js';
 import { Tools } from './tools.js';
 import { Commands } from './commands.js';
 import { ui } from './ui.js';
@@ -51,22 +51,26 @@ const pictures = async (doc) => {
   await Promise.all(Object.entries(doc.assets).map(async ([id, a]) => { const c = app.assets.get(id); if (c?.width) { m.set(id, c); return; } const im = new Image(); im.src = a.src; try { await im.decode(); m.set(id, im); } catch { /* unlesbar: bleibt leer */ } }));
   return (id) => m.get(id) || null;
 };
-const thumb = async (doc) => {
+/** ruhig: in Häppchen, und undefined, falls derweil gezeichnet wird */
+const thumb = async (doc, ruhig) => {
   try {
     const pics = await pictures(doc); let b = docBox(doc.layers); if (isEmpty(b)) return null; b = grow(b, Math.max(b[2] - b[0], b[3] - b[1]) * 0.05);
     // Auf 4:3 bringen, damit die Vorschau in der Galerie nichts abschneidet
     const w = b[2] - b[0], q = b[3] - b[1], W = Math.max(w, (q * 4) / 3), H = (W * 3) / 4; b = [b[0] - (W - w) / 2, b[1] - (H - q) / 2, b[2] + (W - w) / 2, b[3] + (H - q) / 2];
-    return renderTo(doc.layers, doc.paper, b, 400 / W, pics, { eilig: true }).toDataURL('image/jpeg', 0.8);
+    const wie = [doc.layers, doc.paper, b, 400 / W, pics, { eilig: true }], c = ruhig ? await renderRuhig(() => !app.tools.beschaeftigt(), ...wie) : renderTo(...wie); return c ? c.toDataURL('image/jpeg', 0.8) : undefined;
   } catch (e) { app.debug.add('FEHLER', 'Vorschau: ' + e); return null; } // Ohne Vorschau speichern ist besser als gar nicht
 };
 const metaOf = (doc, t) => ({ id: doc.id, name: doc.name, created: doc.created, modified: doc.modified, thumb: t });
 /** Leere, nie benutzte Blätter werden nicht abgelegt */
-const unsaved = () => S().dirty && (S().doc.saved || S().doc.keep || S().doc.layers.some((l) => l.items.length));
-const save = async () => {
-  clearTimeout(timer); since = 0; const doc = S().doc; if (!unsaved()) return true;
-  S().dirty = false;
+const unsaved = () => (S().dirty || S().doc.altesBild) && (S().doc.saved || S().doc.keep || S().doc.layers.some((l) => l.items.length));
+/** nebenbei: Das Speichern war nicht verlangt und darf keinen Strich stören. Ist trotzdem keine Zeit mehr, bleibt erst einmal das alte Vorschaubild */
+const save = async (nebenbei) => {
+  clearTimeout(timer); const doc = S().doc; if (!unsaved()) { since = 0; return true; }
+  const seit = since, eilt = nebenbei && app.tools.beschaeftigt(); since = 0; S().dirty = false;
   try {
-    const st = await storage(); if (doc.modified !== doc.stand || !doc.thumb) doc.thumb = await thumb(doc);
+    const st = await storage();
+    if (eilt) doc.altesBild = true;
+    else if (doc.modified !== doc.stand || !doc.thumb || doc.altesBild) { const t = await thumb(doc, nebenbei); if (t === undefined) { if (S().doc === doc) { S().dirty = true; since = seit; later(); return true; } } else { doc.thumb = t; doc.altesBild = false; } }
     // Ab hier ohne Unterbrechung: Inhalt, Zeit und Name gehören zusammen
     const at = doc.modified, view = doc.saved && at === doc.stand, put = (o) => st.put(metaOf(doc, doc.thumb), stringify([doc]), o);
     try { doc.rev = await put({ base: doc.rev ?? null, ...(view ? { rev: doc.rev } : {}) }); }
@@ -76,7 +80,7 @@ const save = async () => {
       if (e.weg) doc.rev = await put(); // anderswo gelöscht, hier weitergezeichnet
       else { doc.id = uid(); doc.name = `${doc.name.slice(0, 100)} (2. Fenster)`; doc.rev = await put(); ui.syncHead(); app.toast('Dieses Scribble wurde auch in einem anderen Fenster geändert. Deine Fassung liegt jetzt als eigene Kopie vor.'); }
     }
-    doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); try { if (JSON.parse(localStorage.getItem(NOT))?.id === doc.id) localStorage.removeItem(NOT); } catch { /* egal */ } if (!view) channel?.postMessage({ saved: doc.id, tab }); standbild.merke(app);
+    doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); try { if (JSON.parse(localStorage.getItem(NOT))?.id === doc.id) localStorage.removeItem(NOT); } catch { /* egal */ } if (!view) channel?.postMessage({ saved: doc.id, tab }); standbild.merke(app); if (doc.altesBild && S().doc === doc) later();
     return true;
   } catch (e) { if (S().doc === doc) S().dirty = true; app.debug.add('FEHLER', 'Speichern: ' + e); app.toast('Speichern fehlgeschlagen. Sichere das Scribble als Datei.', ['Sichern', () => app.cmd.run('speichern')]); return false; }
 };
@@ -87,9 +91,12 @@ const gerettet = async () => {
   if (alt && alt.modified >= d.modified) { localStorage.removeItem(NOT); return null; } return Object.assign(d, { id: n.id, keep: true, ...(alt && { saved: true, rev: n.rev, stand: alt.modified }) });
 };
 /** Legt das offene Scribble ab; false, wenn das nicht gelang */
-app.saveNow = () => (saving = saving.then(save));
+app.saveNow = () => (saving = saving.then(() => save()));
 // Kurz nach der letzten Änderung, bei stetigem Zeichnen spätestens nach zehn Sekunden
-const later = () => { since ||= Date.now(); clearTimeout(timer); timer = setTimeout(app.saveNow, Math.max(0, Math.min(1200, since + 10000 - Date.now()))); };
+const later = () => {
+  since ||= Date.now(); clearTimeout(timer);
+  timer = setTimeout(() => { if (app.tools.beschaeftigt() && Date.now() < since + 10000) later(); else saving = saving.then(() => save(true)); }, Math.max(0, Math.min(1200, since + 10000 - Date.now())));
+};
 /** Wartet einen laufenden Strich ab und speichert, bis nichts mehr offen ist. Danach darf ohne weiteres await gewechselt werden. */
 const settled = async () => {
   for (;;) {

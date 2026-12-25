@@ -41,39 +41,43 @@ function arc(poly, x, y, r0, r1, a0, a1, tol, rect) {
 /**
  * Band um abgetastete Punkte. Enge Kurven werden in Teilstücke mit runden Kappen zerlegt,
  * damit nie Löcher durch negative Umlaufrichtung entstehen.
+ * Lange Bänder bestehen aus Stücken mit gemeinsamer Naht; zusammen gefüllt sieht man sie nicht. teil: {von, marke} setzt an der
+ * Naht von fort und meldet jede neue, damit ein wachsender Strich nur sein letztes Stück neu braucht.
  */
-export function ribbon(run, hwL, hwR, tol, out, rect = null) {
-  const n = run.length / 3;
+const STUECK = 48;
+export function ribbon(run, hwL, hwR, tol, out, rect = null, teil = null) {
+  const n = run.length / 3, von = teil?.von;
   const cap = (poly, x, y, dx, dy, r0, r1, back) => { const a = Math.atan2(dy, dx) + (back ? Math.PI / 2 : -Math.PI / 2); arc(poly, x, y, r0, r1, a, a + Math.PI, tol, rect); };
-  if (n === 1 || (n === 2 && run[0] === run[3] && run[1] === run[4])) {
+  if (!von) if (n === 1 || (n === 2 && run[0] === run[3] && run[1] === run[4])) {
     const r = Math.max(hwL(0, 1, 0), hwR(0, 1, 0)), p = [];
     cap(p, run[0], run[1], 1, 0, r, r, false); p.push(run[0], run[1] + r); cap(p, run[0], run[1], 1, 0, r, r, true); p.push(run[0], run[1] - r);
     out.push(p); return;
   }
   const X = [], Y = [], L = [], R = [], DX = [], DY = [];
-  for (let i = 0; i < n; i++) {
+  for (let i = von?.i || 0; i < n; i++) {
     const x = run[i * 3], y = run[i * 3 + 1], k = X.length;
     if (k && Math.hypot(x - X[k - 1], y - Y[k - 1]) < tol * 0.02) continue;
     if (k) { const l = Math.hypot(x - X[k - 1], y - Y[k - 1]); DX[k - 1] = (x - X[k - 1]) / l; DY[k - 1] = (y - Y[k - 1]) / l; }
     X.push(x); Y.push(y); L.push(i); R.push(0);
   }
-  const m = X.length;
+  const m = X.length, ort = L.slice();
   if (m === 1) { ribbon([X[0], Y[0], run[2]], hwL, hwR, tol, out, rect); return; }
   for (let i = 0; i < m; i++) {
     const dx = DX[Math.min(i, m - 2)], dy = DY[Math.min(i, m - 2)], src = L[i];
     L[i] = hwL(src, dx, dy); R[i] = hwR(src, dx, dy);
   }
-  let left, right, start;
+  let left, right, start, naht = false; // naht: Das Stück beginnt glatt an der Kante des vorigen
   // Normale (dy,-dx) = links in Bildschirmkoordinaten
-  const begin = (i, nx, ny) => { left = [X[i] + nx * L[i], Y[i] + ny * L[i]]; right = [X[i] - nx * R[i], Y[i] - ny * R[i]]; start = i; };
+  const begin = (i, nx, ny) => { left = [X[i] + nx * L[i], Y[i] + ny * L[i]]; right = [X[i] - nx * R[i], Y[i] - ny * R[i]]; start = i; naht = false; };
   const end = (i, d) => {
     const poly = left;
-    cap(poly, X[i], Y[i], DX[d], DY[d], L[i], R[i], false);
+    cap(poly, X[i], Y[i], d < 0 ? von.dx : DX[d], d < 0 ? von.dy : DY[d], L[i], R[i], false);
     for (let k = right.length - 2; k >= 0; k -= 2) poly.push(right[k], right[k + 1]);
-    cap(poly, X[start], Y[start], DX[start], DY[start], R[start], L[start], true);
+    if (!naht) cap(poly, X[start], Y[start], DX[start], DY[start], R[start], L[start], true);
     out.push(poly);
   };
-  begin(0, DY[0], -DX[0]);
+  const naehe = (i, l, r) => { left = l.slice(); right = r.slice(); start = i; naht = true; };
+  if (von) naehe(0, von.l, von.r); else begin(0, DY[0], -DX[0]);
   for (let i = 1; i < m; i++) {
     const d = i - 1, last = i === m - 1;
     let nx = DY[d], ny = -DX[d], brk = false;
@@ -88,13 +92,17 @@ export function ribbon(run, hwL, hwR, tol, out, rect = null) {
     const okR = (rx - right[f - 2]) * DX[d] + (ry - right[f - 1]) * DY[d] >= 0;
     if (!okL || !okR) {
       // Innenseite läuft rückwärts: Stück beenden und dieses Segment einzeln als Viereck setzen
-      if (start !== d) { end(d, d - 1); }
+      if (start !== d || naht) end(d, d - 1);
       begin(d, DY[d], -DX[d]);
       nx = DY[d]; ny = -DX[d]; brk = !last;
       left.push(X[i] + nx * L[i], Y[i] + ny * L[i]); right.push(X[i] - nx * R[i], Y[i] - ny * R[i]);
     } else { left.push(lx, ly); right.push(rx, ry); }
     if (last) end(i, d);
     else if (brk) { end(i, d); begin(i, DY[i], -DX[i]); }
+    else if (!rect && i - start >= STUECK) {
+      const l = left.slice(-2), r = right.slice(-2), poly = left; for (let k = right.length - 2; k >= 0; k -= 2) poly.push(right[k], right[k + 1]);
+      if (!naht) cap(poly, X[start], Y[start], DX[start], DY[start], R[start], L[start], true); out.push(poly); naehe(i, l, r); teil?.marke({ i: ort[i], naechst: ort[i + 1], l, r, dx: DX[d], dy: DY[d] });
+    }
   }
 }
 
@@ -150,25 +158,35 @@ export function washBand(brush, size, amp, grow) {
   };
 }
 const MAXST = 30000;
-/** Punkte in gleichem Abstand entlang eines Laufs */
-export function stations(run, stepOf) {
-  let len = 0; for (let i = 3; i < run.length; i += 3) len += Math.hypot(run[i] - run[i - 3], run[i + 1] - run[i - 2]);
-  const o = [], least = Math.max(0.05, len / MAXST); let need = 0; // sehr lange Striche lieber gröber als abgeschnitten
-  for (let i = 3; i < run.length; i += 3) {
-    const x = run[i - 3], y = run[i - 2], dx = run[i] - x, dy = run[i + 1] - y, l = Math.hypot(dx, dy);
-    if (!l) continue;
-    let at = need;
-    while (at <= l) {
-      const p = run[i - 1] + (run[i + 2] - run[i - 1]) * (at / l);
-      o.push([x + (dx * at) / l, y + (dy * at) / l, p, dx / l, dy / l]);
-      at += Math.max(stepOf(p), least);
+/** Orte in gleichem Abstand entlang eines Laufs, auch für einen, der hinten wächst */
+export class Stationen {
+  constructor(stepOf) { this.stepOf = stepOf; this.orte = []; this.z = []; this.min = Infinity; this.least = 0; this.ersatz = false; }
+  /** n: so viele Punkte von run sind unverändert. Ergebnis: so viele Orte blieben stehen */
+  weiter(run, n = 0) {
+    const { orte: o, z, stepOf } = this, m = run.length / 3; if (this.ersatz) { o.length = 0; this.ersatz = false; }
+    z.length = Math.min(z.length, n); let len = z.length ? z.at(-1).len : 0; const weg = []; for (let i = Math.max(1, z.length); i < m; i++) { len += Math.hypot(run[i * 3] - run[i * 3 - 3], run[i * 3 + 1] - run[i * 3 - 2]); weg.push(len); }
+    const least = Math.max(0.05, len / MAXST); // sehr lange Striche lieber gröber als abgeschnitten
+    if (least !== this.least && Math.max(least, this.least) > this.min) { this.least = least; z.length = 0; return this.weiter(run, 0); }
+    this.least = least; if (!z.length) { o.length = 0; z.push({ k: 0, need: 0, len: 0 }); }
+    let { k, need } = z.at(-1); o.length = k; const steht = k, ab = z.length;
+    for (let i = ab; i < m; i++) {
+      const j = i * 3, x = run[j - 3], y = run[j - 2], dx = run[j] - x, dy = run[j + 1] - y, l = Math.hypot(dx, dy);
+      if (l) {
+        let at = need;
+        while (at <= l) {
+          const p = run[j - 1] + (run[j + 2] - run[j - 1]) * (at / l), s = stepOf(p); if (s < this.min) this.min = s;
+          o.push([x + (dx * at) / l, y + (dy * at) / l, p, dx / l, dy / l]); at += Math.max(s, least);
+        }
+        need = at - l;
+      }
+      z.push({ k: o.length, need, len: weg[i - ab] });
     }
-    need = at - l;
+    if (!o.length) { o.push([run[0], run[1], run[2], 1, 0]); this.ersatz = true; }
+    return steht;
   }
-  if (!o.length) o.push([run[0], run[1], run[2], 1, 0]);
-  return o;
 }
-const stampStep = (brush, size) => (brush.kind === 'spray' ? () => size * 0.16 : brush.id === 'perlen' ? (p) => size * brush.w(p) * 1.18 : () => size * 2.1);
+export const stations = (run, stepOf) => { const s = new Stationen(stepOf); s.weiter(run); return s.orte; };
+export const stampStep = (brush, size) => (brush.kind === 'spray' ? () => size * 0.16 : brush.id === 'perlen' ? (p) => size * brush.w(p) * 1.18 : () => size * 2.1);
 /** Orte der Stempel (Perlen, Blätter, Sprühpunkte) */
 export const stampStations = (brush, size, runs) => runs.flatMap((r) => stations(r, stampStep(brush, size)));
 const circle = (x, y, r, tol, rect) => { const p = [x + r, y]; arc(p, x, y, r, r, 0, Math.PI, tol, rect); p.push(x - r, y); arc(p, x, y, r, r, Math.PI, 2 * Math.PI, tol, rect); return p; };
@@ -176,18 +194,17 @@ const circle = (x, y, r, tol, rect) => { const p = [x + r, y]; arc(p, x, y, r, r
 const flip = (q) => { const o = []; for (let i = q.length - 2; i >= 0; i -= 2) o.push(q[i], q[i + 1]); return o; };
 const turn = (q) => { let a = 0; for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) a += q[j] * q[i + 1] - q[i] * q[j + 1]; return a; };
 function stampPolys(brush, size, runs, tol, out, rect, st) {
-  if (brush.id === 'perlen') {
-    st.forEach(([x, y, p], i) => { const r = (size / 2) * brush.w(p) * (i % 4 === 3 ? 0.62 : 1); if (!rect || away(rect, x, y) <= r) out.push(circle(x, y, r, tol, rect)); });
-    return;
-  }
-  for (const run of runs) { const f = (i) => (size / 2) * 0.45 * brush.w(run[i * 3 + 2]); ribbon(run, f, f, tol, out, rect); }
-  st.forEach(([x, y, p, dx, dy], i) => {
-    if (rect && away(rect, x, y) > size * 3.2) return;
-    const s = i % 2 ? 1 : -1, l = size * 2.4 * brush.w(p), a = Math.atan2(dy, dx) + s * 0.85, c = Math.cos(a), t = Math.sin(a), q = [];
-    const m = clamp(Math.ceil(Math.sqrt((0.3 * l) / tol)), 9, 600), W = (u, k) => Math.sin(Math.PI * u ** 0.8) * l * k;
-    for (let k = 0; k <= m; k++) { const u = k / m, w = W(u, 0.24); q.push(x + c * u * l - t * w, y + t * u * l + c * w); }
-    for (let k = m - 1; k > 0; k--) { const u = k / m, w = W(u, -0.2); q.push(x + c * u * l - t * w, y + t * u * l + c * w); }
-    out.push(turn(q) < 0 ? flip(q) : q);
-    if (i % 5 === 4) out.push(circle(x - t * s * size * 1.1, y + c * s * size * 1.1, size * 0.42, tol, rect));
-  });
+  if (brush.id !== 'perlen') for (const run of runs) { const f = widthFn(brush, size * 0.45, run); ribbon(run, f, f, tol, out, rect); }
+  st.forEach((o, i) => stempelPolys(brush, size, o, i, tol, out, rect));
+}
+/** Umrisse des i-ten Stempels */
+export function stempelPolys(brush, size, [x, y, p, dx, dy], i, tol, out, rect = null) {
+  if (brush.id === 'perlen') { const r = (size / 2) * brush.w(p) * (i % 4 === 3 ? 0.62 : 1); if (!rect || away(rect, x, y) <= r) out.push(circle(x, y, r, tol, rect)); return; }
+  if (rect && away(rect, x, y) > size * 3.2) return;
+  const s = i % 2 ? 1 : -1, l = size * 2.4 * brush.w(p), a = Math.atan2(dy, dx) + s * 0.85, c = Math.cos(a), t = Math.sin(a), q = [];
+  const m = clamp(Math.ceil(Math.sqrt((0.3 * l) / tol)), 9, 600), W = (u, k) => Math.sin(Math.PI * u ** 0.8) * l * k;
+  for (let k = 0; k <= m; k++) { const u = k / m, w = W(u, 0.24); q.push(x + c * u * l - t * w, y + t * u * l + c * w); }
+  for (let k = m - 1; k > 0; k--) { const u = k / m, w = W(u, -0.2); q.push(x + c * u * l - t * w, y + t * u * l + c * w); }
+  out.push(turn(q) < 0 ? flip(q) : q);
+  if (i % 5 === 4) out.push(circle(x - t * s * size * 1.1, y + c * s * size * 1.1, size * 0.42, tol, rect));
 }

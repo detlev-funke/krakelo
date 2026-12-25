@@ -17,6 +17,10 @@ const keep = (map, obj, key, make, max = 5) => {
   return v;
 };
 export const strokeGeo = (el) => keep(geoCache, el.p, el.l + '|' + el.g, () => vectorize(el.p, el.l, el.g));
+/** Feinheitsstufe, mit der ein Element unter der Abbildung S gezeichnet wird */
+export const feinheit = (S) => 2 ** Math.ceil(Math.log2(stretch(S)));
+/** Geometrie eines Strichs hinterlegen, die beim Zeichnen schon entstanden ist */
+export const kennt = (el, geo) => { keep(geoCache, el.p, el.l + '|' + el.g, () => geo); return el; };
 
 /** Pfad-Unterzüge als {curves,cum,press,closed} – für Pfade und Generatoren gleich. */
 export function subsOf(el) {
@@ -189,7 +193,7 @@ function grainMatrix(S, q, n) {
 }
 
 function drawStroke(ctx, el, S, k, env, deep, sb, a) {
-  const br = brushOf(el.b), K = stretch(S), bucket = 2 ** Math.ceil(Math.log2(K)), lb = localBox(el), geo = strokeGeo(el);
+  const br = brushOf(el.b), K = stretch(S), bucket = feinheit(S), lb = localBox(el), geo = strokeGeo(el), W = !deep && el.wuchs?.b === bucket ? el.wuchs : null; // entsteht gerade
   const tol = deep ? deepTol(K, lb) : 0.2 / bucket, rect = deep ? visLocal(S, env) : null, scale = br.id === 'ranke' ? 0.45 : 1;
   const maxLen = br.flat ? Infinity : Math.max(el.s * 0.8, (deep ? 30 : 3) / (deep ? K : bucket));
   const runs = (len = maxLen, band = bandOf(br, el.s, scale)) => sample(geo, tol, rect, len, deep ? band : null);
@@ -200,7 +204,7 @@ function drawStroke(ctx, el, S, k, env, deep, sb, a) {
     return keep(pathCache, el.p, name(b), make, 8);
   };
   // Stempelorte hängen nie vom Zoom ab, sonst wandern Perlen und Blätter beim Verschieben
-  const places = () => cached('st', () => stampStations(br, el.s, sample(geo, Math.min(0.2, el.s * 0.02), null, el.s * 0.8)), 0);
+  const places = () => W ? W.st : cached('st', () => stampStations(br, el.s, sample(geo, Math.min(0.2, el.s * 0.02), null, el.s * 0.8)), 0);
   const mult = br.comp === 'multiply' && !env.dark;
   if (br.kind === 'spray') { drawSpray(ctx, el, S, K, env, a, br, places()); return; }
   if (br.kind === 'wash' && el.n && env.spaet && (env.wasch ??= 40) <= 0) { // Sehr viele auf einmal: bis die Farbe gerechnet ist, genügt die Fläche
@@ -209,13 +213,14 @@ function drawStroke(ctx, el, S, k, env, deep, sb, a) {
   }
   if (br.kind === 'wash') { const t = performance.now(); drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult, deep ? rect : null, K); if (env.wasch) env.wasch -= Math.max(performance.now() - t, ((Math.min(env.w, sb[2]) - Math.max(0, sb[0])) * (Math.min(env.h, sb[3]) - Math.max(0, sb[1]))) / 3e3); return; }
   if (mult) ctx.globalCompositeOperation = 'multiply';
-  const st = br.kind === 'stamp' ? places() : null; let path;
-  if (deep) { path = toPath(tf(strokePolys(br, el.s, br.id === 'perlen' ? [] : runs(), tol, rect, st), S, SCREEN(env))); ctx.setTransform(1, 0, 0, 1, 0, 0); }
+  const st = br.kind === 'stamp' && !W ? places() : null; let path;
+  if (W) { const I = env.nur && inv(S); path = W.pfad(env.nur && env.nur.map((r) => boxOf(I, r))); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); }
+  else if (deep) { path = toPath(tf(strokePolys(br, el.s, br.id === 'perlen' ? [] : runs(), tol, rect, st), S, SCREEN(env))); ctx.setTransform(1, 0, 0, 1, 0, 0); }
   else { path = cached('p', () => toPath(strokePolys(br, el.s, runs(), tol, null, st))); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); }
   ctx.globalAlpha = a * (br.alpha ?? 1);
   if (br.kind === 'grain') {
     const q = kornMass(env, K), f = env.spaet ? 1 : stufe(q * K);
-    if (f > 1) { kornFein(ctx, el, S, env, sb, br, path, q, f, deep); return; }
+    if (f > 1) { for (const r of env.nur || [null]) kornFein(ctx, el, S, env, r ? [Math.max(sb[0], r[0]), Math.max(sb[1], r[1]), Math.min(sb[2], r[2]), Math.min(sb[3], r[3])] : sb, br, path, q, f, deep); return; }
     const pat = ctx.createPattern(grainTile(el.c, br.grain), 'repeat');
     pat.setTransform(deep ? grainMatrix(S, q, 192) : new DOMMatrix([q, 0, 0, q, 0, 0])); ctx.fillStyle = pat;
   } else ctx.fillStyle = el.c;
@@ -242,7 +247,8 @@ const FALL = [[0, 0.34], [0.3, 0.2], [0.6, 0.07], [1, 0]];
 const sprayAlpha = (t) => { if (t >= 1) return 0; let i = 0; while (t > FALL[i + 1][0]) i++; const [u, a] = FALL[i], [v, b] = FALL[i + 1]; return a + ((b - a) * (t - u)) / (v - u); };
 let fog;
 function drawSpray(ctx, el, S, K, env, a, br, st) {
-  const rOf = (p) => (el.s / 2) * br.w(p) * 1.45, v = visLocal(S, env);
+  const rOf = (p) => (el.s / 2) * br.w(p) * 1.45, v = visLocal(S, env); if (env.orte && el.wuchs) st = st.slice(...env.orte);
+  if (env.nur) { const I = inv(S), rs = env.nur.map((r) => boxOf(I, r)); st = st.filter(([x, y, p]) => { const r = rOf(p); return rs.some((q) => x + r > q[0] && x - r < q[2] && y + r > q[1] && y - r < q[3]); }); }
   if (rOf(1) * K < (env.spaet ? 2000 : 12000)) { // Der grobe Nebel unten hängt am Ausschnitt und passte in der Ausgabe nicht aneinander
     const spr = spraySprite(el.c, env.spaet ? 64 : clamp(2 ** Math.ceil(Math.log2(rOf(1) * K)), 64, 1024)); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
     for (const [x, y, p] of st) { const r = rOf(p); if (x + r < v[0] || x - r > v[2] || y + r < v[1] || y - r > v[3]) continue; ctx.globalAlpha = a * (0.35 + 0.65 * p); ctx.drawImage(spr, x - r, y - r, 2 * r, 2 * r); }

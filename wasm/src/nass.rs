@@ -331,3 +331,47 @@ impl Gitter {
         }
     }
 }
+
+/// Pinselabdrücke eines Strichs in ein Fenster von b × h Zellen setzen, siehe auftragen() in js/aquarell.js. Je Abdruck sechs Zahlen:
+/// Mitte x, y, Radius, Zahn des Papiers, Stärke, Weg. rau: Unregelmäßigkeit des Rands je Zelle, papier: Höhe je Zelle.
+/// Ergebnis je Zelle: größte Deckung und der Weg, bei dem sie entstand.
+#[no_mangle]
+pub unsafe extern "C" fn auftrag(st: *const f32, n: usize, b: usize, h: usize, rau: *const f32, papier: *const f32, deck: *mut f32, stand: *mut f32) {
+    let vier = f32x4(0.0, 1.0, 2.0, 3.0);
+    for i in 0..n {
+        let p = st.add(i * 6);
+        let (cx, cy, r, zahn, kraft, weg) = (*p, *p.add(1), *p.add(2), *p.add(3), *p.add(4), *p.add(5));
+        let ganz = r * 1.081;
+        let y0 = (cy - r - 1.0).max(0.0) as usize;
+        let y1 = (cy + r + 2.0).max(0.0).min(h as f32) as usize;
+        for y in y0..y1 {
+            let dy = y as f32 - cy;
+            let rest = ganz * ganz - dy * dy;
+            if rest <= 0.0 {
+                continue;
+            }
+            let halb = f32x4_extract_lane::<0>(f32x4_sqrt(v(rest))).min(r + 1.0);
+            let mut x = (cx - halb).max(0.0) as usize;
+            let x1 = (cx + halb + 1.0).max(0.0).min(b as f32) as usize;
+            while x < x1 {
+                let j = y * b + x;
+                let dx = minus(plus(v(x as f32), vier), v(cx));
+                let g = minus(mal(v(r), l(rau, j)), f32x4_sqrt(plus(mal(dx, dx), v(dy * dy))));
+                let mut f = kl(v(1.0), mal(g, v(1.0 / 1.6)));
+                if zahn > 0.0 {
+                    f = mal(f, gr(v(0.0), kl(v(1.0), plus(mal(minus(l(papier, j), v(zahn)), v(7.0)), v(0.5)))));
+                }
+                let t = mal(f, v(kraft));
+                let alt = l(deck, j);
+                // Hinter dem Ende der Zeile nichts anfassen
+                let innen = f32x4_lt(plus(v(x as f32), vier), v(x1 as f32));
+                let m = v128_and(v128_and(f32x4_gt(g, v(0.0)), innen), v128_and(f32x4_gt(f, v(0.01)), f32x4_gt(t, alt)));
+                if v128_any_true(m) {
+                    s(deck, j, wahl(m, t, alt));
+                    s(stand, j, wahl(m, v(weg), l(stand, j)));
+                }
+                x += 4;
+            }
+        }
+    }
+}

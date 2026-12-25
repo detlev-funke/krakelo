@@ -54,6 +54,31 @@ describe('Zeichnen', { concurrency: 4 }, () => {
     for (const [k, v] of Object.entries(r)) assert.deepEqual(v, [0, 0], k);
   }));
 
+  test('Beim Zeichnen wird nur die Spitze erneuert, und das Bild ist in jedem Augenblick dasselbe wie ganz neu gemalt', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const { BRUSHES } = await import('/js/brushes.js'), out = {}, g = (t) => [640 + Math.cos(t * 9) * (120 + t * 150) + 3 * Math.sin(t * 190), 400 + Math.sin(t * 11) * (90 + t * 130)], stueck = V.stueck; let teile = 0; V.stueck = function (q) { teile++; stueck.call(this, q); };
+      const grund = strich('a', linie(-300, -60, 300, 60), { b: 'marker', s: 60, c: '#2255dd' }), oben = strich('b', linie(-300, 80, 300, -40), { b: 'marker', s: 60, c: '#22aa44' });
+      const lauf = (name, l, sym) => {
+        ebenen(l); K.prefs.sym = { ...K.prefs.sym, art: sym || 'aus', n: 6, x: 0, y: 0 }; voll(); teile = 0; let max = 0; zeig('down', ...g(0)); V.frame();
+        for (let i = 1; i <= 90; i++) { zeig('move', ...g(i / 90 - 0.005)); zeig('move', ...g(i / 90)); V.frame(); if (i % 15) continue; const a = V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height).data; V.request(); V.frame(); max = Math.max(max, diff(a, V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height).data, 60)); }
+        zeig('up', ...g(1)); out[name] = [max, teile > 60];
+      };
+      for (const b of BRUSHES) if (b.kind !== 'wash') { K.set('brush', b.id); lauf(b.id, [{ items: [grund] }]); lauf(b.id + ' gespiegelt', [{ items: [grund] }], 'dreh'); }
+      K.set('brush', 'feder'); for (const [m, o, m2, o2] of [['normal', 0.5], ['multiply', 1], ['normal', 1, 'normal', 1], ['normal', 1, 'multiply', 0.7]]) { const l = [{ b: m, o, items: [grund] }]; if (m2) l.push({ b: m2, o: o2, items: [oben] }); lauf([m, o, m2, o2].join(' '), l); }
+      return out;
+    });
+    // Einzelne Kantenpixel rundet der Browser je nach Pfadlänge anders; ein vergessenes Stück wären Hunderte
+    for (const [k, [max, teilweise]] of Object.entries(r)) { assert.ok(max <= 12, `${k}: ${max} Farbwerte anders`); assert.ok(teilweise, k + ' malt ganze Bilder'); }
+  }));
+
+  test('Speichern und Vorschaubild warten, bis der Stift ruht; dauert es zu lange, wird ohne neues Vorschaubild gespeichert', () => mit(async ({ page, app }) => {
+    await app(() => { zieh(weg(300, 300, 500, 300)); zeig('down', 300, 400); }); await page.waitForTimeout(1900); assert.equal(await app(() => !!S.doc.saved), false, 'nicht mitten im Strich');
+    await app(() => zeig('up', 500, 420)); await page.waitForFunction(() => window.krakelo.store.doc.thumb && window.krakelo.store.doc.saved && !window.krakelo.store.dirty, null, { timeout: 6000 });
+    await app(() => { const alt = Date.now; window.alt = S.doc.thumb; zieh(weg(300, 500, 700, 500)); zeig('down', 300, 550); Date.now = () => alt() + 20000; zeig('move', 340, 560); S.dirty = true; S.dispatchEvent(new CustomEvent('change', { detail: { label: 'x' } })); });
+    await page.waitForFunction(() => window.krakelo.store.doc.altesBild, null, { timeout: 6000 }); assert.equal(await app(() => S.doc.thumb === window.alt), true);
+    await app(() => zeig('up', 500, 560)); await page.waitForFunction(() => window.krakelo.store.doc.altesBild === false && window.krakelo.store.doc.thumb !== window.alt, null, { timeout: 8000 });
+  }));
+
   test('Ebenen mit Deckkraft, Mischmodus und Ebenen darüber: nichts springt, die aktive Ebene ändert das Bild nicht', () => mit(async ({ app }) => {
     const r = await app(() => {
       const a = strich('a', linie(-300, -60, 300, 60), { b: 'marker', s: 60, c: '#2255dd' }), b = strich('b', linie(-300, 80, 300, -40), { b: 'marker', s: 60, c: '#22aa44' }), out = {};

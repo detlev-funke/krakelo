@@ -3,9 +3,10 @@
 // sind, liegen als Gruppe mit n: 1 im Dokument und werden gemeinsam gerechnet.
 import { mul, inv, apply, scaleOf, emptyBox, addPt, union, boxOf, grow, clamp, hits, uid, I } from './geom.js';
 import { brushOf } from './brushes.js';
-import { sample } from './vectorize.js';
+import { sample, Abtastung } from './vectorize.js';
 import { strokeGeo } from './scene.js';
 import { Nass, relief } from './nass.js';
+import { auftragKern } from './kern.js';
 import { stoff, schicht, kodiert } from './color.js';
 import { bestelle, streiche, offen, jetzt, viele, rechneAus } from './werk.js';
 import { felder, packe, kannGL, schnell, langsam } from './nassbild.js';
@@ -43,33 +44,46 @@ const merk = new WeakMap(), sig = (e) => [num(e.p), e.s, e.l, e.g, e.c, e.c2, e.
 const schluessel = (el) => { let k = merk.get(el); if (!k) merk.set(el, (k = el.t === 'g' ? el.c.map((e) => sig(e) + '@' + e.m).join('|') : sig({ ...el, n: 1 }))); return k; };
 
 // ---------- Auftragen ----------
-let deckung, stand, beruehrt;
+/** Je Zelle die größte Deckung aller Abdrücke und der Weg dort. Dasselbe wie auftrag() in wasm/src/nass.rs */
+function abdruecke(T, F, G, rau, papier) {
+  const deckung = new Float32Array(F * G), stand = new Float32Array(F * G);
+  for (let i = 0; i < T.length; i += 6) {
+    const cx = T[i], cy = T[i + 1], r = T[i + 2], zahn = T[i + 3], kraft = T[i + 4], weg = T[i + 5];
+    for (let y = Math.max(0, Math.floor(cy - r - 1)), y1 = Math.min(G - 1, cy + r + 1); y <= y1; y++) for (let x = Math.max(0, Math.floor(cx - r - 1)), x1 = Math.min(F - 1, cx + r + 1); x <= x1; x++) {
+      const j = y * F + x, g = r * rau[j] - Math.hypot(x - cx, y - cy); if (g <= 0) continue;
+      let f = Math.min(1, g / 1.6); if (zahn > 0) f *= clamp((papier[j] - zahn) * 7 + 0.5, 0, 1); if (f <= 0.01) continue;
+      const t = f * kraft; if (t > deckung[j]) { deckung[j] = t; stand[j] = weg; }
+    }
+  }
+  return { deckung, stand };
+}
 /** Pinselabdrücke eines Strichs in Papierpunkten: x, y, Druck und Weg bis dorthin, hintereinander */
 function stempel(e) {
-  const o = []; let weg = 0;
-  for (const run of sample(strokeGeo(e), 0.12, null, Math.max(0.5, (e.s * 0.09)))) for (let i = 0; i < run.length; i += 3) { if (i) weg += Math.hypot(run[i] - run[i - 3], run[i + 1] - run[i - 2]); o.push(...apply(e.m, run[i], run[i + 1]), run[i + 2], weg); }
+  const o = []; let weg = 0; if (e.live?.abdruck) return e.live.abdruck(e);
+  for (const run of sample(strokeGeo(e), 0.12, null, abstand(e))) for (let i = 0; i < run.length; i += 3) { if (i) weg += Math.hypot(run[i] - run[i - 3], run[i + 1] - run[i - 2]); o.push(...apply(e.m, run[i], run[i + 1]), run[i + 2], weg); }
   return o;
 }
+const abstand = (e) => Math.max(0.5, e.s * 0.09);
 /** Setzt einen Strich ins Gitter: Der Pinsel gibt Wasser und Pigment ab, wird unterwegs leerer und streift trocken nur noch die Kuppen */
 function auftragen(sim, e, st = stempel(e), lang = Math.max(1e-6, (st.at(-1) || 0) * 0.75)) {
-  const { nx, ny, x0, y0, zelle: Z, w, s, q, h, on } = sim, n = nx * ny, wet = e.w ?? 0.5, k = scaleOf(e.m), R = (e.s / 2) * k, br = brushOf('aqua');
-  if (!deckung || deckung.length < n) { deckung = new Float32Array(n); stand = new Float32Array(n); beruehrt = new Int32Array(n); }
-  const a = sim.stoffe.findIndex((f) => f.hex === e.c), b = e.c2 ? sim.stoffe.findIndex((f) => f.hex === e.c2) : -1, { H, N } = relief(); let zahl = 0;
+  const { nx, ny, x0, y0, zelle: Z, w, s, q, h, on } = sim, wet = e.w ?? 0.5, k = scaleOf(e.m), R = (e.s / 2) * k, br = brushOf('aqua');
+  const a = sim.stoffe.findIndex((f) => f.hex === e.c), b = e.c2 ? sim.stoffe.findIndex((f) => f.hex === e.c2) : -1, { H, N } = relief(), T = [], von = [nx, ny], bis = [0, 0];
   for (let i = 0; i < st.length; i += 4) {
     const p = st[i + 2], weg = st[i + 3], cx = st[i] / Z - x0, cy = st[i + 1] / Z - y0, r = (R * br.w(p)) / Z; if (cx + r < 0 || cy + r < 0 || cx - r > nx || cy - r > ny) continue;
     // Vorrat: ein nasser Pinsel reicht weit, ein fast trockener reißt bald auf. Druck presst nach.
-    const rest = Math.exp(-weg / (e.s * (22 + 90 * wet))), saft = wet * rest, zahn = clamp(0.5 - saft * 2.6 - p * 0.35 + (1 - rest) * 0.42, 0, 0.8);
-    for (let y = Math.max(1, Math.floor(cy - r - 1)), y1 = Math.min(ny - 2, cy + r + 1); y <= y1; y++) for (let x = Math.max(1, Math.floor(cx - r - 1)), x1 = Math.min(nx - 2, cx + r + 1); x <= x1; x++) {
-      const j = y * nx + x, u = (Math.floor((x + x0) * Z * 0.31) & (N - 1)), v = (Math.floor((y + y0) * Z * 0.31) & (N - 1));
-      const g = r * (1 + (H[v * N + u] - 0.5) * 0.16) - Math.hypot(x - cx, y - cy); if (g <= 0) continue;
-      let f = Math.min(1, g / 1.6); if (zahn > 0) f *= clamp((h[j] - zahn) * 7 + 0.5, 0, 1); if (f <= 0.01) continue;
-      const t = f * (0.55 + 0.45 * rest); if (!deckung[j]) beruehrt[zahl++] = j; if (t > deckung[j]) { deckung[j] = t; stand[j] = weg; }
-    }
+    const rest = Math.exp(-weg / (e.s * (22 + 90 * wet))), saft = wet * rest, zahn = clamp(0.5 - saft * 2.6 - p * 0.35 + (1 - rest) * 0.42, 0, 0.8); T.push(cx, cy, r, zahn, 0.55 + 0.45 * rest, weg);
+    von[0] = Math.min(von[0], cx - r - 1); von[1] = Math.min(von[1], cy - r - 1); bis[0] = Math.max(bis[0], cx + r + 2); bis[1] = Math.max(bis[1], cy + r + 2);
   }
+  // Nur das Fenster rechnen, in das der Strich fällt; der äußerste Rand des Gitters bleibt frei
+  const X = Math.max(1, Math.floor(von[0])), Y = Math.max(1, Math.floor(von[1])), F = Math.min(nx - 1, Math.floor(bis[0])) - X, G = Math.min(ny - 1, Math.floor(bis[1])) - Y; if (F <= 0 || G <= 0) return sim;
+  for (let i = 0; i < T.length; i += 6) { T[i] -= X; T[i + 1] -= Y; }
+  const m = F * G, rau = new Float32Array(m), papier = new Float32Array(m), sp = new Int32Array(F); for (let x = 0; x < F; x++) sp[x] = Math.floor((x + X + x0) * Z * 0.31) & (N - 1);
+  for (let y = 0; y < G; y++) { const v = (Math.floor((y + Y + y0) * Z * 0.31) & (N - 1)) * N, o = y * F; for (let x = 0; x < F; x++) rau[o + x] = 1 + (H[v + sp[x]] - 0.5) * 0.16; papier.set(h.subarray((y + Y) * nx + X, (y + Y) * nx + X + F), o); }
+  const { deckung, stand } = auftragKern(T, F, G, rau, papier) || abdruecke(T, F, G, rau, papier);
   const W = 0.16 + 0.95 * wet, P = (1.12 - 0.86 * wet) * (e.o ?? 1);
-  for (let i = 0; i < zahl; i++) {
-    const j = beruehrt[i], f = deckung[j]; deckung[j] = 0; if (on[j] === 255) continue; w[j] += W * f * (1 - 0.45 * Math.min(1, w[j])); if (sim.art.saugt) s[j] = Math.max(s[j], sim.c[j] * 0.5 * f);
-    if (b < 0) q[a][j] += P * f; else { const t = clamp(stand[j] / lang, 0, 1); q[a][j] += P * f * t; q[b][j] += P * f * (1 - t); }
+  for (let i = 0; i < m; i++) {
+    const f = deckung[i], j = (Y + ((i / F) | 0)) * nx + X + (i % F); if (!f || on[j] === 255) continue; w[j] += W * f * (1 - 0.45 * Math.min(1, w[j])); if (sim.art.saugt) s[j] = Math.max(s[j], sim.c[j] * 0.5 * f);
+    if (b < 0) q[a][j] += P * f; else { const t = clamp(stand[i] / lang, 0, 1); q[a][j] += P * f * t; q[b][j] += P * f * (1 - t); }
     sim.wach(j);
   }
   if (e.nei) sim.neigung = e.nei * 0.13; return sim;
@@ -260,6 +274,11 @@ class Vorschau {
     const gl = kannGL(p.f), s = gl ? schnell(p.f, J.slice(0, 4), [J[0] * X + J[2] * Y + J[4], J[1] * X + J[3] * Y + J[5]], W, H, { zelle: Z, ort: [p.x, p.y], arten, lesen: true, alt: (this.alt ||= {}) }) : lege(p, {});
     for (const a of arten) { const c = blaetter[a].getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(X, Y, W, H); if (gl) { c.drawImage(s[a], X, Y); continue; } c.save(); c.beginPath(); c.rect(X, Y, W, H); c.clip(); c.setTransform(...G); c.imageSmoothingQuality = 'high'; c.drawImage(s[a], 0, 0); c.restore(); }
   }
+  /** Wie stempel(), rechnet aber nur, was seit dem vorigen Bild anders ist */
+  abdruck(e) {
+    const A = (this.A ||= new Abtastung(0.12, abstand(e))), o = (this.roh ||= []), n = A.weiter(strokeGeo(e)), r = A.run; o.length = Math.min(o.length, n * 4);
+    for (let i = o.length / 4; i < r.length / 3; i++) o.push(r[i * 3], r[i * 3 + 1], r[i * 3 + 2], i ? o[i * 4 - 1] + Math.hypot(r[i * 3] - r[i * 3 - 3], r[i * 3 + 1] - r[i * 3 - 2]) : 0); return o.slice();
+  }
   zeichne(ctx, el, S, env, a, bild = blaetter) {
     const arten = env.dark || env.leer || stoff(el.c).deck <= 0.3 && !(el.c2 && stoff(el.c2).deck > 0.3) ? ['cv'] : ['mal', 'licht'], misch = env.dark ? ['source-over'] : arten.length > 1 ? ['multiply', 'lighter'] : ['multiply'];
     if (this.el !== el) { this.el = el; this.#neu(el, S, env, arten); }
@@ -282,7 +301,7 @@ export class Pinselzug {
   /** Fängt der Strich in nasser Farbe an? */
   inNass(z) { z = { ...z, p: z.p.slice() }; return this.nass.some((o) => this.#trifft(o, z)); }
   /** Der Strich, solange er entsteht. bild: gemeinsam für alle Bilder dieses Strichs */
-  vorschau(z) { z = { ...z, n: 1, p: z.p.slice(), live: (this.bild ||= new Vorschau()) }; if (rechenbar(z)) return z; const { n, live, ...ohne } = z; return ohne; }
+  vorschau(z) { z = { ...z, n: 1, live: (this.bild ||= new Vorschau()) }; if (rechenbar(z)) return z; const { n, live, ...ohne } = z; return ohne; }
   /** Element für den fertigen Strich z: allein oder vereint mit den Pfützen, die er berührt */
   element(z, id = z.id) {
     // Eigene Punktliste: Die wächst beim Zeichnen weiter, Zwischenspeicher hängen aber an ihr

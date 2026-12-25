@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mul, inv, apply, clipPoly, rng, mirror } from '../js/geom.js';
-import { vectorize, recognizeShape, sample, LEVELS } from '../js/vectorize.js';
+import { Wuchs, Abtastung, vectorize, recognizeShape, sample, LEVELS } from '../js/vectorize.js';
 import { BRUSHES, strokePolys } from '../js/brushes.js';
 import { GENERATORS, defaults, generate, cleanGen, symmetry, SYMMETRIES, LSYS } from '../js/generators.js';
 import { mixPigments, hexToRgb } from '../js/color.js';
@@ -111,4 +111,19 @@ test('Stück für Stück gezeichnet ergibt genau dasselbe wie auf einmal', () =>
 test('Schnelle Schwünge gelten nicht als Zittern', () => {
   const p = curve((t) => [150 * Math.cos(t * 40), 150 * Math.sin(t * 40)], 160), s = sample(vectorize(p, 'auto', 0.35), 0.1).flat(); let d = 0;
   for (let i = 60; i < s.length - 60; i += 3) d = Math.max(d, Math.abs(Math.hypot(s[i], s[i + 1]) - 150)); assert.ok(d < 4, String(d));
+});
+
+test('Ein wachsender Strich ergibt Zahl für Zahl dasselbe wie in einem Zug, auch wenn sich das Ende noch ändert', async () => {
+  const { Wuchs, Abtastung } = await import('../js/vectorize.js'), { Stationen, stations, ribbon, widthFn } = await import('../js/brushes.js'), gleich = (a, b, n) => assert.deepEqual([...a], [...b], n);
+  for (let s = 1; s <= 24; s++) {
+    const z = rng(s), stufe = ['auto', 0, 1, 2, 3, 4][s % 6], glatt = [0.35, 0, 0.7, 1, 0.1][s % 5], W = new Wuchs(stufe, glatt), A = new Abtastung(0.05, 3), O = new Stationen(() => 7), p = []; let x = 0, y = 0, w = 0, marken = [null], stuecke = [];
+    for (let i = 0; i < 160; i++) {
+      if (s % 3 === 0) { if (i % 25 === 0) w += 2; } else w += (z() - 0.5) * 1.2; const v = s % 4 ? 2 + z() * 14 : z() < 0.3 ? 0.03 : 3; x += Math.cos(w) * v; y += Math.sin(w) * v; p.push(x, y, 0.2 + 0.6 * z()); if (z() < 0.6) continue;
+      const r = p.slice(); if (s % 5 === 0 && r.length > 27) for (let k = 0; k < 9; k++) r[r.length - 1 - k * 3] *= k / 9; // auslaufendes Ende des Tuschepinsels
+      const g = W.weiter(r), n = A.weiter(g), ganz = vectorize(r, stufe, glatt), wo = `${s}/${i}`; for (const k of ['curves', 'press', 'cum']) gleich(g[k], ganz[k], k + wo);
+      const run = sample(ganz, 0.05, null, 3)[0]; gleich(A.run, run, 'Abtastung ' + wo); O.weiter(A.run, n); assert.deepEqual(O.orte, stations(run, () => 7), 'Orte ' + wo);
+      const f = widthFn(BRUSHES[2], 6, A.run), alle = [], rest = []; ribbon(run, f, f, 0.05, alle); while (marken.length > 1 && marken.at(-1).naechst >= n) marken.pop(); stuecke.length = marken.length - 1;
+      ribbon(A.run, f, f, 0.05, rest, null, { von: marken.at(-1), marke: (m) => { stuecke.push(rest.splice(0)); marken.push(m); } }); assert.deepEqual([...stuecke.flat(), ...rest], alle, 'Band ' + wo);
+    }
+  }
 });

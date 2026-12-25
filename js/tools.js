@@ -2,8 +2,9 @@
 import { mul, inv, apply, boxOf, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
-import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox, zuSehen } from './scene.js';
+import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox, zuSehen, kennt, feinheit } from './scene.js';
 import { drawLayers } from './view.js';
+import { LiveStrich } from './livestrich.js';
 import { symmetry, achse, mitAchse } from './generators.js';
 import { mixPigments, rgbToHex } from './color.js';
 import { Handgriff, HOECHSTENS } from './acryl.js';
@@ -15,7 +16,7 @@ const RUHE = 8; // so weit (px) darf ein ruhender Finger zittern
 
 export class Tools {
   constructor(app) {
-    this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9; this.penDown = null;
+    this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = this.fertigUm = -1e9; this.penDown = null;
     verbinde(this.view, () => !!this.mode?.zug); // während eines Strichs steht die Uhr der nassen Farbe
     verbindeWerk(this.view); const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
     on('pointerdown', (e) => this.down(e)); on('pointermove', (e) => this.move(e));
@@ -26,8 +27,11 @@ export class Tools {
     // Safari: Doppeltipp-Zoom, Lupe und Scribble auf der Zeichenfläche verhindern
     for (const t of ['touchstart', 'touchmove', 'gesturestart']) on(t, (e) => e.preventDefault(), { passive: false });
     this.view.overlay = (x) => this.overlay(x);
+    this.view.vor = () => { const m = this.mode; if (m?.t === 'draw' && m.offen) this.showLive(); }; // je Bild einmal, egal wie viele Zeigerpunkte kamen
   }
   get tool() { return this.app.prefs.tool; }
+  /** Wird gerade gezeichnet oder gleich weiter? Nebenarbeiten warten dann */
+  beschaeftigt() { return !!this.mode || performance.now() - this.fertigUm < 700; }
   pos(e) { return [e.clientX - this.view.left, e.clientY - this.view.top]; }
   fingerDraws() { const f = this.app.prefs.finger; return f === 'ja' || (f === 'auto' && !this.app.penSeen); }
 
@@ -62,7 +66,7 @@ export class Tools {
   }
   move(e) {
     const [x, y] = this.pos(e), p = this.ptr.get(e.pointerId), m = this.mode, { view } = this;
-    if (e.pointerType !== 'touch') { this.cursor = [x, y]; if (['radierer', 'stift', 'acryl'].includes(this.tool)) view.request(); }
+    if (e.pointerType !== 'touch') { this.cursor = [x, y]; if (['radierer', 'acryl'].includes(this.tool)) view.request(); }
     if (e.pointerType === 'pen') this.lastPen = e.timeStamp;
     if (!p) { if (this.tool === 'auswahl' && !m) this.hoverCursor(x, y); return; }
     const ox = p.x, oy = p.y; p.x = x; p.y = y;
@@ -84,7 +88,7 @@ export class Tools {
   up(e, cancelled) {
     const p = this.ptr.get(e.pointerId), m = this.mode, [x, y] = this.pos(e), { view, app } = this;
     this.ptr.delete(e.pointerId); if (this.penDown === e.pointerId) { this.penDown = null; this.lastPen = e.timeStamp; }
-    if (!m || !p) return;
+    if (!m || !p) return; this.fertigUm = performance.now();
     if (m.t === 'pinch') {
       const left = [...this.ptr.values()].filter((q) => q.type === 'touch').length;
       if (left >= 2) { this.pinchBase(); return; }
@@ -196,19 +200,21 @@ export class Tools {
         }, 550);
       }
     }
-    this.showLive();
+    m.offen = true; this.view.request(true);
   }
   showLive() {
-    const m = this.mode, el = { ...m.el, p: m.el.p.slice() };
+    const m = this.mode, el = { ...m.el, p: m.el.p.slice() }; m.offen = false;
     if (el.l === 5 && !m.snap) el.l = 2; // Form rastet erst beim Loslassen ein
     if (brushOf(el.b).taper && el.p.length > 9) taper(el.p, true, !m.pen); // wie nach dem Loslassen, sonst springt das Ende
-    const E = m.zug ? m.zug.vorschau(el) : el; this.view.live = { items: (m.sym || [I]).map((T) => [E, T]) };
-    this.app.dispatchEvent(new CustomEvent('live', { detail: el })); this.view.request();
+    const anders = (m.wuchs ||= new LiveStrich()).weiter(el, feinheit(mul(this.view.matrix(this.view.dpr), el.m))); kennt(el, m.wuchs.geo); if (!m.zug) el.wuchs = m.wuchs;
+    const E = m.zug ? m.zug.vorschau(el) : el; this.view.zeige((m.sym || [I]).map((T) => [E, T]), anders);
+    if (!m.malt) { m.malt = true; this.app.dispatchEvent(new CustomEvent('live', { detail: el })); }
   }
   endStroke(m) {
     clearTimeout(this.hold); const { app, view } = this, el = m.el; view.live = null;
     if (brushOf(el.b).taper && el.p.length > 9) taper(el.p, true, !m.pen);
     if (el.p.length === 3) el.p[2] = Math.max(el.p[2], 0.5);
+    if (m.wuchs) { m.wuchs.weiter(el, m.wuchs.b); kennt(el, m.wuchs.geo); }
     app.dispatchEvent(new Event('live'));
     if (m.zug) {
       const E = m.zug.element(el), alt = m.zug.ersetzt, L = app.store.layer; view.hidden = null;

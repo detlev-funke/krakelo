@@ -1,6 +1,7 @@
 // Kamera, Ebenen-Zusammensetzung und Bildaufbau.
 import { mul, inv, clamp, boxOf, grow, isEmpty, hits, union } from './geom.js';
 import { drawEl, boxOfAll, worldBox, zuSehen } from './scene.js';
+import { trenne } from './livestrich.js';
 import { gilt } from './standbild.js';
 import { bildAnfang, bildEnde } from './werk.js';
 import { brushOf } from './brushes.js';
@@ -127,19 +128,20 @@ export class View extends EventTarget {
   toScreen(x, y) { const c = this.cam; return [(x - c.x) * c.z + this.W / 2, (y - c.y) * c.z + this.H / 2]; }
   redraw() { this.dirty = true; this.clip = null; this.request(); }
   /** Nur ein Weltrechteck neu zeichnen */
-  redrawBox(b) {
+  redrawBox(b, teil = false) {
     if (this.dirty && !this.clip) return;
     const s = grow(boxOf(this.matrix(this.dpr), b), 3 * this.dpr).map((v, i) => (i < 2 ? Math.floor(v) : Math.ceil(v)));
     const c = [Math.max(0, s[0]), Math.max(0, s[1]), Math.min(this.below.width, s[2]), Math.min(this.below.height, s[3])];
     if (isEmpty(c)) return;
-    this.clip = this.clip ? union(this.clip, c) : c; this.dirty = true; this.request();
+    this.clip = this.clip ? union(this.clip, c) : c; this.dirty = true; this.request(teil);
   }
   /** Nur ein Rechteck in Gerätepixeln neu zeichnen (laufende nasse Farbe) */
-  redrawRect(r) { const M = inv(this.matrix(this.dpr)); this.redrawBox(boxOf(M, r)); }
+  redrawRect(r) { const M = inv(this.matrix(this.dpr)); this.redrawBox(boxOf(M, r), true); }
   /** Bald ganz neu zeichnen, mehrere Anlässe zusammengefasst */
   redrawSoon() { this.bald ||= setTimeout(() => { this.bald = 0; this.redraw(); }, clamp(this.cost * 6, 180, 1500)); }
   drawnKey() { const c = this.cam; return `${c.x},${c.y},${c.z},${this.W},${this.H}`; }
-  request() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.frame(); }); }
+  /** teil: Es ändert sich nur, was der Live-Strich oder this.clip meldet. Alles andere braucht ein volles Bild */
+  request(teil = false) { if (!teil) this.voll = true; if (!this.raf && !this.vorher) this.raf = requestAnimationFrame(() => { this.raf = 0; this.frame(); }); }
   setCam(c, moving = true) {
     const z = clamp(c.z ?? this.cam.z, ZMIN, ZMAX);
     this.cam = { x: c.x ?? this.cam.x, y: c.y ?? this.cam.y, z };
@@ -165,6 +167,7 @@ export class View extends EventTarget {
    */
   renderScene() { if (this.clip) { this.male(); return; } bildAnfang(); try { this.male(); } finally { bildEnde(); } }
   male() {
+    this.spur = null;
     const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip, grob: !!this.moving, fein: { ms: this.moving || this.steht ? 14 : 70, zahl: 1.2e7 }, ...(this.steht && { acryl: { ms: 8 }, skizze: 0, wasch: 0 }) }), full = [0, 0, env.w, env.h], q = this.clip || full;
     const i = store.layers.indexOf(store.layer), act = store.layer, top = store.layers.slice(i + 1).filter(visible), skip = this.hidden, xf = this.xf?.lift ? null : this.xf;
     const hide = this.xf?.lift && !this.xf.dup ? new Set([...(skip || []), ...this.xf.ids]) : skip;
@@ -210,10 +213,15 @@ export class View extends EventTarget {
     const c = this.layerCanvas('lift').getContext('2d'), env = this.env(), S = mul(this.matrix(this.dpr), M); clear(c, [0, 0, env.w, env.h]);
     for (const el of this.xf.els) drawEl(c, el, S, env);
   }
+  /** Zeigt den Live-Strich. anders: geänderter Bereich in Strichkoordinaten, null = alles */
+  zeige(items, anders) {
+    const alt = this.live; this.live = { items, anders: !alt || (alt.offen && !alt.anders) || !anders ? null : alt.offen ? union(alt.anders, anders) : anders, offen: true }; this.request(true);
+  }
   frame() {
-    const { ctx } = this, now = performance.now(), d = this.dpr;
+    this.vorher = true; this.vor?.(); this.vorher = false; const { ctx } = this, now = performance.now(), d = this.dpr, teil = !this.voll && !this.steht && !this.xf && (!this.dirty || (this.clip && !this.moving)) && !(this.live?.offen && !this.live.anders), stelle = this.dirty ? this.clip : null; this.voll = false;
     if (this.dirty && !(this.moving && this.cost > 5 && now - this.at < Math.min(600, this.cost * 20))) { this.renderScene(); if (this.xf && !this.xf.lift) this.xf.slow = performance.now() - now > 12 ? this.xf.slow + 1 : 0; }
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    if (teil && !this.dirty) { this.stueck(stelle); this.dispatchEvent(new Event('frame')); return; }
     const D = this.drawn, c = this.cam, same = !this.dirty || (D && D.x === c.x && D.y === c.y && D.z === c.z), full = [0, 0, this.below.width, this.below.height];
     const put = (cv) => {
       if (same) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cv, 0, 0); return; }
@@ -225,17 +233,37 @@ export class View extends EventTarget {
     if (this.live) this.drawLive(ctx, full, same && !this.dirty);
     if (this.pure && !this.split && !this.steht && !(this.live && same && !this.dirty)) put(this.extra.above);
     if (this.xf?.lift && this.extra.lift) { const S = this.matrix(d), T = mul(mul(S, mul(this.xf.M, inv(this.xf.lift))), inv(S)); ctx.setTransform(...T); ctx.drawImage(this.extra.lift, 0, 0); }
+    if (this.live) this.live.offen = false;
     if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); ctx.save(); this.overlay(ctx); ctx.restore(); }
     this.dispatchEvent(new Event('frame'));
   }
+  /** Erneuert nur die Stellen, an denen sich etwas geändert hat; alles andere steht noch vom vorigen Bild da */
+  stueck(stelle) {
+    const { ctx, live, dpr: d } = this, w = this.below.width, h = this.below.height, S = this.matrix(d), rs = stelle ? [stelle] : [];
+    if (live?.offen && !isEmpty(live.anders)) for (const [el, M] of live.items) rs.push(boxOf(mul(M ? mul(S, M) : S, el.m), live.anders));
+    if (live) live.offen = false;
+    const nur = trenne(rs.map((r) => [Math.max(0, Math.floor(r[0]) - 2), Math.max(0, Math.floor(r[1]) - 2), Math.min(w, Math.ceil(r[2]) + 2), Math.min(h, Math.ceil(r[3]) + 2)])); if (!nur.length) return;
+    ctx.save(); ctx.beginPath(); for (const r of nur) ctx.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]); ctx.clip();
+    const spur = this.sprueh(S); for (const r of nur) copy(ctx, spur ? this.extra.spur : this.split ? this.extra.whole : this.below, r);
+    if (live) this.drawLive(ctx, [0, 0, w, h], true, nur, spur && { orte: [spur] }); else if (this.pure && !this.split) for (const r of nur) copy(ctx, this.extra.above, r);
+    if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); ctx.save(); this.overlay(ctx); ctx.restore(); }
+    ctx.restore();
+  }
+  /** Airbrush: Hunderte Sprühpunkte liegen übereinander. Was feststeht, kommt auf eine Kopie des Untergrunds. Ergebnis: Zahl der Punkte dort */
+  sprueh(S) {
+    const { live } = this, W = live?.items[0]?.[0].wuchs; if (!W?.fest || W.blatt.length || !W.st.length || this.split) return 0;
+    if (!this.spur || this.spur.W !== W || this.spur.n > W.k) { const c = this.layerCanvas('spur').getContext('2d'); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; copy(c, this.below, [0, 0, this.below.width, this.below.height]); this.spur = { W, n: 0 }; }
+    const { n } = this.spur; if (W.fest > n) { const c = this.extra.spur.getContext('2d'), env = this.env({ orte: [n, W.fest] }); for (const [el, M] of live.items) drawEl(c, el, M ? mul(S, M) : S, env); this.spur.n = W.fest; }
+    return this.spur.n;
+  }
   /** Live-Strich genau so, wie er nach dem Loslassen aussieht: in seiner Ebene, mit Deckkraft, Mischmodus und allem, was darüber liegt. */
-  drawLive(ctx, full, exact) {
-    const S = this.matrix(this.dpr), env = this.env(), items = this.live.items.map(([el, M]) => [el, M ? mul(S, M) : S]), l = this.app.store.layer;
-    const one = (c, e = env) => { for (const [el, T] of items) if (!e.clip || hits(boxOf(T, worldBox(el)), e.clip)) drawEl(c, el, T, e); };
+  drawLive(ctx, full, exact, nur = null, mehr = null) {
+    const S = this.matrix(this.dpr), env = this.env(nur && { nur, ...mehr }), oben = () => { if (this.pure && !this.split) for (const r of nur || [full]) copy(ctx, this.extra.above, r); }, items = this.live.items.map(([el, M]) => [el, M ? mul(S, M) : S]), l = this.app.store.layer;
+    const one = (c, e = env) => { for (const [el, T] of items) { const B = (nur || e.clip) && boxOf(T, worldBox(el)); if ((!e.clip || hits(B, e.clip)) && (!nur || nur.some((r) => hits(B, r)))) drawEl(c, el, T, e); } };
     const b = items.reduce((r, [el, T]) => union(r, boxOf(T, worldBox(el))), [Infinity, Infinity, -Infinity, -Infinity]);
-    const q = [Math.max(0, Math.floor(b[0]) - 3), Math.max(0, Math.floor(b[1]) - 3), Math.min(full[2], Math.ceil(b[2]) + 3), Math.min(full[3], Math.ceil(b[3]) + 3)];
-    if (isEmpty(q) || !exact) { if (!isEmpty(q)) one(ctx); if (exact && this.pure && !this.split) copy(ctx, this.extra.above, full); return; }
-    if (!this.split) { one(ctx); if (this.pure) copy(ctx, this.extra.above, full); return; }
+    const n = nur ? nur.reduce(union) : full, q = [Math.max(n[0], Math.floor(b[0]) - 3), Math.max(n[1], Math.floor(b[1]) - 3), Math.min(n[2], Math.ceil(b[2]) + 3), Math.min(n[3], Math.ceil(b[3]) + 3)];
+    if (isEmpty(q) || !exact) { if (!isEmpty(q)) one(ctx); if (exact) oben(); return; }
+    if (!this.split) { one(ctx); oben(); return; }
     ctx.save(); ctx.beginPath(); ctx.rect(q[0], q[1], q[2] - q[0], q[3] - q[1]); ctx.clip();
     copy(ctx, this.below, q);
     if (this.own) {
@@ -247,14 +275,23 @@ export class View extends EventTarget {
 }
 
 /** Rendert Elemente/Dokument in eine eigene Zeichenfläche (Export, Vorschau). eilig: nicht auf nasse Farbe warten, die noch gerechnet wird */
-export function renderTo(layers, paper, box, scale, assets, { bg = true, maxPx = 8192, eilig = false } = {}) {
+export function renderTo(layers, ...wie) { const { c, x, S, env, tmp } = aufbau(...wie); drawLayers(x, layers, S, env, null, tmp); return c; }
+/** Wie renderTo, aber in kurzen Häppchen, damit dazwischen gezeichnet werden kann. darf: null als Ergebnis, sobald es false liefert */
+export async function renderRuhig(darf, layers, ...wie) {
+  const { c, x, S, env, tmp } = aufbau(...wie); let t = performance.now();
+  for (const l of layers.filter(visible)) for (const teil of isPlain(l) ? l.items.map((e) => ({ ...l, items: [e] })) : [l]) {
+    drawLayers(x, [teil], S, env, null, tmp); if (performance.now() - t < 6) continue;
+    await new Promise((r) => setTimeout(r)); if (!darf()) return null; t = performance.now();
+  }
+  return c;
+}
+function aufbau(paper, box, scale, assets, { bg = true, maxPx = 8192, eilig = false } = {}) {
   const w = box[2] - box[0], h = box[3] - box[1], k = Math.min(scale, maxPx / w, maxPx / h);
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   const x = c.getContext('2d'), cam = { x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, z: k };
   if (bg) drawPaper(x, paper, cam, c.width, c.height, 1);
   let t; const tmp = () => { if (!t) { t = document.createElement('canvas'); t.width = c.width; t.height = c.height; } return t; };
   const S = [k, 0, 0, k, -box[0] * k, -box[1] * k];
-  drawLayers(x, layers, S, { w: c.width, h: c.height, dpr: 1, assets, dark: bg && lum(paper.c) < 0.4, leer: !bg, spaet: eilig, probe: eilig }, null, tmp);
-  return c;
+  return { c, x, S, tmp, env: { w: c.width, h: c.height, dpr: 1, assets, dark: bg && lum(paper.c) < 0.4, leer: !bg, spaet: eilig, probe: eilig } };
 }
 export const docBox = (layers) => layers.filter((l) => l.v).reduce((b, l) => union(b, boxOfAll(l.items)), [Infinity, Infinity, -Infinity, -Infinity]);
