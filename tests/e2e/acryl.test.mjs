@@ -96,7 +96,7 @@ describe('Acryl', { concurrency: 3 }, () => {
   it('Radieren macht Löcher, die mitfließen; Auswählen und Verschieben klappt', mit(async ({ app, set, draw, art, halt, fertig, px, items }) => {
     await halt(450, 350, 1400, BLAU); await fertig(); await set({ tool: 'radierer', eraserSize: 30 }); await draw((t) => [430 + 40 * t, 350]); assert.deepEqual(await px(450, 350), [255, 255, 255]); assert.equal((await items()).length, 1);
     await set({ tool: 'acryl' }); await art({ art: 'kippen' }); await draw((t) => [450, 350 + 50 * t]); await fertig(); assert.ok(nah(await px(450, 350), BLAU)); assert.deepEqual(await px(450, 400), [255, 255, 255], 'das Loch ist mitgeflossen'); assert.equal(await app(() => S.layer.items[0].weg), undefined);
-    await set({ tool: 'auswahl', selMode: 'rect' }); await draw((t) => [250 + 420 * t, 150 + 440 * t]); assert.equal(await app(() => S.sel.size), 1); await draw((t) => [450 + 200 * t, 340]); await fertig(); assert.ok(nah(await px(650, 350), BLAU)); assert.deepEqual(await px(400, 340), [255, 255, 255]);
+    await set({ tool: 'auswahl', selMode: 'rect' }); await draw((t) => [250 + 420 * t, 150 + 440 * t]); assert.equal(await app(() => S.sel.size), 1); await draw((t) => [450 + 200 * t, 340]); await fertig(); const neu = await px(650, 350); assert.ok(nah(neu, BLAU), `${neu}, ${await app(() => JSON.stringify([S.layer.items.map((e) => [e.m, e.weg, e.ops]), S.sel.size]))}`); assert.deepEqual(await px(400, 340), [255, 255, 255]);
     await app(() => window.krakelo.view.setCam({ z: 6 })); await fertig(); await app(() => window.krakelo.view.setCam({ z: 0.3 })); await fertig();
   }));
 
@@ -123,4 +123,30 @@ describe('Acryl', { concurrency: 3 }, () => {
     await page.locator('#t-acryl').tap(); await page.waitForSelector('#panel .napf.acryl'); const r = await app(() => { const g = [...document.querySelectorAll('#werkzeug button, #dock button, #dock input')].map((b) => b.getBoundingClientRect()), k = [...document.querySelector('#panel .body').children].map((b) => b.getBoundingClientRect()); return { aussen: g.filter((b) => b.left < 0 || b.right > innerWidth || b.bottom > innerHeight || b.width < 24).length, ueber: k.filter((b, i) => i && b.top < k[i - 1].bottom - 1).length }; });
     assert.deepEqual(r, { aussen: 0, ueber: 0 });
   }, { context: handy }));
+});
+
+// Rechnet viel: für sich allein, damit die Handgriffe der anderen Tests nicht ins Stocken geraten
+describe('Acryl, große Zeichnungen', { concurrency: 1 }, () => {
+  it('Großer Guss: Threads rechnen in Kacheln, nach einem Zug wird nur die Stelle erneuert, das Bild ist dasselbe', mit(async ({ app }) => {
+    const r = await app(async () => {
+      const V = window.krakelo.view, F = ['#d23c32', '#2746b8', '#f7e017', '#1488c4'], ops = []; let s = 5; const z = () => ((s = (s * 16807) % 2147483647) / 2147483647), out = {}; for (let i = 0; i < 24; i++) ops.push([0, z() * 400 - 200, z() * 300 - 150, 20 + z() * 35, F[i % 4]]); for (let t = 0; t < 5; t++) { let x = z() * 300 - 150, y = z() * 200 - 100; const a = z() * 6; for (let i = 0; i < 40; i++) { ops.push([1, x, y, 5 * Math.cos(a + i / 30), 5 * Math.sin(a + i / 30), 13]); x += 5 * Math.cos(a + i / 30); y += 5 * Math.sin(a + i / 30); } }
+      const lade = (o) => { S.load({ ...S.doc, layers: [{ ...S.doc.layers[0], items: [{ id: 'a', t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0.12, ops: o }] }] }); V.setCam({ x: 0, y: 0, z: 1.3 }, false); V.redraw(); }, bild = async () => { do { V.redraw(); V.frame(); await new Promise((o) => setTimeout(o, 10)); } while (A.acrylLaeuft()); V.redraw(); V.frame(); return V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height).data; };
+      const anders = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 60) n++; return n; };
+      for (const gl of [false, true]) {
+        GL.ohneGL(!gl); if (gl) GL.tempoGL(1e8); lade(ops.map((o) => o.slice())); await bild(); let punkte = 0; const P = CanvasRenderingContext2D.prototype, echt = P.putImageData; P.putImageData = function (d, ...a) { punkte += d.width * d.height; return echt.call(this, d, ...a); };
+        const alt = S.layer.items[0], h = new A.Handgriff(alt, window.krakelo.prefs.acryl, alt.m); h.ops.push([1, -40, 10, 6, 2, 12], [1, -34, 12, 6, 2, 12]); h.live('a', 1.3, [-500, -300, 500, 300]); const neu = h.fertig('a'); h.ende(); punkte = 0; S.edit('Ziehen', () => neu); const nach = await bild(); P.putImageData = echt; const erneuert = punkte;
+        lade(neu.ops.map((o) => o.slice())); const frisch = await bild(); out[gl ? 'gl' : 'js'] = { erneuert, von: V.canvas.width * V.canvas.height, anders: anders(nach, frisch) };
+      } GL.ohneGL(false); return out;
+    });
+    console.log('Großer Guss', JSON.stringify(r)); assert.ok(r.js.erneuert > 0 && r.js.erneuert < r.js.von * 0.25, 'nur die Stelle'); for (const k of ['js', 'gl']) assert.ok(r[k].anders < r[k].von * 0.0005, `${k}: ${r[k].anders} Bildpunkte anders`);
+  }));
+
+  it('Beim Neustart steht das fertige Bild sofort da und weicht, sobald sich etwas ändert', mit(async ({ page, app, fertig }) => {
+    await app(async () => { const F = ['#d23c32', '#2746b8', '#f7e017', '#1488c4']; S.load({ ...S.doc, layers: [{ ...S.doc.layers[0], items: Array.from({ length: 60 }, (_, i) => ({ id: 'a' + i, t: 'a', m: [1, 0, 0, 1, (i % 10) * 110 - 500, Math.floor(i / 10) * 110 - 280], mi: 0.12, ops: [[0, 0, 0, 40, F[i % 4]], [0, 8, 5, 22, F[(i + 1) % 4]], [1, -20, 0, 9, 3, 10]] })) }] }); window.krakelo.view.setCam({ x: 0, y: 0, z: 1 }, false); S.touch(); });
+    await fertig(); await app(() => { window.krakelo.view.redraw(); window.krakelo.view.frame(); return window.krakelo.saveNow(); }); await page.waitForFunction(async () => !!(await (await caches.open('standbild')).match('./standbild')), null, { timeout: 15000 });
+    const lies = () => app(() => { const V = window.krakelo.view; V.frame(); return [...V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height).data]; }), vor = await lies();
+    // Threads halten still: Zu sehen ist dann nur, was das Standbild zeigt
+    await page.addInitScript(() => { Worker.prototype.postMessage = () => {}; }); await page.reload(); await page.waitForSelector('html[data-bereit]'); assert.equal(await app(() => !!window.krakelo.view.steht), true); const nach = await lies(); let anders = 0; assert.equal(nach.length, vor.length); for (let i = 0; i < vor.length; i += 4) if (Math.abs(vor[i] - nach[i]) + Math.abs(vor[i + 1] - nach[i + 1]) + Math.abs(vor[i + 2] - nach[i + 2]) > 90) anders++; assert.ok(anders < vor.length / 4 / 200, `${anders} Bildpunkte anders`);
+    await app(() => { const K = window.krakelo; K.view.pan(30, 0); K.view.frame(); }); assert.equal(await app(() => !!window.krakelo.view.steht), false);
+  }));
 });

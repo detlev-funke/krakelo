@@ -1,6 +1,7 @@
 // Kamera, Ebenen-Zusammensetzung und Bildaufbau.
 import { mul, inv, clamp, boxOf, grow, isEmpty, hits, union } from './geom.js';
 import { drawEl, boxOfAll, worldBox, zuSehen } from './scene.js';
+import { gilt } from './standbild.js';
 import { bildAnfang, bildEnde } from './werk.js';
 import { brushOf } from './brushes.js';
 import { leaves } from './model.js';
@@ -161,7 +162,7 @@ export class View extends EventTarget {
    */
   renderScene() { if (this.clip) { this.male(); return; } bildAnfang(); try { this.male(); } finally { bildEnde(); } }
   male() {
-    const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip, grob: !!this.moving, fein: { ms: this.moving ? 14 : 70, zahl: 1.2e7 } }), full = [0, 0, env.w, env.h], q = this.clip || full;
+    const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip, grob: !!this.moving, fein: { ms: this.moving || this.steht ? 14 : 70, zahl: 1.2e7 }, ...(this.steht && { acryl: { ms: 8 }, skizze: 0, wasch: 0 }) }), full = [0, 0, env.w, env.h], q = this.clip || full;
     const i = store.layers.indexOf(store.layer), act = store.layer, top = store.layers.slice(i + 1).filter(visible), skip = this.hidden, xf = this.xf?.lift ? null : this.xf;
     const hide = this.xf?.lift && !this.xf.dup ? new Set([...(skip || []), ...this.xf.ids]) : skip;
     this.own = !isPlain(act) && act.v && act.o > 0; this.hasAbove = top.length > 0; this.pure = this.hasAbove && !top.some(mixing); this.split = this.own || (this.hasAbove && !this.pure);
@@ -174,6 +175,8 @@ export class View extends EventTarget {
     if (!this.clip) this.cost = performance.now() - t;
     this.drawn = { ...this.cam }; this.dirty = false; this.clip = null; this.at = performance.now();
   }
+  /** Zeichenflächen, die übereinander die fertige Ansicht ohne Rahmen und Griffe ergeben */
+  bilder() { return this.split ? [this.extra.whole] : this.pure ? [this.below, this.extra.above] : [this.below]; }
   mixOwn(ctx, src, q) { const l = this.app.store.layer; ctx.globalAlpha = l.o; ctx.globalCompositeOperation = blendOf(l.b); copy(ctx, src, q); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
   putAbove(ctx, q, S, skip = this.hidden, xf = null) {
     if (this.pure) copy(ctx, this.extra.above, q);
@@ -215,9 +218,9 @@ export class View extends EventTarget {
       ctx.drawImage(cv, 0, 0);
     };
     if (!same) { ctx.fillStyle = this.app.store.doc.paper.c; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); this.request(); }
-    put(this.split ? this.extra.whole : this.below);
+    put(this.split ? this.extra.whole : this.below); if (this.steht && !gilt(this.steht, this.app.store.doc, this)) { this.steht.bild.close(); this.steht = null; } if (this.steht) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.steht.bild, 0, 0); }
     if (this.live) this.drawLive(ctx, full, same && !this.dirty);
-    if (this.pure && !this.split && !(this.live && same && !this.dirty)) put(this.extra.above);
+    if (this.pure && !this.split && !this.steht && !(this.live && same && !this.dirty)) put(this.extra.above);
     if (this.xf?.lift && this.extra.lift) { const S = this.matrix(d), T = mul(mul(S, mul(this.xf.M, inv(this.xf.lift))), inv(S)); ctx.setTransform(...T); ctx.drawImage(this.extra.lift, 0, 0); }
     if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); ctx.save(); this.overlay(ctx); ctx.restore(); }
     this.dispatchEvent(new Event('frame'));

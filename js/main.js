@@ -11,6 +11,9 @@ import { DebugRec } from './debugrec.js';
 import { Updater } from './update.js';
 import { storage, channel } from './storage.js';
 import { parse, stringify, fromLink } from './format.js';
+import * as standbild from './standbild.js';
+import { kannThreads } from './werk.js';
+import { vorbereiten } from './acryl.js';
 import { makeFile, download } from './export.js';
 import { boxOfAll, subsOf } from './scene.js';
 import { mul, translate, scaling, grow, isEmpty, uid, apply } from './geom.js';
@@ -62,7 +65,7 @@ const save = async () => {
       if (e.weg) doc.rev = await put(); // anderswo gelöscht, hier weitergezeichnet
       else { doc.id = uid(); doc.name = `${doc.name.slice(0, 100)} (2. Fenster)`; doc.rev = await put(); ui.syncHead(); app.toast('Dieses Scribble wurde auch in einem anderen Fenster geändert. Deine Fassung liegt jetzt als eigene Kopie vor.'); }
     }
-    doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); try { if (JSON.parse(localStorage.getItem(NOT))?.id === doc.id) localStorage.removeItem(NOT); } catch { /* egal */ } if (!view) channel?.postMessage({ saved: doc.id, tab });
+    doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); try { if (JSON.parse(localStorage.getItem(NOT))?.id === doc.id) localStorage.removeItem(NOT); } catch { /* egal */ } if (!view) channel?.postMessage({ saved: doc.id, tab }); standbild.merke(app);
     return true;
   } catch (e) { if (S().doc === doc) S().dirty = true; app.debug.add('FEHLER', 'Speichern: ' + e); app.toast('Speichern fehlgeschlagen. Sichere das Scribble als Datei.', ['Sichern', () => app.cmd.run('speichern')]); return false; }
 };
@@ -99,8 +102,8 @@ app.openId = (id) => queue(async () => { if (id === S().doc.id) return; const d 
 /** Löscht ein Scribble; ist es gerade offen, folgt ein leeres Blatt */
 app.deleteId = (id) => queue(async () => {
   try { if (JSON.parse(localStorage.getItem(NOT))?.id === id) localStorage.removeItem(NOT); } catch { /* egal */ }
-  const st = await storage(); if (id !== S().doc.id) { await st.del(id); return; }
-  clearTimeout(timer); S().dirty = false; await saving; await st.del(id); show(blank());
+  const st = await storage(); if (id !== S().doc.id) { await st.del(id); standbild.vergiss(); return; }
+  clearTimeout(timer); S().dirty = false; await saving; await st.del(id); standbild.vergiss(); show(blank());
 });
 app.renameDoc = (n) => { S().doc.name = n; S().doc.keep = true; S().touch(); ui.syncHead(); later(); };
 /** Öffnet importierte Dokumente als eigene Kopien, wenn die ID schon vergeben ist */
@@ -245,13 +248,14 @@ function commands() {
 let install = null; addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
 
 // ---------- Start ----------
+let warmUhr = 0; const warm = () => { if (app.prefs.tool !== 'acryl' || warmUhr) return; warmUhr = setTimeout(vorbereiten, 60); };
 async function boot() {
   theme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { theme(); ui.dock(); });
   app.store = new Store(newDoc()); const S = app.store; app.view = new View(document.getElementById('blatt'), app); app.debug = new DebugRec(app); app.updater = new Updater(); app.tools = new Tools(app); commands(); ui.init();
   if (['pipette', 'symmetrie'].includes(app.prefs.tool)) app.set('tool', 'stift'); app.tools.updateCursor();
   S.addEventListener('change', ({ detail: d }) => { if (d.added) app.view.append(d.added); else if (!app.quiet) app.view.redraw(); app.debug.add('änderung', d.label); later(); });
   S.addEventListener('layers', () => app.view.redraw()); S.addEventListener('select', () => app.view.request()); app.view.addEventListener('cam', later);
-  app.addEventListener('pref', ({ detail: k }) => { if (k === 'theme') { theme(); ui.dock(); } if (k === 'debug') app.prefs.debug ? app.debug.start() : app.debug.stop(); if (k === 'tool') { app.debug.add('werkzeug', app.prefs.tool); if (app.prefs.tool !== 'auswahl' && S.sel.size) S.select([]); } });
+  app.addEventListener('pref', ({ detail: k }) => { if (k === 'theme') { theme(); ui.dock(); } if (k === 'debug') app.prefs.debug ? app.debug.start() : app.debug.stop(); if (k === 'tool') { warm(); app.debug.add('werkzeug', app.prefs.tool); if (app.prefs.tool !== 'auswahl' && S.sel.size) S.select([]); } });
   app.addEventListener('text', (e) => D.textDialog(e.detail.world));
   app.addEventListener('editel', (e) => { const el = e.detail; if (el.t === 't') D.textDialog(null, el); else if (el.t === 'f') ui.startGen(null, el); });
   app.addEventListener('menu', (e) => { const { x, y } = e.detail, t = app.tools, v = app.view; if (app.prefs.tool === 'auswahl' && !S.sel.size) { const q = t.topHit(x - v.left, y - v.top, 6); if (q) S.select([q.id]); } ui.contextMenu(x, y); });
@@ -269,7 +273,8 @@ async function boot() {
   // Links der Reihe nach öffnen, auch wenn während des Starts oder eines anderen Links einer dazukommt
   const openLink = () => { const x = location.hash; if (!x.includes('k=')) return; history.replaceState(null, '', location.pathname); links = links.then(async () => { try { const d = await fromLink(x); if (d) await app.importDocs(d); } catch (e) { app.cmd.fail(e); } }); };
   addEventListener('hashchange', openLink); openLink();
-  try { const st = await storage(), id = app.prefs.lastDoc, d = id && !q.has('neu') && (await load(id)); if (d) show(d); else greet = !(await st.list()).length && !link; } catch (e) { app.cmd.fail(e); }
+  const bild = app.prefs.lastDoc && (kannThreads(), standbild.hole());
+  try { const st = await storage(), id = app.prefs.lastDoc, d = id && !q.has('neu') && (await load(id)); if (d) { (await bild)?.(d, app.view); show(d); } else greet = !(await st.list()).length && !link; } catch (e) { app.cmd.fail(e); }
   try { const d = await gerettet(); if (d) { if (!q.has('neu') && !link) show(d); else { const leer = S.doc; show(d); S.dirty = true; await app.saveNow(); show(leer); } S.dirty = true; greet = false; await app.saveNow(); } } catch (e) { app.cmd.fail(e); }
   if (q.has('neu')) S.doc.name = 'Gekrakel ' + new Date().toLocaleDateString('de', { day: 'numeric', month: 'long' });
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
@@ -277,7 +282,7 @@ async function boot() {
   if (q.has('geteilt')) try { const c = await caches.open('krakelo-geteilt'), f = []; for (const r of await c.keys()) { const x = await c.match(r); f.push(new File([await x.blob()], decodeURIComponent(x.headers.get('X-Name') || 'datei'), { type: x.headers.get('Content-Type') })); await c.delete(r); } await app.openFiles(f); } catch (e) { app.cmd.fail(e); }
   window.launchQueue?.setConsumer(async (p) => { if (!p.files?.length) return; try { await app.openFiles(await Promise.all(p.files.map((x) => x.getFile()))); } catch (e) { app.cmd.fail(e); } });
   if (greet) app.toast('Einfach loskritzeln. Zwei Finger oder Mausrad zoomen.');
-  app.debug.add('start', VERSION); if (app.prefs.debug) app.debug.start(); navigator.storage?.persist?.().catch(() => {}); app.updater.init(); document.documentElement.dataset.bereit = '1';
+  app.debug.add('start', VERSION); if (app.prefs.debug) app.debug.start(); navigator.storage?.persist?.().catch(() => {}); app.updater.init(); document.documentElement.dataset.bereit = '1'; warm();
 }
 if (VERSION === 'dev') window.krakelo = app;
 boot();

@@ -68,7 +68,7 @@ void main() { float m = 0., g = 0.; for (int i = -7; i <= 7; i++) { float w = ex
 uniform sampler2D S, H; uniform float g; out vec4 aus;
 void main() { ivec2 G = textureSize(S, 0); vec2 p = vec2(gl_FragCoord.x, float(G.y) - gl_FragCoord.y); vec4 c = texelFetch(S, ivec2(p), 0); if (g > 0. && c.a > 0.) { vec2 u = p / vec2(G), t = 1. / vec2(textureSize(H, 0)); float l = clamp((textureLod(H, u + t, 0.).r - textureLod(H, u - t, 0.).r) * g, -.3, .3); vec3 v = c.rgb / c.a; c.rgb = (l > 0. ? v + (1. - v) * l : v * (1. + l)) * c.a; } aus = c; }`,
 };
-let G, tempo = 0, pixel = 4e6, STUECK = 48; // G null: geht hier nicht. tempo: Bildpunkte mal Handgriffe je Millisekunde, pixel: so viele je Bild laufen flüssig
+let G, faktor = 1, tempo = 0, pixel = 4e6, STUECK = 48; // G null: geht hier nicht. tempo: Bildpunkte mal Handgriffe je Millisekunde, pixel: so viele je Bild laufen flüssig
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), eins = new Uint8Array(4), warte = () => { const { g, eck } = G; g.bindFramebuffer(g.FRAMEBUFFER, G.fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, eck.t, 0); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT1, g.TEXTURE_2D, null, 0); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, eins); };
 const durch = (it) => { let r; do r = it.next(); while (!r.done); return r.value; };
 function start() {
@@ -82,7 +82,7 @@ function start() {
     G = { cv, g, prog, fb: g.createFramebuffer(), weit: !!g.getExtension('EXT_color_buffer_float'), max: Math.min(4096, g.getParameter(g.MAX_TEXTURE_SIZE)), frisch: null }; G.eck = tafel(1, 1);
     // Wie schnell ist das Gerät? Ein kleiner Probelauf, beim ersten Mal wird noch übersetzt
     const ops = Array.from({ length: STUECK }, (_, i) => [2, i * 9, i * 7, 200, 0.1]), n = 384, A = tafel(n, n, null, G.weit), werte = { b: [0, 0, 1], j: [0.5, 0.5], t: [0, 0], erst: true, nur: false, s: [0, 0, 0, 0], u: [0, 0, 0, 0], ...stueck(ops, reihe(0, STUECK), null, 0, 0) }; let t = 0;
-    for (let i = 0; i < 3; i++) { t = performance.now(); gang(G.weit ? 'ort' : 'zug', [A], n, n, {}, werte); warte(); t = performance.now() - t; } weg(A); tempo = (n * n * STUECK) / Math.max(0.2, t); pixel = clamp(tempo, 1.2e5, 4e6);
+    for (let i = 0; i < 3; i++) { t = performance.now(); gang(G.weit ? 'ort' : 'zug', [A], n, n, {}, werte); warte(); t = performance.now() - t; } weg(A); tempo = (n * n * STUECK) / Math.max(0.2, t); pixel = clamp(tempo, 1.2e5, 4e6); faktor = tempo < 1e6 ? 4 : 1;
   } catch (e) { G = null; console.warn('Acryl ohne Grafikeinheit:', e.message); }
   return G;
 }
@@ -90,7 +90,7 @@ export const kannGL = () => !!start() && !G.g.isContextLost();
 /** Kann die Grafikeinheit den Ausschnitt genau rechnen (Speicher, Rechengenauigkeit)? Dann die geschätzte Dauer in ms, sonst Infinity */
 export function dauerGL(b, k, ops, n = ops.length) {
   if (!kannGL() || !G.weit) return Infinity; const [w, h] = masse(b, k); if (w > G.max || h > G.max || w * h > 6e6 || Math.max(1000, ...b.map(Math.abs)) * k * 6e-8 * Math.sqrt(n + 1) > 0.15) return Infinity;
-  return (w * h * (aufwand(ops, n, b) * 1.6 + 40)) / tempo;
+  return (w * h * (aufwand(ops, n, b) * 1.6 + 40)) / tempo * faktor;
 }
 function tafel(w, h, daten, weit = false) {
   const { g } = G, t = g.createTexture(); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, t); const F = weit ? g.NEAREST : g.LINEAR; for (const [k, v] of [[g.TEXTURE_MIN_FILTER, F], [g.TEXTURE_MAG_FILTER, F], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v);
@@ -145,8 +145,11 @@ function* tafelAus(ops, n, b, k, farbe, spalt, takt = false) {
   } finally { if (G === da) weg(...alle); }
 }
 /** Fertiges Bild eines Gusses im Ausschnitt b, in Happen. Die Tafel dazu bleibt liegen, damit der nächste Handgriff sofort weitergeht */
-export function* genauGL(ops, b, k, farbe, spalt, takt) {
-  const da = G, t = yield* tafelAus(ops, ops.length, b, k, farbe, spalt, takt); if (!t || G !== da) return null; const cv = zeige(t, k); weg(G.frisch); G.frisch = { ...t, ops }; return { cv, x: b[0], y: b[1], k, b };
+export function* genauGL(ops, b, k, farbe, spalt, takt, merken = true) {
+  const da = G, it = tafelAus(ops, ops.length, b, k, farbe, spalt, takt); let t, ms = 0; for (;;) { const a = performance.now(), r = it.next(); ms += performance.now() - a; if (r.done) { t = r.value; break; } yield; } if (!t || G !== da) return null;
+  // Schätzung an der Wirklichkeit nachführen: Danach entscheidet sich, ob Grafikeinheit oder Threads rechnen
+  if (takt) { const soll = dauerGL(b, k, ops); if (soll > 20 && soll < Infinity) faktor = clamp(faktor * Math.sqrt(Math.max(ms, 1) / soll), 0.3, 12); }
+  const cv = zeige(t, k); if (merken) { weg(G.frisch); G.frisch = { ...t, ops }; } else weg(t); return { cv, x: b[0], y: b[1], k, b };
 }
 
 const enthaelt = (a, b, t = 1e-6) => a[0] <= b[0] + t && a[1] <= b[1] + t && a[2] >= b[2] - t && a[3] >= b[3] - t;
@@ -154,6 +157,8 @@ const enthaelt = (a, b, t = 1e-6) => a[0] <= b[0] + t && a[1] <= b[1] + t && a[2
 export class Zug {
   /** ops, fest: Handgriffe des vorhandenen Gusses, vorlage(b, k): Bild davon, falls er sich nicht schnell genug rechnen lässt */
   constructor(farbe, spalt, fest, alt, vorlage) { Object.assign(this, { da: G, farbe, spalt, fest, alt, vorlage, S: null, U: null, ab: 0, glanz: true }); }
+  /** Alle Programme einmal klein durchlaufen lassen: Manche Geräte übersetzen sie erst beim ersten Gebrauch */
+  probelauf(ops, b) { weg(this.#genau(ops, 1, b, 1)); const t = this.#zieh(ops, 0, 1, b, 1); zeige(t, 1); weg(t); warte(); }
   /** Nach einem Verlust der Grafikeinheit sind die Tafeln weg */
   get gilt() { return this.da === G; }
   #zieh(ops, ab, bis, b, k) {
@@ -201,4 +206,4 @@ export class Zug {
 const n = (l) => l.length;
 /** Nur für Tests: Grafikeinheit abschalten oder wieder erlauben, Tempo vorgeben */
 export const ohneGL = (aus) => { G = aus ? null : undefined; };
-export const tempoGL = (t, p) => { start(); if (t) tempo = t; if (p) pixel = p; return [tempo, pixel]; };
+export const tempoGL = (t, p) => { start(); if (t) { tempo = t; faktor = 1; } if (p) pixel = p; return [tempo, pixel]; };

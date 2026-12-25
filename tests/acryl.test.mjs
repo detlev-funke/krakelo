@@ -1,7 +1,7 @@
 // Acrylguss: Die Verformungen müssen Flächen erhalten und sich genau umkehren lassen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acrylBox, acrylFarbe, zurueck, Handgriff, HOECHSTENS } from '../js/acryl.js';
+import { acrylBox, acrylFarbe, acrylRoh, proben, zurueck, Handgriff, HOECHSTENS } from '../js/acryl.js';
 import { acrylstoff, schicht, kodiert, hexToRgb } from '../js/color.js';
 import { hitEl, eraseAt, localBox, sichtBox } from '../js/scene.js';
 import { baue, Sieb, kacheln, grobBox } from '../js/spur.js';
@@ -73,4 +73,15 @@ test('Der Rahmen zum Aussortieren enthält jedes Element ganz', () => {
     const p = []; let x = 0, y = 0, a = z() * 6; for (let i = 0; i < 2 + z() * 60; i++) { a += (z() - 0.5) * 2.5; x += Math.cos(a) * z() * 20; y += Math.sin(a) * z() * 20; p.push(x, y, z()); }
     const b = BRUSHES[t % BRUSHES.length].id, e = { id: 's', t: 's', b, s: 1 + z() * 40, l: t % 5, g: z(), c: R, m: I, p, ...(b === 'aqua' && t % 2 ? { n: 1, w: z() } : {}) }, g = sichtBox(t % 3 ? e : { id: 'g', t: 'g', m: I, c: [e] }), l = localBox(e); assert.ok(l[0] >= g[0] && l[1] >= g[1] && l[2] <= g[2] && l[3] <= g[3], JSON.stringify([b, e.l, e.s, l, g]));
   }
+});
+test('Sechzehn Proben auf einmal treffen dieselben Farben wie einzeln verfolgt', () => {
+  const z = rng(11), art = new Int32Array(16); let alle = 0, falsch = 0;
+  for (let t = 0; t < 25; t++) { const ops = wild(z, 5 + Math.floor(z() * 120)), n = ops.length, l = baue(ops).z, h = 0.4 + z(); for (let i = 0; i < 1500; i++) { const X = z() * 300, Y = z() * 300; proben(l, n, X, Y, h, art); for (let q = 0; q < 16; q++) { alle++; if (art[q] !== zurueck(l, n, X + (((q & 3) + 0.5) / 4) * h, Y + (((q >> 2) + 0.5) / 4) * h)) falsch++; } } }
+  assert.ok(falsch < alle * 0.002, `${falsch} von ${alle}`);
+});
+test('Aus Kacheln zusammengesetzt sieht der Guss aus wie am Stück', () => {
+  const z = rng(3), ops = []; for (let i = 0; i < 12; i++) ops.push([0, z() * 160, z() * 160, 15 + z() * 25, [R, G, B][i % 3]]); for (let i = 0; i < 60; i++) ops.push([1, 20 + i * 2, 60 + 20 * Math.sin(i / 9), 4, 1, 12]);
+  const lauf = (g) => { let r; do r = g.next(); while (!r.done); return r.value; }, k = 1.5, n = 240, ganz = lauf(acrylRoh(el(ops), [0, 0, 160, 160], k, 24)); assert.deepEqual([ganz.w, ganz.h], [n, n]); let anders = 0;
+  for (let Y = 0; Y < n; Y += 80) for (let X = 0; X < n; X += 80) { const t = lauf(acrylRoh(el(ops), [X / k, Y / k, (X + 80) / k, (Y + 80) / k], k, 24)); for (let y = 0; y < 80; y++) for (let x = 0; x < 80; x++) { const a = (y * 80 + x) * 4, b = ((Y + y) * n + X + x) * 4; if ([0, 1, 2, 3].some((c) => Math.abs(t.o[a + c] - ganz.o[b + c]) > 12)) anders++; } }
+  assert.ok(anders < n * n * 0.002, `${anders} Bildpunkte`);
 });

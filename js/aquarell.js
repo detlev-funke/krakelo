@@ -7,7 +7,7 @@ import { sample } from './vectorize.js';
 import { strokeGeo } from './scene.js';
 import { Nass, relief } from './nass.js';
 import { stoff, schicht, kodiert } from './color.js';
-import { bestelle, streiche, offen, jetzt, kannThreads } from './werk.js';
+import { bestelle, streiche, offen, jetzt, viele } from './werk.js';
 import { felder, packe, kannGL, schnell, langsam } from './nassbild.js';
 
 const ZELLEN = 6e5, STOFFE = 8;
@@ -154,8 +154,6 @@ function ticken() {
 const starte = (e) => { if (e.fertig || !e.sim || e.halt) return; if (!laufend.has(e)) { laufend.add(e); e.ende ??= e.sim.takt + 420; } ticken(); };
 function* ganz(el, grob = 1) { const sim = yield* ablauf(el, 0, grob); let i = 0; while (i++ < 420 && sim.schritt()) yield; sim.absetzen(); return sim; }
 const trocken = (k, p) => { const da = speicher.get(k); if (da && (da.sim || da.q >= p.q)) return da; const e = lege(p, {}); e.fertig = true; return ablegen(k, e); };
-/** In kleinen Zeichnungen darf eine Pfütze einen Augenblick aufhalten, dafür ist sie sofort ganz da */
-const viele = () => kannThreads() && (haupt?.view.app?.store.layers.reduce((n, l) => n + l.items.length, 0) || 0) > 40;
 /** Bild einer Pfütze. spaet: Ansicht am Bildschirm, darf später kommen (null) und zeigt nasse Farbe; sonst immer fertig getrocknet. s: Gerätepixel je lokaler Einheit */
 function bildVon(el, spaet, s = Infinity, nurDa = false) {
   const k = schluessel(el), e = holen(k); if (e) e.bild = jetzt();
@@ -164,7 +162,7 @@ function bildVon(el, spaet, s = Infinity, nurDa = false) {
   const Z = zelleVon(el), g = s * Z * (eng.z === haupt?.view.cam?.z ? eng.f : 1), q = g > 0.5 ? 1 : Math.max(1 / 32, 2 ** Math.ceil(Math.log2(g))); if ((e && e.q >= q) || nurDa) return e || null;
   if (!e) { // Weniges sofort rechnen, damit nichts aufblitzt
     const t = performance.now(), b = nassBox(el); if (t - fenster > 250) { fenster = t; verbraucht = 0; }
-    if (!offen('nass') && verbraucht < 60 && (b[2] - b[0]) * (b[3] - b[1]) < (viele() ? 2.5e4 : 9e4) * Z * Z) { const n = trocken(k, durch(nassRoh(el, q))); fenster = performance.now(); verbraucht += fenster - t; return n; }
+    if (!offen('nass') && verbraucht < 60 && !viele() && (b[2] - b[0]) * (b[3] - b[1]) < 9e4 * Z * Z) { const n = trocken(k, durch(nassRoh(el, q))); fenster = performance.now(); verbraucht += fenster - t; return n; }
   }
   const rein = ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }) => ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }), nackt = el.t === 'g' ? { t: 'g', n: el.n, c: el.c.map(rein) } : rein(el);
   bestelle('n' + q + k, 'nass', { art: 'nass', el: nackt, q }, () => nassRoh(el, q), (p) => trocken(k, p)); return e || null;

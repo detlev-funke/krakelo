@@ -38,7 +38,7 @@ export function sieb(z, von, n, x0, y0, x1, y1, nach) {
   }
   return k;
 }
-const alle = (n) => { const l = new Int32Array(n); for (let i = 0; i < n; i++) l[i] = n - 1 - i; return l; };
+export const alle = (n) => { const l = new Int32Array(n); for (let i = 0; i < n; i++) l[i] = n - 1 - i; return l; };
 let puffer = new Int32Array(4096); const platz = (n) => (puffer.length < n ? (puffer = new Int32Array(n * 2)) : puffer);
 const G = 96, K = 24;
 /** Für die Rechnung in JavaScript: Handgriffe je 24er-Kachel, erst bei Bedarf bestimmt. (x, y) Bildpunkte, k Bildpunkte je Einheit */

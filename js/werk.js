@@ -8,15 +8,17 @@ export const jetzt = () => bild;
 const starten = () => {
   if (threads || tot) return threads || []; threads = [];
   try {
-    const zahl = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+    const zahl = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
     for (let i = 0; i < zahl; i++) { const w = new Worker(new URL('./werker.js', import.meta.url), { type: 'module' }), t = { w, offen: 0 }; w.onmessage = ({ data }) => { t.offen--; ende(data); }; w.onerror = (e) => { e.preventDefault?.(); aus(); }; threads.push(t); }
   } catch { aus(); } return threads || [];
 };
 /** Threads gehen hier nicht: alles Offene wird im Hauptthread gerechnet */
 function aus() { tot = true; for (const t of threads || []) t.w.terminate(); threads = null; for (const a of liste.values()) a.nr = 0; los(); }
+/** Große Zeichnung: Dann rechnen die Threads auch Kleines, damit das erste Bild sofort dasteht */
+export const viele = () => kannThreads() && (haupt?.app?.store.layers.reduce((n, l) => n + l.items.length, 0) || 0) > 40;
 export const kannThreads = () => !tot && typeof Worker === 'function' && starten().length > 0;
 function ende({ nr: n, r, fehler }) {
-  for (const [k, a] of liste) if (a.nr === n) { if (fehler) { console.warn('Farbbild:', fehler); a.daten = null; a.nr = 0; break; } fort(k); a.nach(r); haupt?.redrawSoon(); break; } los();
+  for (const [k, a] of liste) if (a.nr === n) { if (fehler) { console.warn('Farbbild:', fehler); a.daten = null; a.nr = 0; break; } fort(k); if (a.nach(r) !== false) haupt?.redrawSoon(); break; } los();
 }
 /** daten: {art, …} für werker.js oder null, wenn nur der Hauptthread es kann. gen(): dieselbe Rechnung in Happen. nach(Ergebnis) */
 export function bestelle(k, von, daten, gen, nach) {
@@ -30,7 +32,7 @@ function schritt() {
     const t = threads.reduce((m, w) => (w.offen < m.offen ? w : m)); if (t.offen > 1) { if (hier) break; continue; } a.nr = ++nr; t.offen++; t.w.postMessage({ nr: a.nr, ...a.daten });
   }
   if (!hier) return; const t = performance.now();
-  while (performance.now() - t < 12) { hier.g ||= hier.gen(); const r = hier.g.next(); if (!r.done) continue; for (const [k, a] of liste) if (a === hier) fort(k); hier.nach(r.value); haupt?.redrawSoon(); break; } los();
+  while (performance.now() - t < 12) { hier.g ||= hier.gen(); const r = hier.g.next(); if (!r.done) continue; for (const [k, a] of liste) if (a === hier) fort(k); if (hier.nach(r.value) !== false) haupt?.redrawSoon(); break; } los();
 }
 export const offen = (von) => zahl[von] || 0;
 export const streiche = (von) => { for (const [k, a] of liste) if (a.von === von) fort(k); };
