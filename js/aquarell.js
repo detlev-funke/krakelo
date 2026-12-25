@@ -7,7 +7,7 @@ import { sample } from './vectorize.js';
 import { strokeGeo } from './scene.js';
 import { Nass, relief } from './nass.js';
 import { stoff, schicht, kodiert } from './color.js';
-import { bestelle, streiche, offen, jetzt, viele } from './werk.js';
+import { bestelle, streiche, offen, jetzt, viele, rechneAus } from './werk.js';
 import { felder, packe, kannGL, schnell, langsam } from './nassbild.js';
 
 const ZELLEN = 6e5, STOFFE = 8;
@@ -167,11 +167,16 @@ function bildVon(el, spaet, s = Infinity, nurDa = false) {
   const rein = ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }) => ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }), nackt = el.t === 'g' ? { t: 'g', n: el.n, c: el.c.map(rein) } : rein(el);
   bestelle('n' + q + k, 'nass', { art: 'nass', el: nackt, q }, () => nassRoh(el, q), (p) => trocken(k, p)); return e || null;
 }
+/** Fertig getrocknete Pfütze für die Ausgabe, in Threads gerechnet. zeichneNass() findet sie in env.vorrat */
+export async function nassDruck(el) {
+  const e = speicher.get(schluessel(el)); if (e && ((e.sim && !e.fertig) || e.q >= 1)) return bildVon(el, false);
+  return { ...lege(await rechneAus({ art: 'nass', el, q: 1 }, () => nassRoh(el), 60), {}), fertig: true };
+}
 /** Zeichnet eine Pfütze; false, wenn ihr Bild noch nicht fertig ist. S: lokal -> Gerätepixel */
 export function zeichneNass(ctx, el, S, env, a) {
-  const e = bildVon(el, env.spaet, scaleOf(S), env.probe); if (!e) return false;
+  const e = env.vorrat?.get(el) || bildVon(el, env.spaet, scaleOf(S), env.probe); if (!e) return false;
   if (env.spaet && !env.probe) { const r = boxOf(S, nassBox(el)), c = haupt?.view.drawnKey?.(); e.wo = e.cam === c && e.wo ? union(e.wo, r) : r; e.cam = c; }
-  const { cv } = e, G = mul(S, [e.z, 0, 0, e.z, e.x, e.y]), v = boxOf(inv(G), [0, 0, env.w, env.h]), x0 = clamp(Math.floor(v[0]) - 1, 0, cv.width), y0 = clamp(Math.floor(v[1]) - 1, 0, cv.height), x1 = clamp(Math.ceil(v[2]) + 1, 0, cv.width), y1 = clamp(Math.ceil(v[3]) + 1, 0, cv.height);
+  const { cv } = e, G = mul(S, [e.z, 0, 0, e.z, e.x, e.y]), v = boxOf(inv(G), [0, 0, env.w, env.h]), r = env.spaet ? 1 : 2 + Math.ceil(4 / scaleOf(G)), x0 = clamp(Math.floor(v[0]) - r, 0, cv.width), y0 = clamp(Math.floor(v[1]) - r, 0, cv.height), x1 = clamp(Math.ceil(v[2]) + r, 0, cv.width), y1 = clamp(Math.ceil(v[3]) + r, 0, cv.height);
   if (x1 <= x0 || y1 <= y0) return true;
   const arten = env.dark || !e.licht || env.leer ? ['cv'] : ['mal', 'licht'], misch = env.dark ? ['source-over'] : arten.length > 1 ? ['multiply', 'lighter'] : ['multiply'];
   if (e.f && scaleOf(G) > 1.15 && !env.probe && scharf(ctx, e, el, G, env, a, arten, misch)) return true;
@@ -194,8 +199,11 @@ function scharf(ctx, e, el, G, env, a, arten, misch) {
   const opt = { zelle: e.z, ort: [e.x, e.y], arten }, gl = kannGL(e.f), rechne = (b, q, alt) => { const w = Math.max(1, Math.round((b[2] - b[0]) * q)), h = Math.max(1, Math.round((b[3] - b[1]) * q)), L = [J[0] / q, J[1] / q, J[2] / q, J[3] / q], o = [J[0] * b[0] + J[2] * b[1], J[1] * b[0] + J[3] * b[1]]; return gl ? schnell(e.f, L, o, w, h, { ...opt, alt }) : langsam(e.f, L, o, w, h, opt); };
   const fertigen = (s, b, q) => { if (el.weg) for (const n of arten) ausradieren(s[n], el.weg, mul([G[0] * q, G[1] * q, G[2] * q, G[3] * q, -b[0] * q, -b[1] * q], [1 / e.z, 0, 0, 1 / e.z, -e.x / e.z, -e.y / e.z])); return s; };
   const lege = (s, b) => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.imageSmoothingQuality = 'high'; arten.forEach((n, i) => { ctx.globalCompositeOperation = misch[i]; if (s[n].width === b[2] - b[0] && s[n].height === b[3] - b[1]) ctx.drawImage(s[n], R[0] + b[0], R[1] + b[1]); else ctx.drawImage(s[n], R[0] + b[0], R[1] + b[1], b[2] - b[0], b[3] - b[1]); }); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; };
-  // Ausgabe: in Kacheln, damit auch sehr große Bilder in voller Schärfe entstehen
-  if (!env.spaet) { for (let y = da[1]; y < da[3]; y += 2048) for (let x = da[0]; x < da[2]; x += 2048) { const b = [x, y, Math.min(da[2], x + 2048), Math.min(da[3], y + 2048)], s = rechne(b, 1); lege(fertigen(gl ? s : durch(s), b, 1), b); } return true; }
+  // Ausgabe: in Kacheln, damit auch sehr große Bilder in voller Schärfe entstehen. env.nachher: Der Aufrufer zeichnet selbst, in Happen
+  if (!env.spaet) {
+    const g = (function* () { for (let y = da[1]; y < da[3]; y += 1024) for (let x = da[0]; x < da[2]; x += 1024) { const b = [x, y, Math.min(da[2], x + 1024), Math.min(da[3], y + 1024)], s = rechne(b, 1); lege(fertigen(gl ? s : yield* s, b, 1), b); yield; } })();
+    if (env.nachher) env.nachher.push(g); else durch(g); return true;
+  }
   const k = [e.nr, ...G.slice(0, 4).map((v) => v.toPrecision(9)), el.weg ? num(el.weg) : 0, arten.length].join(), rest = env.fein || (env.fein = { ms: 60, zahl: FEIN_JE_BILD }), alt = feine.get(k), v = e.f.v;
   const zahl = (da[2] - da[0]) * (da[3] - da[1]) * arten.length; // Sehr viele große Flächen auf einmal: Was nicht mehr in den Speicher passt, wird mit halber Auflösung gerechnet
   let voll = 1; if (rest.zahl >= zahl) rest.zahl -= zahl; else { rest.knapp ??= KNAPP; if (rest.knapp < zahl / 9) return false; rest.knapp -= zahl / 9; voll = zahl > 2e6 ? 1 / 3 : 1 / 2; }

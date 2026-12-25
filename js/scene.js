@@ -4,6 +4,7 @@ import { vectorize, sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, washBand, bandOf, stampStations, ribbon } from './brushes.js';
 import { generate } from './generators.js';
 import { hexToRgb, rgba } from './color.js';
+import { stufe, kornMaske, maskeVor } from './korn.js';
 import { grobBox } from './spur.js';
 import { acrylBox, acrylFarbe, zeichneAcryl } from './acryl.js';
 import { istNass, rechenbar, nassBox, zeichneNass } from './aquarell.js';
@@ -119,21 +120,21 @@ function noiseField(n) {
   return (field = f);
 }
 const sprites = new Map();
-function spraySprite(hex) {
-  let c = sprites.get(hex); if (c) return c;
-  c = document.createElement('canvas'); c.width = c.height = 64;
-  const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+function spraySprite(hex, n = 64) {
+  let c = sprites.get(hex + n); if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'), g = x.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
   for (const [t, a] of FALL) g.addColorStop(t, rgba(hex, a));
-  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  x.fillStyle = g; x.fillRect(0, 0, n, n);
   if (sprites.size > 40) sprites.delete(sprites.keys().next().value);
-  sprites.set(hex, c); return c;
+  sprites.set(hex + n, c); return c;
 }
 
 const toPath = (polys) => { const P = new Path2D(); for (const p of polys) { P.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) P.lineTo(p[i], p[i + 1]); P.closePath(); } return P; };
 const tf = (polys, S, view) => polys.map((p) => { const o = new Array(p.length); for (let i = 0; i < p.length; i += 2) { o[i] = S[0] * p[i] + S[2] * p[i + 1] + S[4]; o[i + 1] = S[1] * p[i] + S[3] * p[i + 1] + S[5]; } return clipPoly(o, view); }).filter((p) => p.length > 5);
 
 const DEEP = 24000;
-let washA;
+let washA, kornA;
 const scratch = (c, w, h) => { c ||= document.createElement('canvas'); if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); } return c; };
 
 const stock = []; let stage = 0;
@@ -213,10 +214,28 @@ function drawStroke(ctx, el, S, k, env, deep, sb, a) {
   else { path = cached('p', () => toPath(strokePolys(br, el.s, runs(), tol, null, st))); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); }
   ctx.globalAlpha = a * (br.alpha ?? 1);
   if (br.kind === 'grain') {
-    const pat = ctx.createPattern(grainTile(el.c, br.grain), 'repeat'), q = (env.dpr || 1) / bucket;
+    const q = kornMass(env, K), f = env.spaet ? 1 : stufe(q * K);
+    if (f > 1) { kornFein(ctx, el, S, env, sb, br, path, q, f, deep); return; }
+    const pat = ctx.createPattern(grainTile(el.c, br.grain), 'repeat');
     pat.setTransform(deep ? grainMatrix(S, q, 192) : new DOMMatrix([q, 0, 0, q, 0, 0])); ctx.fillStyle = pat;
   } else ctx.fillStyle = el.c;
   ctx.fill(path);
+}
+
+/** Größe einer Kornzelle am Strich. env.mass: So viel größer als die Bildschirmgröße wird ausgegeben, das Korn wächst dann mit der Zeichnung mit, statt in Stufen zu springen */
+const kornMass = (env, K) => (env.dpr || 1) / (env.mass || 1) / 2 ** Math.ceil(Math.log2(K / (env.mass || 1)));
+/** Rechnet für die Ausgabe in Happen voraus, was dieses Element an feiner Körnung braucht */
+export function* kornVor(el, S0, env) {
+  const S = mul(S0, el.m); if (el.t === 'g' && !el.n) for (const c of el.c) yield* kornVor(c, S, env); if (el.t !== 's') return;
+  const br = brushOf(el.b), K = stretch(S), f = br.kind === 'grain' ? stufe(kornMass(env, K) * K) : br.kind === 'wash' && !el.n ? stufe(env.dpr * 1.3) : 1; if (f > 1) yield* maskeVor(noiseField(192), 192, br.grain || 0.55, f);
+}
+/** Kreide und Bleistift in der Ausgabe: Eine fein gerechnete Maske für alle Farben, erst danach kommt die Farbe hinein */
+function kornFein(ctx, el, S, env, sb, br, path, q, f, deep) {
+  const x = Math.max(0, Math.floor(sb[0] - 2)), y = Math.max(0, Math.floor(sb[1] - 2)), w = Math.min(env.w, Math.ceil(sb[2] + 2)) - x, h = Math.min(env.h, Math.ceil(sb[3] + 2)) - y; if (w <= 0 || h <= 0) return;
+  const c = (kornA = scratch(kornA, w, h)).getContext('2d'), pat = c.createPattern(kornMaske(noiseField(192), 192, br.grain, f), 'repeat'), M = deep ? grainMatrix(S, q, 192) : new DOMMatrix([q, 0, 0, q, 0, 0]);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h); c.setTransform(...(deep ? [1, 0, 0, 1, -x, -y] : [S[0], S[1], S[2], S[3], S[4] - x, S[5] - y]));
+  pat.setTransform(M.scale(1 / f)); c.fillStyle = pat; c.fill(path); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-atop'; c.fillStyle = el.c; c.fillRect(0, 0, w, h);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(kornA, 0, 0, w, h, x, y, w, h);
 }
 
 const FALL = [[0, 0.34], [0.3, 0.2], [0.6, 0.07], [1, 0]];
@@ -224,8 +243,8 @@ const sprayAlpha = (t) => { if (t >= 1) return 0; let i = 0; while (t > FALL[i +
 let fog;
 function drawSpray(ctx, el, S, K, env, a, br, st) {
   const rOf = (p) => (el.s / 2) * br.w(p) * 1.45, v = visLocal(S, env);
-  if (rOf(1) * K < 2000) {
-    const spr = spraySprite(el.c); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
+  if (rOf(1) * K < (env.spaet ? 2000 : 12000)) { // Der grobe Nebel unten hängt am Ausschnitt und passte in der Ausgabe nicht aneinander
+    const spr = spraySprite(el.c, env.spaet ? 64 : clamp(2 ** Math.ceil(Math.log2(rOf(1) * K)), 64, 1024)); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
     for (const [x, y, p] of st) { const r = rOf(p); if (x + r < v[0] || x - r > v[2] || y + r < v[1] || y - r > v[3]) continue; ctx.globalAlpha = a * (0.35 + 0.65 * p); ctx.drawImage(spr, x - r, y - r, 2 * r, 2 * r); }
     return;
   }
@@ -267,8 +286,8 @@ function drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult, rect, K) 
   for (let i = 0; i < 3; i++) { c.globalAlpha = 0.42; c.fill(paths[i]); }
   // Innenfläche aufhellen: dunkler Pigmentsaum bleibt am Rand stehen
   c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 0.12 + wet * 0.34; c.fillStyle = '#000'; c.fill(paths[3]);
-  const pat = c.createPattern(grainTile('#000000', 0.55), 'repeat'), q = (env.dpr || 1) * 1.3;
-  c.setTransform(1, 0, 0, 1, 0, 0); pat.setTransform(new DOMMatrix([q, 0, 0, q, (S[4] - x0) % (192 * q), (S[5] - y0) % (192 * q)]));
+  const q = (env.dpr || 1) * 1.3, f = env.spaet ? 1 : stufe(q), pat = c.createPattern(f > 1 ? kornMaske(noiseField(192), 192, 0.55, f) : grainTile('#000000', 0.55), 'repeat');
+  c.setTransform(1, 0, 0, 1, 0, 0); pat.setTransform(new DOMMatrix([q / f, 0, 0, q / f, (S[4] - x0) % (192 * q), (S[5] - y0) % (192 * q)]));
   c.globalAlpha = 0.22; c.fillStyle = pat; c.fillRect(0, 0, w, h);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (mult) ctx.globalCompositeOperation = 'multiply';
@@ -307,12 +326,12 @@ export function flatFill(g, tol, rect) {
 }
 function drawImg(ctx, el, S, env) {
   const im = env.assets(el.a); if (!im) return;
-  const v = boxOf(inv(S), [0, 0, env.w, env.h]);
-  const x0 = clamp(v[0], 0, el.w), y0 = clamp(v[1], 0, el.h), x1 = clamp(v[2], 0, el.w), y1 = clamp(v[3], 0, el.h);
+  const qx = im.width / el.w, qy = im.height / el.h, r = env.spaet ? 0 : 4 * Math.max(1 / scaleOf(S), 1 / Math.min(qx, qy)), v = boxOf(inv(S), [0, 0, env.w, env.h]); // r: Nachbarn mitlesen, sonst gäbe es Nähte zwischen Kacheln
+  const x0 = clamp(v[0] - r, 0, el.w), y0 = clamp(v[1] - r, 0, el.h), x1 = clamp(v[2] + r, 0, el.w), y1 = clamp(v[3] + r, 0, el.h);
   if (x1 <= x0 || y1 <= y0) return;
-  const qx = im.width / el.w, qy = im.height / el.h, M = mul(S, [x1 - x0, 0, 0, y1 - y0, x0, y0]);
+  const M = mul(S, [x1 - x0, 0, 0, y1 - y0, x0, y0]);
   ctx.setTransform(M[0], M[1], M[2], M[3], M[4], M[5]);
-  ctx.imageSmoothingEnabled = scaleOf(S) / qx < 6;
+  ctx.imageSmoothingEnabled = !env.spaet || scaleOf(S) / qx < 6; if (!env.spaet) ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(im, x0 * qx, y0 * qy, (x1 - x0) * qx, (y1 - y0) * qy, 0, 0, 1, 1);
   ctx.imageSmoothingEnabled = true;
 }

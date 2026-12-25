@@ -3,6 +3,7 @@ import { test as einzeln, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { mitApp } from './helfer.mjs';
+import { lies } from '../pnglesen.mjs';
 
 /** Kurzform im Browser: T(id) fügt ein Textelement ein */
 const start = (f, o) => mitApp(async (a) => {
@@ -222,6 +223,43 @@ test('Links, die während des Starts dazukommen, gehen nicht verloren', () => st
     const l = await n.evaluate(async () => { await window.krakelo.saveNow(); return (await (await (await import('/js/storage.js')).storage()).list()).map((m) => m.name); }); assert.deepEqual(l.filter((x) => x.endsWith(wann)).sort(), ['A ' + wann, 'B ' + wann], 'beide genau einmal'); assert.equal(await n.evaluate(() => location.hash), ''); await n.close();
   }
   assert.deepEqual(errors, []);
+}));
+/** Zeichnung mit allem, was an Kachelgrenzen springen könnte. art: Papier */
+const buntes = () => { window.buntes = async (art = 'kariert') => {
+  const k = window.krakelo, S = k.store, W = (x, y, n = 40, a = 60, l = 260) => Array.from({ length: n }, (_, i) => [x + (i * l) / n, y + Math.sin(i / 5) * a, 0.3 + 0.4 * Math.abs(Math.sin(i / 9))]).flat(), I = [1, 0, 0, 1, 0, 0], s = (b, x, y, c, g, m = {}) => ({ id: b + x + y, t: 's', m: I, p: W(x, y), l: 1, g: 0, b, c, s: g, ...m });
+  const guss = { id: 'guss', t: 'a', m: [0.9, 0, 0, 0.9, 31.3, 12.7], mi: 0.12, kr: 0.6, ops: [[0, 0, 0, 60, '#2b59d6'], [0, 20, 10, 34, '#f6d02c'], [0, -26, -12, 20, '#d23c32'], ...Array.from({ length: 9 }, (_, i) => [1, -60 + i * 14, i * 5 - 20, 14, 5, 11])] }, g2 = { ...guss, id: 'guss2', kr: 0, m: [0.5, 0.2, -0.2, 0.5, 190, 60] };
+  S.doc.paper = { k: art, c: '#ffffff' }; S.add([s('kreide', -180, -90, '#d23c32', 26), s('blei', -180, -40, '#222222', 6), { ...s('aqua', -170, 60, '#2746b8', 40, { n: 1, w: 0.6 }) }, s('aqua', -40, -110, '#5b8a1d', 34), guss, g2, s('spray', -190, 130, '#c22a86', 46), { id: 'txt', t: 't', m: I, tx: 'Krakelo', c: '#1e3ca0', s: 40, f: 'sans' }]);
+  const halb = S.addLayer() || S.layer; S.add([s('kreide', -100, 0, '#1488c4', 40), s('tusche', -150, 20, '#0b7d62', 20)]); const mal = S.addLayer() || S.layer; S.add([s('aqua', -90, -20, '#e6401f', 44, { n: 1, w: 0.4 }), s('marker', -160, 90, '#f7e017', 30), { id: 'gr', t: 'g', o: 0.5, m: I, c: [s('kreide', 0, -140, '#54371f', 30), { ...guss, id: 'guss3', m: [0.3, 0, 0, 0.3, 90, -130] }] }]);
+  const L = S.layers, o = [1, 0.5, 1], b = ['normal', 'normal', 'multiply']; return L.map((l, i) => ({ ...l, o: o[i], b: b[i] }));
+};
+window.punkte = async (blob) => { const b = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(b, 0, 0); return x.getImageData(0, 0, c.width, c.height); }; };
+test('Druckbild aus Kacheln gleicht dem Bild am Stück, mit und ohne Papier', () => start(async ({ app, errors }) => {
+  await app(buntes); const r = await app(async () => {
+    const aus = {}, k = window.krakelo, { planDruck, druckPNG, maleGanz } = await import('/js/druck.js');
+    for (const [art, bg, dpi] of [['kariert', true, 200], ['aquarell', true, 150], ['punkte', false, 150]]) {
+      const l = await window.buntes(art), p = planDruck(l, { blatt: 'a5', dpi }), c = await maleGanz(k, p, l, { bg }), A = c.getContext('2d').getImageData(0, 0, p.w, p.h), B = await window.punkte(await druckPNG(k, p, l, { bg, kachel: [331, 277] })); let max = 0, viel = 0, naht = 0, bunt = 0;
+      for (let i = 0; i < A.data.length; i += 4) { const x = (i / 4) % p.w, y = (i / 4 / p.w) | 0, a = A.data[i + 3] / 255, b = B.data[i + 3] / 255; let d = 255 * Math.abs(a - b); for (let e = 0; e < 3; e++) d = Math.max(d, Math.abs(A.data[i + e] * a - B.data[i + e] * b)); if (d > max) max = d; if (d > 6) { viel++; if (Math.min(x % 331, 331 - (x % 331)) < 3 || Math.min(y % 277, 277 - (y % 277)) < 3) naht++; } if (a && Math.max(...A.data.subarray(i, i + 3)) - Math.min(...A.data.subarray(i, i + 3)) > 60) bunt++; }
+      aus[art] = { max: Math.round(max), viel, naht, bunt, gleich: A.width === B.width && A.height === B.height, mass: [p.w, p.h] }; while (k.store.layers.some((e) => e.items.length)) k.store.undo();
+    } return aus;
+  });
+  for (const [n, x] of Object.entries(r)) { assert.ok(x.gleich && x.bunt > 1e5, n + ': ' + JSON.stringify(x)); assert.ok(x.viel < 40 && x.naht < 4, `${n}: ${x.viel} abweichende Bildpunkte, ${x.naht} davon an Kachelgrenzen, größte Abweichung ${x.max}`); } assert.deepEqual(errors, []);
+}));
+test('Teilen-Dialog erzeugt Druckgrößen: Maße und dpi stimmen, Abbrechen geht, Zuviel wird abgelehnt', () => start(async ({ page, app, knopf, errors }) => {
+  await app(buntes); await app(async () => { await window.buntes('kariert'); window.krakelo.renameDoc('Plakat'); window.krakelo.run('teilen'); });
+  page.setDefaultTimeout(30000); const text = (re) => page.waitForFunction((q) => new RegExp(q).test(document.querySelector('dialog .note').textContent), re.source).catch(async (e) => { throw new Error(`${re}: ${await page.textContent('dialog .note')} (${e.message})`); }), wahl = page.getByRole('combobox', { name: 'Größe' }), hol = async () => { const w = page.waitForEvent('download'); await knopf('Herunterladen').click(); const d = await w; return [d.suggestedFilename(), lies(await readFile(await d.path()))]; };
+  await text(/Plakat\.png · /); assert.equal(await wahl.inputValue(), 'schirm'); let [n, b] = await hol(); assert.equal(n, 'Plakat.png'); assert.equal(Math.max(b.w, b.h), 2400); assert.equal(b.dpi, undefined, 'Ein Bildschirmbild hat keine Druckgröße');
+  // Erst Maße zeigen, rechnen nur auf Knopfdruck
+  await wahl.selectOption('a4'); await text(/29,7.×.21.cm · 3508.×.2480.Bildpunkte/); assert.equal(await knopf('Herunterladen').isVisible(), false); assert.equal(await page.getByRole('progressbar').isVisible(), false);
+  await page.getByRole('radio', { name: '150 dpi' }).click(); await text(/1754.×.1240/); await knopf('Druckbild erstellen').click(); await text(/Plakat A4 150 dpi\.png · /); assert.equal(await knopf('Kopieren').isVisible(), false); [n, b] = await hol(); assert.equal(n, 'Plakat A4 150 dpi.png'); assert.deepEqual([b.w, b.h, b.p, Math.round(b.dpi)], [1754, 1240, 3, 150]);
+  // Ohne Papier durchsichtig, eigene Breite mit Komma
+  await wahl.selectOption('frei'); await page.getByRole('textbox', { name: 'Breite in cm' }).fill('12,5'); await page.getByRole('switch', { name: 'Papier mit ausgeben' }).uncheck(); await text(/12,5.×.[\d,]+.cm · 738.×/); await knopf('Druckbild erstellen').click(); await text(/Plakat 12,5 cm 150 dpi\.png/); [, b] = await hol(); assert.deepEqual([b.w, b.p, Math.round(b.dpi)], [738, 4, 150]); assert.equal(b.roh[3], 0, 'Ecke ist durchsichtig');
+  await page.getByRole('textbox', { name: 'Breite in cm' }).fill(''); await text(/Bitte eine Breite/); assert.equal(await knopf('Druckbild erstellen').isDisabled(), true);
+  // Zu groß: ehrliche Meldung statt Absturz
+  await wahl.selectOption('a0'); await page.getByRole('radio', { name: '600 dpi' }).click(); await text(/Millionen Bildpunkte, mehr als/); assert.equal(await knopf('Druckbild erstellen').isDisabled(), true); await page.getByRole('radio', { name: '300 dpi' }).click(); await text(/118,9.×.84,1.cm · 14043.×.9933/); assert.equal(await knopf('Druckbild erstellen').isDisabled(), false);
+  // Abbrechen: gleich wieder bereit, nichts rechnet weiter
+  await knopf('Druckbild erstellen').click(); await page.waitForFunction(() => document.querySelector('dialog progress').value > 0.01); await knopf('Abbrechen').click(); await knopf('Druckbild erstellen').waitFor(); assert.equal(await page.getByRole('progressbar').isVisible(), false); await page.waitForTimeout(500); assert.equal(await knopf('Herunterladen').isVisible(), false);
+  assert.equal(await app(async () => (await import('/js/werk.js')).offen('druck')), 0); assert.ok(await app(() => { const i = document.querySelector('dialog img'); return Math.max(i.naturalWidth, i.naturalHeight); }) <= 800, 'Vorschau bleibt klein');
+  await wahl.selectOption('a5'); await page.getByRole('radio', { name: '150 dpi' }).click(); await knopf('Druckbild erstellen').click(); await text(/Plakat A5 150 dpi\.png/); await page.keyboard.press('Escape'); await page.waitForSelector('dialog', { state: 'detached' }); assert.deepEqual(errors, []);
 }));
 
 describe('Dateien', { concurrency: 2 }, () => reihe.forEach(([n, f]) => einzeln(n, f)));

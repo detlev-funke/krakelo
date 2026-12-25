@@ -5,7 +5,7 @@ const liste = new Map(), zahl = {};
 const stand = { soll: 0, ist: 0, ab: 0, ruhe: 0, von: new Set() }; let melde = null;
 export const beiArbeit = (f) => { melde = f; };
 /** null, wenn nichts zu rechnen ist, sonst {ab: Beginn, anteil 0–1, von: Arten} */
-export const arbeit = () => (liste.size ? { ab: stand.ab, anteil: stand.soll ? stand.ist / stand.soll : 0, von: [...stand.von] } : null);
+export const arbeit = () => (liste.size && !(stand.von.size === 1 && stand.von.has('druck')) ? { ab: stand.ab, anteil: stand.soll ? stand.ist / stand.soll : 0, von: [...stand.von] } : null);
 const fort = (k, fertig = false) => { const a = liste.get(k); zahl[a.von]--; liste.delete(k); if (fertig) stand.ist += a.last; else stand.soll -= a.last; if (!liste.size) stand.ruhe = performance.now(); }; let threads, tot = false, nr = 0, bild = 1, uhr = 0, haupt = null, imBild = false;
 export const verbindeWerk = (view) => { haupt = view; };
 /** Die Ansicht beginnt ein vollständiges Bild: Wer jetzt nicht noch einmal gefragt wird, ist nicht mehr zu sehen */
@@ -32,6 +32,9 @@ export function bestelle(k, von, daten, gen, nach, last = 20) {
   if (!liste.size && performance.now() - stand.ruhe > 400) { stand.soll = stand.ist = 0; stand.von.clear(); stand.ab = performance.now(); } stand.soll += last; stand.von.add(von); if (!liste.size) setTimeout(() => melde?.(), 0);
   liste.set(k, { von, daten, gen, nach, last, bild: imBild ? bild : Infinity, nr: 0, g: null }); zahl[von] = (zahl[von] || 0) + 1; uhr ||= setTimeout(schritt, 0);
 }
+let lfd = 0;
+/** Wie bestelle(), aber für die Ausgabe: verspricht das Ergebnis und lässt die Ansicht in Ruhe. Nach streiche('druck') bleibt das Versprechen offen */
+export const rechneAus = (daten, gen, last) => new Promise((ok) => bestelle('druck' + ++lfd, 'druck', daten, gen, (r) => { ok(r); return false; }, last));
 function los() { if (liste.size) uhr ||= setTimeout(schritt, 4); }
 function schritt() {
   uhr = 0; for (const [k, a] of liste) if (a.bild < bild && !a.nr) fort(k); let hier = null; const frei = kannThreads();

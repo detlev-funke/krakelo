@@ -10,7 +10,7 @@
 import { mul, inv, boxOf, emptyBox, addPt, grow, clamp, rng, scaleOf } from './geom.js';
 import { acrylstoff, schicht, kodiert } from './color.js';
 import { baue, sieb, alle, wirkung, Sieb, aufwand } from './spur.js';
-import { bestelle, offen, jetzt, kannThreads, viele } from './werk.js';
+import { bestelle, offen, jetzt, kannThreads, viele, rechneAus } from './werk.js';
 import { raster, vieleProben, weichKern, kannKern } from './kern.js';
 import { rundet, rundRoh, reichweite, rundZellen } from './rund.js';
 import { Zug, genauGL, dauerGL, kannGL } from './acrylgl.js';
@@ -292,17 +292,23 @@ function vorbild(el, b, k) {
     const voll = acrylBox({ ops }), da = schnitt(voll, b); for (const e of stufen(ops).values()) if (e.genau && e.mi === el.mi && e.kr === el.kr && e.k === k && enthaelt(e.b, da, 1e-3 / k)) return { e, neu };
   } return null;
 }
+/** Zerlegt den Ausschnitt b (w × h Bildpunkte) in Kacheln mit den Handgriffen, die dort wirken. alt: nur neu, was sich seit dem Vorbild geändert hat, leer(X, Y, u, v) macht dort Platz */
+function zerlege(el, b, k, w, h, alt = null, leer = null) {
+  const { z, n, farben } = baue(el.ops), s = saum(el, k), l = alle(n), voll = acrylBox(el), p = new Int32Array(n), weit = (s + 4) / k, o1 = [];
+  const ganz = w * h <= KANTE * KANTE * 1.6 && !alt, rund = rundet(el, k), W = ganz ? w : rund ? clamp(Math.round(12 * k), alt ? 256 : 384, 640) : alt ? KANTE / 2 : KANTE, H = ganz ? h : W;
+  for (let Y = 0; Y < h; Y += H) for (let X = 0; X < w; X += W) {
+    const u = Math.min(W, w - X), v = Math.min(H, h - Y), q = [b[0] + X / k, b[1] + Y / k, b[0] + (X + u) / k, b[1] + (Y + v) / k];
+    if (alt && !alt.neu.some(([mx, my, r]) => Math.hypot(mx - clamp(mx, q[0], q[2]), my - clamp(my, q[1], q[3])) < r + s / k)) continue; if (alt) leer(X, Y, u, v);
+    const c = sieb(z, l, n, q[0] - weit, q[1] - weit, q[2] + weit, q[3] + weit, p); let farbe = false; for (let i = 0; i < c && !farbe; i++) farbe = z[p[i] * 6] === 0; if (!farbe) continue;
+    const o = new Float64Array(c * 6); for (let e = 0; e < c; e++) o.set(z.subarray(p[c - 1 - e] * 6, p[c - 1 - e] * 6 + 6), e * 6); const last = (rund ? u * v * 2.5e-4 + rundZellen(el, k, u, v) * (3.5e-4 + c * 4e-6) : (u * v * (c + 20)) / 2.4e4) * (kannKern() ? 0.4 : 1) + 0.5;
+    o1.push({ X, Y, b: q, w: u, h: v, el: { spur: { z: o, n: c, farben }, mi: el.mi, kr: el.kr, voll }, rand: ganz ? 0 : Math.ceil(7 * (k > 4 ? 1 : Math.max(k, 1)) + 3 * uebergang(el) * k) + 4, last });
+  } return o1;
+}
 /** Beginnt das Bild im Ausschnitt b oder holt das schon begonnene */
 function baustelle(el, name, b, k) {
   let m = imBau.get(el.ops); if (!m) imBau.set(el.ops, (m = new Map())); let B = m.get(name); if (B) return B; if (m.size > 2) m.clear();
-  const w = Math.max(1, Math.round((b[2] - b[0]) * k)), h = Math.max(1, Math.round((b[3] - b[1]) * k)), { z, n, farben } = baue(el.ops), cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = cv.getContext('2d'), alt = vorbild(el, b, k), s = saum(el, k), l = alle(n), voll = acrylBox(el), p = new Int32Array(n), weit = (s + 4) / k; B = { cv, offen: [], da: [], js: 0, art: alt?.e.art, t: performance.now(), alt: !!alt, x: b[0], y: b[1], k };
-  if (alt) x.drawImage(alt.e.cv, Math.round((alt.e.x - b[0]) * k), Math.round((alt.e.y - b[1]) * k)); const ganz = w * h <= KANTE * KANTE * 1.6 && !alt, rund = rundet(el, k), W = ganz ? w : rund ? clamp(Math.round(12 * k), alt ? 256 : 384, 640) : alt ? KANTE / 2 : KANTE, H = ganz ? h : W;
-  for (let Y = 0; Y < h; Y += H) for (let X = 0; X < w; X += W) {
-    const u = Math.min(W, w - X), v = Math.min(H, h - Y), q = [b[0] + X / k, b[1] + Y / k, b[0] + (X + u) / k, b[1] + (Y + v) / k];
-    if (alt && !alt.neu.some(([mx, my, r]) => Math.hypot(mx - clamp(mx, q[0], q[2]), my - clamp(my, q[1], q[3])) < r + s / k)) continue; if (alt) x.clearRect(X, Y, u, v);
-    const c = sieb(z, l, n, q[0] - weit, q[1] - weit, q[2] + weit, q[3] + weit, p); let farbe = false; for (let i = 0; i < c && !farbe; i++) farbe = z[p[i] * 6] === 0; if (!farbe) continue;
-    const o = new Float64Array(c * 6); for (let e = 0; e < c; e++) o.set(z.subarray(p[c - 1 - e] * 6, p[c - 1 - e] * 6 + 6), e * 6); B.offen.push({ X, Y, b: q, w: u, h: v, el: { spur: { z: o, n: c, farben }, mi: el.mi, kr: el.kr, voll }, rand: ganz ? 0 : Math.ceil(7 * (k > 4 ? 1 : Math.max(k, 1)) + 3 * uebergang(el) * k) + 4 }); const last = (rund ? u * v * 2.5e-4 + rundZellen(el, k, u, v) * (3.5e-4 + c * 4e-6) : (u * v * (c + 20)) / 2.4e4) * (kannKern() ? 0.4 : 1) + 0.5; B.offen.at(-1).last = last; B.js += last;
-  }
+  const w = Math.max(1, Math.round((b[2] - b[0]) * k)), h = Math.max(1, Math.round((b[3] - b[1]) * k)), cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = cv.getContext('2d'), alt = vorbild(el, b, k); B = { cv, offen: [], da: [], js: 0, art: alt?.e.art, t: performance.now(), alt: !!alt, x: b[0], y: b[1], k };
+  if (alt) x.drawImage(alt.e.cv, Math.round((alt.e.x - b[0]) * k), Math.round((alt.e.y - b[1]) * k)); B.offen = zerlege(el, b, k, w, h, alt, (X, Y, u, v) => x.clearRect(X, Y, u, v)); for (const t of B.offen) B.js += t.last;
   B.fertig = () => { m.delete(name); return lege(el.ops, name, { cv, x: b[0], y: b[1], k, genau: true, art: B.art, mi: el.mi, kr: el.kr }, b); };
   // Für die Grafikeinheit ist ein großes Stück schneller als viele kleine
   const r = B.offen.reduce((r, t) => [Math.min(r[0], t.X), Math.min(r[1], t.Y), Math.max(r[2], t.X + t.w), Math.max(r[3], t.Y + t.h)], [w, h, 0, 0]); B.r = r; B.alles = !alt; m.set(name, B); return B;
@@ -337,10 +343,21 @@ function uebersicht(el, k) {
 function vorerst(el, da, k, env = null) {
   const l = [...stufen(el.ops).values()].sort((a, b) => b.k - a.k), o = []; for (const e of l) { if (!o.some((q) => enthaelt(q.b, schnitt(e.b, da)))) o.unshift(e); if (enthaelt(e.b, da, 1.5 / e.k)) return o; } if (!env) o.unshift(uebersicht(el, k)); else { const t = performance.now(); env.skizze ??= 25; o.unshift(skizze(el, k, env.skizze > 0)); env.skizze -= performance.now() - t; } return o;
 }
+/**
+ * Der Teil des Gusses, den eine Kachel der Ausgabe zeigt, immer in deren voller Auflösung und in Threads gerechnet. S und env wie bei zeichneAcryl(),
+ * dort liegt das Ergebnis dann als env.vorrat bereit. null: nichts zu sehen
+ */
+export async function acrylDruck(el, S, env) {
+  const gerade = !S[1] && !S[2] && S[0] > 0 && Math.abs(S[0] / S[3] - 1) < 1e-9, k = gerade ? S[0] : 1.5 * Math.max(Math.hypot(S[0], S[1]), Math.hypot(S[2], S[3])), v = grow(sicht(S, env), 3 / k), b = raste(schnitt(acrylBox(el), v), k); // Gedrehtes wird feiner gerechnet, damit es beim Drehen nicht weich wird
+  if (!(b[2] > b[0] && b[3] > b[1])) return null; const w = Math.max(1, Math.round((b[2] - b[0]) * k)), h = Math.max(1, Math.round((b[3] - b[1]) * k)), cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = cv.getContext('2d');
+  await Promise.all(zerlege(el, b, k, w, h).map((t) => rechneAus({ art: 'acryl', el: t.el, b: t.b, k, rand: t.rand }, () => acrylRoh(t.el, t.b, k, t.rand), t.last).then((r) => x.putImageData(new ImageData(r.o, r.w, r.h), t.X, t.Y))));
+  return { cv, x: b[0], y: b[1], k, b };
+}
 /** Zeichnet den Guss. S: lokal -> Gerätepixel */
 export function zeichneAcryl(ctx, el, S, env, a) {
   const K = scaleOf(S), voll = acrylBox(el), m = stufen(el.ops), v = sicht(S, env), da = schnitt(voll, v); if (da[2] <= da[0] || da[3] <= da[1]) return; let bilder, bau = null;
-  if (el.live) bilder = vorerst(el, da, K);
+  if (env.vorrat?.has(el)) bilder = [env.vorrat.get(el)];
+  else if (el.live) bilder = vorerst(el, da, K);
   else {
     // Kleines wird in Zweierstufen gerechnet: Dann genügt beim Zoomen meist das vorhandene Bild
     const klein = flaeche(voll) * K * K < 2.5e4, rund = rundet(el, K), gl = !rund && !klein && !uebergang(el) && env.spaet && kannGL(); let b = voll, k = gl || (rund && !klein) ? K : 2 ** Math.ceil(Math.log2(K) - (klein ? 0 : 0.2));

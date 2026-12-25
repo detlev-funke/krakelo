@@ -1,9 +1,9 @@
 // Export als SVG/PNG/.krakelo sowie Teilen und Herunterladen.
-import { mul, isEmpty, grow, scaleOf, clamp } from './geom.js';
+import { mul, grow, scaleOf, clamp } from './geom.js';
 import { strokeGeo, subsOf, localBox, FONTS, textLayout } from './scene.js';
 import { sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, stations } from './brushes.js';
-import { drawLayers, drawPaper, docBox } from './view.js';
+import { frame, planBild, planDruck, maleGanz, druckPNG } from './druck.js';
 import { lum } from './color.js';
 import { rechenbar, alsBild } from './aquarell.js';
 import { acrylBild } from './acryl.js';
@@ -56,11 +56,6 @@ function elSvg(e, P, env) {
   const l = textLayout(e), dy = baseline(e);
   return `<g${M(S)}${op} fill="${e.c}" font-size="${f(e.s)}" font-family="${esc(FONTS[e.f] || FONTS.sans)}">${l.lines.map((t, i) => `<text x="0" y="${f(l.lh * (i + 0.5) + dy)}" xml:space="preserve">${esc(t)}</text>`).join('')}</g>`;
 }
-/** Zeichnungsrahmen mit Rand; z: Zoomstufe, in der das Papiermuster zur Größe der Zeichnung passt (sonst 100 %) */
-function frame(layers) {
-  let b = docBox(layers); if (isEmpty(b)) b = [-100, -100, 100, 100];
-  const s = Math.max(b[2] - b[0], b[3] - b[1], 1e-9); return { b: grow(b, s * 0.03), s, z: clamp(1, 300 / s, 2500 / s) };
-}
 /** Papierlinien wie drawPaper in view.js; die feine Aquarellkörnung bleibt weg */
 function paperSvg(paper, b, z, k) {
   const w = (b[2] - b[0]) * k, h = (b[3] - b[1]) * k, out = [`<rect width="100%" height="100%" fill="${paper.c}"/>`]; if (!['kariert', 'liniert', 'punkte'].includes(paper.k)) return out[0];
@@ -79,22 +74,24 @@ export function toSVG(doc, layers = doc.layers, { bg = true } = {}) {
   const body = layers.filter((l) => l.v && l.o > 0).map((l) => `<g${l.o < 1 ? ` opacity="${+l.o.toFixed(3)}"` : ''}${l.b !== 'normal' ? ` style="mix-blend-mode:${l.b}"` : ''} data-ebene="${esc(l.n)}">${l.items.map((e) => elSvg(e, G, env)).join('')}</g>`).join('\n');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><title>${esc(doc.name)}</title>${env.defs.size ? `<defs>${[...env.defs.values()].join('')}</defs>` : ''}${bg ? paperSvg(doc.paper, b, z, k) : ''}\n${body}\n</svg>`;
 }
-export async function toPNG(app, layers = app.store.layers, { bg = true, px = 2400 } = {}) {
-  const { paper, assets } = app.store.doc, { b, s, z } = frame(layers); await Promise.all(Object.keys(assets).map((id) => app.imageReady(id).catch(() => {})));
-  const k = px / (s * 1.06), c = document.createElement('canvas'), W = (c.width = Math.max(1, Math.round((b[2] - b[0]) * k))), H = (c.height = Math.max(1, Math.round((b[3] - b[1]) * k))), x = c.getContext('2d'), d = k / z; let t;
-  // Papier und Körnung in der Zoomstufe z zeichnen, sonst würde das Karo im Bild viel enger als auf dem Blatt
-  if (bg) drawPaper(x, paper, { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, z }, W / d, H / d, d);
-  drawLayers(x, layers, [k, 0, 0, k, -b[0] * k, -b[1] * k], { w: W, h: H, dpr: d, assets: (id) => app.image(id), dark: bg && lum(paper.c) < 0.4, leer: !bg }, null, () => { if (!t) { t = document.createElement('canvas'); t.width = W; t.height = H; } return t; });
+/** Bild in Bildschirmgröße, längste Seite px */
+export async function toPNG(app, layers = app.store.layers, { bg = true, px, signal, plan = planBild(layers, px) } = {}) {
+  const c = await maleGanz(app, plan, layers, { bg, signal });
   return new Promise((ok, no) => c.toBlob((q) => (q ? ok(q) : no(new Error('Das Bild ist zu groß für diesen Browser.'))), 'image/png'));
 }
 export const fileName = (n) => n.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 80) || 'krakelo';
 
 export const KINDS = { png: 'Bild (PNG)', svg: 'Vektor (SVG)', krakelo: 'Krakelo-Datei' };
-export async function makeFile(app, kind, { layers, bg = true } = {}) {
+export async function makeFile(app, kind, { layers, bg = true, signal } = {}) {
   const doc = app.store.doc, n = fileName(doc.name);
-  if (kind === 'png') return new File([await toPNG(app, layers, { bg })], n + '.png', { type: 'image/png' });
+  if (kind === 'png') return new File([await toPNG(app, layers, { bg, signal })], n + '.png', { type: 'image/png' });
   if (kind === 'svg') return new File([toSVG(doc, layers, { bg })], n + '.svg', { type: 'image/svg+xml' });
   return new File([stringify([layers ? { ...doc, layers } : doc])], n + '.krakelo', { type: 'application/json' });
+}
+/** Druckdatei. mass: {blatt} oder {breite} in cm, dazu dpi. opt: {bg, signal, fort} */
+export async function makeDruck(app, mass, { layers = app.store.layers, ...opt } = {}) {
+  const n = `${fileName(app.store.doc.name)} ${mass.blatt ? mass.blatt.toUpperCase() : `${String(mass.breite).replace('.', ',')} cm`} ${mass.dpi} dpi.png`;
+  return new File([await druckPNG(app, planDruck(layers, mass), layers, opt)], n, { type: 'image/png' });
 }
 /** Systemmenüs lassen unbekannte Endungen oft nicht zu – dann als .krakelo.txt teilen (Krakelo öffnet beides). */
 export function shareable(file) {

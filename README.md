@@ -17,6 +17,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - **Letzten Strich auswählen** mit einem Tipp oder der Taste A, noch einmal für den davor
 - **Befehlspalette** (Strg/⌘+K) mit frei belegbaren Tastenkürzeln
 - **Teilen** als PNG, SVG, `.krakelo` oder als Link, der die ganze Zeichnung enthält
+- **Druck:** PNG von A5 bis A0 oder in eigener Breite mit 150, 300 oder 600 dpi. Striche, Körnung, Aquarell und Acryl werden dafür in voller Druckauflösung gerechnet, nicht hochskaliert
 - **Fehlerbericht** in einer Datei, mit Ausgangszustand und Aktionsliste mindestens der letzten 20 Sekunden, nur lokal gespeichert
 
 ## Entwickeln
@@ -46,6 +47,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/generators.js` | Ornamente und Symmetrien |
 | `js/trace.js`, `js/recognize.js` | Bildvektorisierung, Handschrift |
 | `js/format.js`, `js/export.js` | Dateiformat, SVG, PNG, Teilen |
+| `js/druck.js`, `js/korn.js`, `js/png.js` | Druckbild in Kacheln, feine Körnung, fortlaufend geschriebenes PNG |
 | `js/ui.js`, `js/dialogs.js`, `js/commands.js` | Oberfläche und Befehle |
 
 ## Dateiformat `.krakelo`

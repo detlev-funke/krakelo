@@ -6,46 +6,49 @@ import { bildAnfang, bildEnde } from './werk.js';
 import { brushOf } from './brushes.js';
 import { leaves } from './model.js';
 import { lum, rgba } from './color.js';
+import { stufe, papierFein } from './korn.js';
 
 export const ZMIN = 1e-7, ZMAX = 1e10;
 const BLEND = new Set(['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten']);
 export const blendOf = (b) => (b === 'normal' || !BLEND.has(b) ? 'source-over' : b);
 
-export function drawPaper(ctx, paper, cam, W, H, dpr) {
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = paper.c; ctx.fillRect(0, 0, W * dpr, H * dpr);
+/** stueck: nur diesen Teil [x, y, Breite, Höhe] des Blatts zeichnen, in ganzen Gerätepixeln. Das Muster hängt am Blatt, Teile passen also nahtlos aneinander */
+export function drawPaper(ctx, paper, cam, W, H, dpr, stueck = null) {
+  const [ox, oy, bw, bh] = stueck || [0, 0, W * dpr, H * dpr]; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = paper.c; ctx.fillRect(0, 0, bw, bh);
   if (paper.k === 'blank') return;
   const dark = lum(paper.c) < 0.4, z = cam.z;
   if (paper.k === 'aquarell') {
-    const p = ctx.createPattern(paperTile(dark), 'repeat'), q = dpr * 1.2;
-    p.setTransform(new DOMMatrix([q, 0, 0, q, ((W / 2 - cam.x * z) * dpr) % (256 * q), ((H / 2 - cam.y * z) * dpr) % (256 * q)]));
-    ctx.fillStyle = p; ctx.fillRect(0, 0, W * dpr, H * dpr); return;
+    const q = dpr * 1.2, f = stueck ? stufe(q, 8) : 1, p = ctx.createPattern(f > 1 ? papierFein(rauschen(), 256, dark, f) : paperTile(dark), 'repeat');
+    p.setTransform(new DOMMatrix([q / f, 0, 0, q / f, ((W / 2 - cam.x * z) * dpr - ox) % (256 * q), ((H / 2 - cam.y * z) * dpr - oy) % (256 * q)]));
+    ctx.fillStyle = p; ctx.fillRect(0, 0, bw, bh); return;
   }
   // Raster verfeinert sich mit dem Zoom: Feinlinien blenden weich ein, jede fünfte bleibt kräftig
   const F = 5; let step = 20; while (step * z < 9) step *= F; while (step * z >= 9 * F) step /= F;
   const ink = dark ? '#ffffff' : paper.k === 'liniert' ? '#5b7fb8' : '#4f86c6';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const l = ox / dpr, o = oy / dpr, w = bw / dpr, h = bh / dpr; ctx.setTransform(dpr, 0, 0, dpr, -ox, -oy);
   for (const [s, a] of [[step, clamp((step * z - 9) / 14, 0, 1) * 0.34], [step * F, 0.34]]) {
     if (a < 0.01) continue;
-    const px = s * z, i0 = Math.floor((cam.x - W / 2 / z) / s), j0 = Math.floor((cam.y - H / 2 / z) / s);
-    const nx = Math.ceil(W / px) + 1, ny = Math.ceil(H / px) + 1;
+    const px = s * z, i0 = Math.floor((cam.x + (l - W / 2) / z) / s), j0 = Math.floor((cam.y + (o - H / 2) / z) / s);
+    const nx = Math.ceil(w / px) + 1, ny = Math.ceil(h / px) + 1;
     const X = (i) => ((i0 + i) * s - cam.x) * z + W / 2, Y = (j) => ((j0 + j) * s - cam.y) * z + H / 2;
     ctx.beginPath(); ctx.strokeStyle = ctx.fillStyle = rgba(ink, dark ? a * 0.6 : a); ctx.lineWidth = 1;
     const snap = (v) => Math.round(v * dpr) / dpr + 0.5 / dpr;
     if (paper.k === 'punkte') { for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) { ctx.moveTo(X(i) + 1.2, Y(j)); ctx.arc(X(i), Y(j), 1.2, 0, 7); } ctx.fill(); continue; }
-    for (let j = 0; j <= ny; j++) { ctx.moveTo(0, snap(Y(j))); ctx.lineTo(W, snap(Y(j))); }
-    if (paper.k === 'kariert') for (let i = 0; i <= nx; i++) { ctx.moveTo(snap(X(i)), 0); ctx.lineTo(snap(X(i)), H); }
+    for (let j = 0; j <= ny; j++) { ctx.moveTo(l, snap(Y(j))); ctx.lineTo(l + w, snap(Y(j))); }
+    if (paper.k === 'kariert') for (let i = 0; i <= nx; i++) { ctx.moveTo(snap(X(i)), o); ctx.lineTo(snap(X(i)), o + h); }
     ctx.stroke();
   }
 }
-const pt = {};
+const pt = {}; let stufen;
+/** Rauschen des Aquarellpapiers: [Zellen je Kachel, Werte, Stärke]. Die beiden feinsten sieht man erst im Druck */
+const rauschen = () => { let s = 99; const r = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); return (stufen ||= [[32, 0.5], [64, 1], [128, 2], [256, 0.6], [512, 0.35]].map(([g, a]) => [g, Float32Array.from({ length: g * g }, r), a])); };
 function paperTile(dark) {
   if (pt[dark]) return pt[dark];
   const n = 256, c = document.createElement('canvas'); c.width = c.height = n;
   const x = c.getContext('2d'), d = x.createImageData(n, n), a = new Float32Array(n * n);
-  let s = 99; const r = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-  for (const g of [32, 64, 128]) {
-    const v = Float32Array.from({ length: g * g }, r), f = n / g;
+  for (const [g, v] of rauschen().slice(0, 3)) {
+    const f = n / g;
     for (let i = 0; i < n * n; i++) {
       const X = (i % n) / f, Y = Math.floor(i / n) / f, xi = X | 0, yi = Y | 0, u = X - xi, w = Y - yi;
       const q = (p, o) => v[((yi + o) % g) * g + ((xi + p) % g)];
@@ -59,8 +62,8 @@ function paperTile(dark) {
   x.putImageData(d, 0, 0); return (pt[dark] = c);
 }
 
-const isPlain = (l) => l.o >= 1 && blendOf(l.b) === 'source-over';
-const visible = (l) => l.v && l.o > 0 && l.items.length > 0;
+export const isPlain = (l) => l.o >= 1 && blendOf(l.b) === 'source-over';
+export const visible = (l) => l.v && l.o > 0 && l.items.length > 0;
 /** Mischt ein Element mit dem, was unter ihm liegt? Dann darf seine Ebene nicht vorab getrennt gerendert werden. */
 const mixes = new WeakMap();
 const mixing = (l) => {

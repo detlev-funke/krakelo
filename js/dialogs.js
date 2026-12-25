@@ -4,7 +4,8 @@ import { app } from './app.js';
 import { ui } from './ui.js';
 import { storage } from './storage.js';
 import { FORMAT, parse, stringify, toLink } from './format.js';
-import { KINDS, makeFile, shareable, download, fileName } from './export.js';
+import { KINDS, makeFile, makeDruck, toPNG, shareable, download, fileName } from './export.js';
+import { BLAETTER, planDruck, abgebrochen } from './druck.js';
 import { leaves, mapLeaves } from './model.js';
 import { mul, apply, uid, scaling, I, scaleOf } from './geom.js';
 import { recognize, recognizeNative, makeSample } from './recognize.js';
@@ -53,17 +54,37 @@ export async function backup() {
 }
 
 // ---------- Teilen ----------
+const komma = (v, n = 1) => v.toLocaleString('de', { maximumFractionDigits: n }), groesse = (n) => (n > 1e6 ? komma(n / 1e6) + ' MB' : Math.ceil(n / 1000) + ' KB');
 export function share() {
-  let kind = 'png', bg = true, only = false, file = null, n = 0; const hasSel = app.store.sel.size > 0;
-  const info = h('p', { class: 'note' }), img = h('img', { class: 'vorschau', alt: 'Vorschau', style: 'max-height:34dvh;background:none' }), sys = tbtn('Teilen …', go, { icon: 'teilen', class: 'pri' }), cop = tbtn('Kopieren', copy, { icon: 'kopie' }), dl = tbtn('Herunterladen', () => file && download(file), { icon: 'datei' });
+  let kind = 'png', bg = true, only = false, file = null, n = 0, format = 'schirm', dpi = 300, breite = 50, halt = null, uhr = 0; const hasSel = app.store.sel.size > 0;
+  const info = h('p', { class: 'note', role: 'status' }), img = h('img', { class: 'vorschau', alt: 'Vorschau', style: 'max-height:34dvh;background:none' }), sys = tbtn('Teilen …', go, { icon: 'teilen', class: 'pri' }), cop = tbtn('Kopieren', copy, { icon: 'kopie' }), dl = tbtn('Herunterladen', () => file && download(file), { icon: 'datei' });
   const layers = () => { if (!only) return app.store.layers; const s = app.store.sel; return app.store.layers.map((l) => ({ ...l, items: l.items.filter((e) => s.has(e.id)) })); };
-  const prep = async () => { // Datei vorab erzeugen: iOS erlaubt das Teilen nur unmittelbar nach dem Tippen
-    const k = ++n; file = null; sys.disabled = cop.disabled = dl.disabled = true; info.textContent = 'Datei wird vorbereitet …';
-    try { const f = await makeFile(app, kind, { layers: layers(), bg }); if (k !== n) return; file = f; const s = shareable(f); vis(sys, s); sys.file = s; vis(cop, kind !== 'krakelo'); dl.className = 'tb' + (s ? '' : ' pri'); sys.disabled = cop.disabled = dl.disabled = false;
-      info.textContent = `${f.name} · ${f.size > 1e6 ? (f.size / 1e6).toFixed(1).replace('.', ',') + ' MB' : Math.ceil(f.size / 1000) + ' KB'}${s ? '' : navigator.share ? ' · Dieses Format nimmt das Teilenmenü hier nicht an, bitte herunterladen.' : ' · Dieser Browser hat kein Teilenmenü. Kopieren und Herunterladen gehen trotzdem.'}`;
-      if (kind !== 'krakelo') { URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(f); } vis(img, kind !== 'krakelo');
-    } catch (e) { if (k === n) info.textContent = e.message; }
+  // Druckgrößen entstehen erst auf Knopfdruck, denn das dauert. Bis dahin stehen hier die Maße und eine kleine Vorschau des Blatts
+  const druck = () => kind === 'png' && format !== 'schirm', mass = () => ({ ...(format === 'frei' ? { breite } : { blatt: format }), dpi });
+  const bar = h('progress', { max: '1', 'aria-label': 'Fortschritt' }), wieweit = h('span', { class: 'prozent' }), mach = tbtn('Druckbild erstellen', erstelle, { icon: 'papier', class: 'pri' }), lauf = h('div', { class: 'lauf' }, bar, wieweit, tbtn('Abbrechen', () => prep()));
+  const weite = h('input', { type: 'text', inputmode: 'decimal', value: String(breite), maxlength: '6', 'aria-label': 'Breite in cm', oninput: () => { breite = +weite.value.replace(',', '.') || 0; prep(300); } }), weiteZeile = h('label', { class: 'fld' }, h('span', {}, 'Breite in cm'), weite);
+  const wahl = select('Größe', { schirm: 'Bildschirm (schnell)', ...Object.fromEntries(Object.entries(BLAETTER).map(([k, [a, b]]) => [k, `Druck ${k.toUpperCase()} · ${komma(a / 10)} × ${komma(b / 10)} cm`])), frei: 'Druck mit eigener Breite' }, format, (v) => { format = v; prep(); });
+  const fein = h('div', { class: 'fld' }, h('span', {}, 'Auflösung'), seg('Auflösung', [[150, '150 dpi'], [300, '300 dpi'], [600, '600 dpi']], dpi, (v) => { dpi = v; prep(); }));
+  const zeige = (f) => { URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(f); vis(img, true); };
+  const da = (f) => { file = f; const s = shareable(f); vis(sys, s); sys.file = s; vis(dl, true); dl.className = 'tb' + (s ? '' : ' pri'); vis(cop, kind !== 'krakelo' && !druck()); sys.disabled = cop.disabled = dl.disabled = false; return s; };
+  const prep = async (warte = 0) => { // Datei vorab erzeugen: iOS erlaubt das Teilen nur unmittelbar nach dem Tippen
+    const k = ++n, D = druck(); file = null; halt?.abort(); halt = new AbortController(); clearTimeout(uhr); sys.disabled = cop.disabled = dl.disabled = true; vis(lauf, false); vis(link, true); vis(mach, D); vis(wahl, kind === 'png'); vis(fein, D); vis(weiteZeile, D && format === 'frei'); img.classList.toggle('blatt', D); if (D) for (const b of [sys, cop, dl]) vis(b, false);
+    const opt = { layers: layers(), bg, signal: halt.signal };
+    try {
+      if (D) {
+        const { w, h: H, cm, fehler } = planDruck(opt.layers, mass()), M = (w * H) / 1e6; mach.disabled = !!fehler; info.textContent = fehler || `${komma(cm[0])}\u00a0×\u00a0${komma(cm[1])}\u00a0cm · ${w}\u00a0×\u00a0${H}\u00a0Bildpunkte (${komma(M, M < 10 ? 1 : 0)} Millionen)${M > 60 ? ' · Das kann auf dem Handy einige Minuten dauern.' : ''}`; if (!(cm[0] > 0)) return;
+        await new Promise((r) => { uhr = setTimeout(r, warte); }); if (k !== n) return; const f = await toPNG(app, opt.layers, { ...opt, plan: planDruck(opt.layers, { ...mass(), px: 800 }) }); if (k === n) zeige(f); return;
+      }
+      info.textContent = 'Datei wird vorbereitet …'; vis(dl, true); const f = await makeFile(app, kind, opt); if (k !== n) return; const s = da(f);
+      info.textContent = `${f.name} · ${groesse(f.size)}${s ? '' : navigator.share ? ' · Dieses Format nimmt das Teilenmenü hier nicht an, bitte herunterladen.' : ' · Dieser Browser hat kein Teilenmenü. Kopieren und Herunterladen gehen trotzdem.'}`;
+      if (kind !== 'krakelo') zeige(f); else vis(img, false);
+    } catch (e) { if (k === n && !abgebrochen(e)) info.textContent = e.message; }
   };
+  async function erstelle() {
+    const k = n, vorher = info.textContent, fort = (v) => { if (k !== n) return; bar.value = v; wieweit.textContent = `${Math.floor(v * 100)} %`; }; fort(0); vis(mach, false); vis(link, false); vis(lauf, true);
+    try { const f = await makeDruck(app, mass(), { layers: layers(), bg, signal: halt.signal, fort }); if (k !== n) return; vis(lauf, false); vis(link, true); const s = da(f); info.textContent = `${f.name} · ${groesse(f.size)} · ${vorher.split(' · ').slice(0, 2).join(' · ')}`; (s ? sys : dl).focus(); }
+    catch (e) { if (k !== n) return; vis(lauf, false); vis(link, true); vis(mach, true); if (!abgebrochen(e)) info.textContent = `Das Druckbild ist nicht gelungen: ${e.message}`; }
+  }
   const paper = toggle('Papier mit ausgeben', bg, (v) => { bg = v; prep(); });
   async function go() { try { await navigator.share({ files: [sys.file], title: app.store.doc.name }); d.close(); } catch (e) { if (e.name !== 'AbortError') { info.textContent = 'Das Teilenmenü hat die Datei abgelehnt. Bitte herunterladen.'; } } }
   async function copy() { try { if (kind === 'svg') await navigator.clipboard.writeText(await file.text()); else await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); app.toast(kind === 'svg' ? 'SVG-Code kopiert.' : 'Bild kopiert.'); } catch { info.textContent = 'Der Browser erlaubt das Kopieren hier nicht. Bitte herunterladen.'; } }
@@ -73,7 +94,7 @@ export function share() {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ title: app.store.doc.name, url: u }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(u); app.toast('Link kopiert. Die Zeichnung steckt komplett im Link.'); } catch { await askText('Link zum Kopieren', u, 'Fertig'); }
   }, { icon: 'link' });
-  const d = dialog('Teilen', '', seg('Format', Object.entries(KINDS), kind, (v) => { kind = v; vis(paper, v !== 'krakelo'); prep(); }), img, h('div', {}, paper, hasSel && toggle('Nur die Auswahl', only, (v) => { only = v; prep(); })), info, h('div', { class: 'row' }, sys, cop, dl, link)); vis(sys, false); d.addEventListener('close', () => { n++; URL.revokeObjectURL(img.src); }); prep();
+  const d = dialog('Teilen', '', seg('Format', Object.entries(KINDS), kind, (v) => { kind = v; vis(paper, v !== 'krakelo'); prep(); }), img, h('div', { class: 'wahl' }, wahl, weiteZeile, fein, paper, hasSel && toggle('Nur die Auswahl', only, (v) => { only = v; prep(); })), info, lauf, h('div', { class: 'row' }, mach, sys, cop, dl, link)); vis(sys, false); d.addEventListener('close', () => { n++; halt?.abort(); URL.revokeObjectURL(img.src); }); prep();
 }
 
 // ---------- Bild vektorisieren ----------

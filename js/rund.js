@@ -68,7 +68,8 @@ const art = new Int32Array(64);
 /** Rechnet den Ausschnitt b mit k Bildpunkten je Einheit, in Happen. Ergebnis wie acrylRoh() */
 export function* rundRoh(el, b, k) {
   const { z, n, farben } = el.spur || baue(el.ops), w = Math.max(1, Math.ceil((b[2] - b[0]) * k - 1e-6)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k - 1e-6)), g = glocke(el), s = schritt(g, k), u = uebergang(el), M = reichweite(el, k);
-  const i0 = Math.floor((b[0] - M) / s), j0 = Math.floor((b[1] - M) / s), W = Math.ceil((b[2] + M) / s) - i0, H = Math.ceil((b[3] + M) / s) - j0, N = W * H, X0 = i0 * s, Y0 = j0 * s, o = new Uint8ClampedArray(w * h * 4), aus = { o, w, h, x: b[0], y: b[1], k, b };
+  // Auch die Blöcke unten liegen für alle Ausschnitte gleich, sonst fänden benachbarte Kacheln an haarfeinen Stellen Verschiedenes
+  const i0 = Math.floor((b[0] - M) / s / 8) * 8, j0 = Math.floor((b[1] - M) / s / 8) * 8, W = Math.ceil((b[2] + M) / s) - i0, H = Math.ceil((b[3] + M) / s) - j0, N = W * H, X0 = i0 * s, Y0 = j0 * s, o = new Uint8ClampedArray(w * h * 4), aus = { o, w, h, x: b[0], y: b[1], k, b };
   // 1. Welche Farbe liegt wo? Erst Blöcke von 8 × 8 Zellen, bei Grenzen immer kleinere, zuletzt einzelne Proben je Zelle.
   //    feld[l]: Anteil der Farbe l an jeder Zelle, der Rest ist Papier. Außerhalb des Gusses ist nichts zu suchen
   const voll = el.voll, a0 = voll ? clamp(Math.floor((voll[0] - X0) / s), 0, W) : 0, a1 = voll ? clamp(Math.ceil((voll[2] - X0) / s), 0, W) : W, c0 = voll ? clamp(Math.floor((voll[1] - Y0) / s), 0, H) : 0, c1 = voll ? clamp(Math.ceil((voll[3] - Y0) / s), 0, H) : H, nur = new Sieb(z, n, X0, Y0, 1 / s, W, H);
