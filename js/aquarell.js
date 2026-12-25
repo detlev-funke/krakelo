@@ -7,12 +7,14 @@ import { sample } from './vectorize.js';
 import { strokeGeo } from './scene.js';
 import { Nass, relief } from './nass.js';
 import { stoff, schicht, kodiert } from './color.js';
+import { felder, packe, kannGL, schnell, langsam } from './nassbild.js';
 
 const ZELLEN = 6e5, STOFFE = 8;
 let TAKT = 36; // ms je Rechenschritt
 /** Uhr schneller oder langsamer stellen (Tests) */
 export const stelleUhr = (ms) => { TAKT = ms; };
-const FLAECHE = 3e7; // Bildpunkte im Zwischenspeicher
+const FLAECHE = 9e6; // Zellen im Zwischenspeicher
+const FEIN = 2.6e7, FEIN_JE_BILD = 1.2e7, KNAPP = 3e6; // Bildpunkte der scharfen Bilder im Zwischenspeicher und je Aufbau der Ansicht
 
 const grund = (e) => e.t === 's' && e.b === 'aqua' && e.n > 0;
 export const istNass = (e) => grund(e) || (e.t === 'g' && e.n > 0 && e.c.every(grund));
@@ -91,10 +93,12 @@ const flaeche = (w, h) => Object.assign(document.createElement('canvas'), { widt
 function malen(sim, e) {
   const { nx, ny, q, d, w, stoffe, liste, zahl } = sim, K = q.length, deckt = stoffe.some((f) => f.deck > 0.3), bild = (n) => { const c = (e[n] ||= flaeche(nx, ny)); if (c.width !== nx || c.height !== ny) { c.width = nx; c.height = ny; } return c.getContext('2d'); };
   const A = bild('cv'), id = A.createImageData(nx, ny), o = id.data, B = deckt && bild('mal'), ib = deckt && A.createImageData(nx, ny), C = deckt && bild('licht'), ic = deckt && A.createImageData(nx, ny); if (!deckt) e.mal = e.licht = null;
-  const x = new Float32Array(K), W = [0, 0, 0], R = [0, 0, 0], T = stoffe.map(kurve);
+  const x = new Float32Array(K), W = [0, 0, 0], R = [0, 0, 0], T = stoffe.map(kurve); if (!e.f || e.f.nx !== nx || e.f.ny !== ny || e.f.klein) e.f = felder(nx, ny); const { A: fA, M: fM, B: fB } = e.f; e.f.v++; e.nr ||= ++zaehler;
   for (let z = 0; z < zahl; z++) {
     const i = liste[z]; let sum = 0, nur = 0, viele = 0; const glanz = 1 + 0.22 * Math.min(1, w[i] * 2); // nasse Farbe wirkt satter
-    for (let k = 0; k < K; k++) { const v = (q[k][i] + d[k][i]) * glanz; x[k] = v; if (v > 0.002) { viele++; nur = k; } sum += v; } if (sum < 0.004) continue;
+    for (let k = 0; k < K; k++) { const v = (q[k][i] + d[k][i]) * glanz; x[k] = v; if (v > 0.002) { viele++; nur = k; } sum += v; }
+    { let r = 0, g = 0, b = 0, s = 0, t = 0; for (let k = 0; k < K; k++) { const v = x[k], f = stoffe[k]; if (v <= 0) continue; r += v * f.K[0]; g += v * f.K[1]; b += v * f.K[2]; s += v * f.S; t += v * f.korn; } const j = 4 * i; fA[j] = r; fA[j + 1] = g; fA[j + 2] = b; fA[j + 3] = s; fM[i] = sum; fB[i] = sum > 1e-7 ? t / sum : 0; }
+    if (sum < 0.004) continue;
     if (viele < 2) { const p = Math.min(1023.99, x[nur] * 170), j = p | 0, t = p - j, Q = T[nur], a = j * 6; for (let c = 0; c < 3; c++) { W[c] = Q[a + c] + (Q[a + 6 + c] - Q[a + c]) * t; R[c] = Q[a + 3 + c] + (Q[a + 9 + c] - Q[a + 3 + c]) * t; } }
     else { let S = 0; for (let k = 0; k < K; k++) S += stoffe[k].S * x[k]; for (let c = 0; c < 3; c++) { let a = 0; for (let k = 0; k < K; k++) a += stoffe[k].K[c] * x[k]; const v = schicht(a, S); W[c] = kodiert(v[0]); R[c] = kodiert(v[1]); } }
     const j = i * 4, tupf = (o, r, g, b) => { const m = Math.min(r, g, b), a = 1 - m; if (a <= 0) return; o[j] = (255 * (r - m)) / a; o[j + 1] = (255 * (g - m)) / a; o[j + 2] = (255 * (b - m)) / a; o[j + 3] = 255 * a; };
@@ -113,7 +117,7 @@ function ablegen(k, e) {
   return e;
 }
 const holen = (k) => { const e = speicher.get(k); if (e) { speicher.delete(k); speicher.set(k, e); } return e; };
-const fertig = (e) => { e.sim = null; e.fertig = true; laufend.delete(e); };
+const fertig = (e) => { e.sim = null; e.fertig = true; packe(e.f); laufend.delete(e); return e; };
 /** Verbindet die Uhr mit der Ansicht: Nasse Farbe läuft sichtbar weiter, bis sie trocken ist */
 export function verbinde(view, ruht = () => false) { haupt = { view, ruht }; }
 function ticken() {
@@ -134,11 +138,12 @@ function hintergrund() {
   if (arbeit || !warte.size) return;
   arbeit = setTimeout(() => {
     arbeit = 0; const t = performance.now();
-    while (performance.now() - t < 14 && warte.size) { const [k, g] = warte.entries().next().value, r = g.next(); if (!r.done) continue; warte.delete(k); ablegen(k, malen(r.value, { fertig: true })); haupt?.view.redrawSoon(); }
+    while (performance.now() - t < 14 && warte.size) { const [k, { g, nach }] = warte.entries().next().value, r = g.next(); if (!r.done) continue; warte.delete(k); nach(r.value); haupt?.view.redrawSoon(); }
     hintergrund();
   }, 4);
 }
 function* ganz(el) { const sim = yield* ablauf(el); let i = 0; while (i++ < 420 && sim.schritt()) yield; sim.absetzen(); return sim; }
+const trocken = (k, sim) => ablegen(k, fertig(malen(sim, {})));
 /** Bild einer Pfütze. spaet: Ansicht am Bildschirm, darf später kommen (null) und zeigt nasse Farbe; sonst immer fertig getrocknet */
 function bildVon(el, spaet) {
   const k = schluessel(el), e = holen(k);
@@ -148,10 +153,10 @@ function bildVon(el, spaet) {
   }
   if (spaet) {
     if (warte.has(k)) return null; const t = performance.now(); if (t - fenster > 250) { fenster = t; verbraucht = 0; }
-    const b = nassBox(el), Z = zelleVon(el); if (warte.size || verbraucht > 60 || (b[2] - b[0]) * (b[3] - b[1]) > 9e4 * Z * Z) { warte.set(k, ganz(el)); hintergrund(); return null; }
-    const n = ablegen(k, malen(durch(ganz(el)), { fertig: true })); fenster = performance.now(); verbraucht += fenster - t; return n;
+    const b = nassBox(el), Z = zelleVon(el); if (warte.size || verbraucht > 60 || (b[2] - b[0]) * (b[3] - b[1]) > 9e4 * Z * Z) { warte.set(k, { g: ganz(el), nach: (sim) => trocken(k, sim) }); hintergrund(); return null; }
+    const n = trocken(k, durch(ganz(el))); fenster = performance.now(); verbraucht += fenster - t; return n;
   }
-  return ablegen(k, malen(durch(ganz(el)), { fertig: true }));
+  return trocken(k, durch(ganz(el)));
 }
 /** Zeichnet eine Pfütze; false, wenn ihr Bild noch nicht fertig ist. S: lokal -> Gerätepixel */
 export function zeichneNass(ctx, el, S, env, a) {
@@ -159,12 +164,41 @@ export function zeichneNass(ctx, el, S, env, a) {
   if (env.spaet && !env.probe) { const r = boxOf(S, nassBox(el)), c = haupt?.view.drawnKey?.(); e.wo = e.cam === c && e.wo ? union(e.wo, r) : r; e.cam = c; }
   const { cv } = e, G = mul(S, [e.z, 0, 0, e.z, e.x, e.y]), v = boxOf(inv(G), [0, 0, env.w, env.h]), x0 = clamp(Math.floor(v[0]) - 1, 0, cv.width), y0 = clamp(Math.floor(v[1]) - 1, 0, cv.height), x1 = clamp(Math.ceil(v[2]) + 1, 0, cv.width), y1 = clamp(Math.ceil(v[3]) + 1, 0, cv.height);
   if (x1 <= x0 || y1 <= y0) return true;
+  const arten = env.dark || !e.licht || env.leer ? ['cv'] : ['mal', 'licht'], misch = env.dark ? ['source-over'] : arten.length > 1 ? ['multiply', 'lighter'] : ['multiply'];
+  if (scaleOf(G) > 1.15 && !env.probe && scharf(ctx, e, el, G, env, a, arten, misch)) return true;
   const bild = (n) => (el.weg ? radiert(e, n, el.weg) : e[n]), put = (c, art) => { const M = mul(G, [x1 - x0, 0, 0, y1 - y0, x0, y0]); ctx.setTransform(...M); ctx.globalCompositeOperation = art; ctx.globalAlpha = a; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(c, x0, y0, x1 - x0, y1 - y0, 0, 0, 1, 1); };
-  if (env.dark) put(bild('cv'), 'source-over');
   // Deckende Farbe: erst schluckt sie Licht des Untergrunds, dann gibt sie eigenes Streulicht dazu
-  else if (e.licht && !env.leer) { put(bild('mal'), 'multiply'); put(bild('licht'), 'lighter'); }
-  else put(bild('cv'), 'multiply');
+  arten.forEach((n, i) => put(bild(n), misch[i]));
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; return true;
+}
+const feine = new Map(); let feinSumme = 0, liveMass = 1.5e6, nachholen = 0;
+const vergissFein = (k) => { const s = feine.get(k); if (s) { feine.delete(k); feinSumme -= s.zahl; } };
+/** Radierte Stellen aus einem scharfen Ausschnitt nehmen. T: lokal -> Bildpunkt */
+const ausradieren = (c, weg, T) => { const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-out'; x.setTransform(...T); x.beginPath(); for (let i = 0; i < weg.length; i += 3) { x.moveTo(weg[i] + weg[i + 2], weg[i + 1]); x.arc(weg[i], weg[i + 1], weg[i + 2], 0, 7); } x.fill(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; };
+/**
+ * Zeichnet die Pfütze in der Auflösung des Bildschirms statt der des Rechengitters. G: Zelle -> Gerätepixel.
+ * false: Das scharfe Bild fehlt noch, bis dahin genügt das grobe.
+ */
+function scharf(ctx, e, el, G, env, a, arten, misch) {
+  const J = inv(G), R = [Math.round(G[4]), Math.round(G[5])], nass = !e.fertig, p = boxOf([G[0], G[1], G[2], G[3], 0, 0], [0, 0, e.cv.width, e.cv.height]), rand = env.spaet && !nass ? 1 / 8 : 0;
+  const seh = (r) => { const x = Math.round(env.w * r), y = Math.round(env.h * r); return [Math.max(Math.floor(p[0]), -R[0] - x), Math.max(Math.floor(p[1]), -R[1] - y), Math.min(Math.ceil(p[2]), env.w - R[0] + x), Math.min(Math.ceil(p[3]), env.h - R[1] + y)]; }, da = seh(0); if (da[2] <= da[0] || da[3] <= da[1]) return true;
+  const opt = { zelle: e.z, ort: [e.x, e.y], arten }, gl = kannGL(e.f), rechne = (b, q, alt) => { const w = Math.max(1, Math.round((b[2] - b[0]) * q)), h = Math.max(1, Math.round((b[3] - b[1]) * q)), L = [J[0] / q, J[1] / q, J[2] / q, J[3] / q], o = [J[0] * b[0] + J[2] * b[1], J[1] * b[0] + J[3] * b[1]]; return gl ? schnell(e.f, L, o, w, h, { ...opt, alt }) : langsam(e.f, L, o, w, h, opt); };
+  const fertigen = (s, b, q) => { if (el.weg) for (const n of arten) ausradieren(s[n], el.weg, mul([G[0] * q, G[1] * q, G[2] * q, G[3] * q, -b[0] * q, -b[1] * q], [1 / e.z, 0, 0, 1 / e.z, -e.x / e.z, -e.y / e.z])); return s; };
+  const lege = (s, b) => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.imageSmoothingQuality = 'high'; arten.forEach((n, i) => { ctx.globalCompositeOperation = misch[i]; if (s[n].width === b[2] - b[0] && s[n].height === b[3] - b[1]) ctx.drawImage(s[n], R[0] + b[0], R[1] + b[1]); else ctx.drawImage(s[n], R[0] + b[0], R[1] + b[1], b[2] - b[0], b[3] - b[1]); }); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; };
+  // Ausgabe: in Kacheln, damit auch sehr große Bilder in voller Schärfe entstehen
+  if (!env.spaet) { for (let y = da[1]; y < da[3]; y += 2048) for (let x = da[0]; x < da[2]; x += 2048) { const b = [x, y, Math.min(da[2], x + 2048), Math.min(da[3], y + 2048)], s = rechne(b, 1); lege(fertigen(gl ? s : durch(s), b, 1), b); } return true; }
+  const k = [e.nr, ...G.slice(0, 4).map((v) => v.toPrecision(9)), el.weg ? num(el.weg) : 0, arten.length].join(), rest = env.fein || (env.fein = { ms: 60, zahl: FEIN_JE_BILD }), alt = feine.get(k), v = e.f.v;
+  const zahl = (da[2] - da[0]) * (da[3] - da[1]) * arten.length; // Sehr viele große Flächen auf einmal: Was nicht mehr in den Speicher passt, wird mit halber Auflösung gerechnet
+  let voll = 1; if (rest.zahl >= zahl) rest.zahl -= zahl; else { rest.knapp ??= KNAPP; if (rest.knapp < zahl / 9) return false; rest.knapp -= zahl / 9; voll = zahl > 2e6 ? 1 / 3 : 1 / 2; }
+  if (alt && alt.v === v && (alt.q >= voll || nass) && alt.b[0] <= da[0] && alt.b[1] <= da[1] && alt.b[2] >= da[2] && alt.b[3] >= da[3]) { feine.delete(k); feine.set(k, alt); lege(alt.s, alt.b); return true; }
+  const spaeter = () => { if (!env.grob) { nachholen = performance.now(); haupt?.view.redrawSoon(); } return false; };
+  if (nass && !gl) return false; if (gl && rest.ms <= 0) return spaeter();
+  let b = seh(rand); if (Math.max(b[2] - b[0], b[3] - b[1]) > 4000) b = da; const w = b[2] - b[0], h = b[3] - b[1], q = Math.min(1, 4096 / Math.max(w, h), nass ? Math.sqrt(liveMass / (w * h)) : voll);
+  const merke = (s) => { vergissFein(k); const n = w * h * q * q * arten.length; feine.set(k, { s, b, q: nass ? q : voll, v, zahl: n }); feinSumme += n; for (const o of feine.keys()) { if (feinSumme < FEIN || feine.size < 2) break; if (o !== k) vergissFein(o); } return s; };
+  if (!gl) { // Ohne Grafikeinheit im Hintergrund, nur für die Ansicht, die gerade zu sehen ist
+    const c = haupt?.view.drawnKey?.(), n = 'fein' + k; for (const [o, j] of warte) if (j.sicht && j.sicht !== c) warte.delete(o); if (!env.grob && !warte.has(n)) { warte.set(n, { sicht: c, g: rechne(b, q), nach: (s) => merke(fertigen(s, b, q)) }); hintergrund(); } return false;
+  }
+  const t = performance.now(), s = merke(fertigen(rechne(b, q, alt?.s), b, q)), ms = performance.now() - t; rest.ms -= ms; if (nass) liveMass = clamp(liveMass * clamp(16 / Math.max(1, ms), 0.6, 1.25), 1.2e5, 6e6); lege(s, b); return true;
 }
 /** Radiertes wird aus dem fertigen Bild genommen: So bleiben die Schnittkanten scharf und die übrige Farbe unverändert */
 function radiert(e, n, weg) {
@@ -173,7 +207,11 @@ function radiert(e, n, weg) {
   x.beginPath(); for (let i = 0; i < weg.length; i += 3) { x.moveTo(weg[i] + weg[i + 2], weg[i + 1]); x.arc(weg[i], weg[i + 1], weg[i + 2], 0, 7); } x.fill(); return c;
 }
 /** Bild für den SVG-Export: {href, x, y, w, h} (lokal) */
-export function alsBild(el) { const e = bildVon(el, false), c = el.weg ? radiert(e, 'cv', el.weg) : e.cv; return { href: c.toDataURL('image/png'), x: e.x, y: e.y, w: c.width * e.z, h: c.height * e.z }; }
+export function alsBild(el) {
+  const e = bildVon(el, false), { width: w, height: h } = e.cv, p = Math.min(4, Math.sqrt(6e6 / (w * h)), 4096 / Math.max(w, h));
+  if (p > 1.15) { const W = Math.round(w * p), H = Math.round(h * p), L = [w / W, 0, 0, h / H], o = { zelle: e.z, ort: [e.x, e.y] }, { cv } = kannGL(e.f) ? schnell(e.f, L, [0, 0], W, H, o) : durch(langsam(e.f, L, [0, 0], W, H, o)); if (el.weg) ausradieren(cv, el.weg, [W / w / e.z, 0, 0, H / h / e.z, (-e.x / e.z) * (W / w), (-e.y / e.z) * (H / h)]); return { href: cv.toDataURL('image/png'), x: e.x, y: e.y, w: w * e.z, h: h * e.z }; }
+  const c = el.weg ? radiert(e, 'cv', el.weg) : e.cv; return { href: c.toDataURL('image/png'), x: e.x, y: e.y, w: c.width * e.z, h: c.height * e.z };
+}
 
 // ---------- Malen ----------
 /** Ein begonnener Aquarellstrich. nass: läuft in frische Farbe derselben Ebene hinein */
@@ -214,5 +252,5 @@ export class Pinselzug {
 /** Fasst gleichzeitig entstandene Striche (Symmetrie) zu einer Pfütze zusammen */
 export const pfuetze = (list) => { const M = list[0].m, J = inv(M); return { id: uid(), t: 'g', n: 1, m: M, c: list.map((e) => ({ ...e, n: 1, m: mul(J, e.m) })) }; };
 /** Nur für Tests: läuft noch etwas? Zwischenspeicher leeren */
-export const laeuft = () => laufend.size + warte.size;
-export const vergiss = () => { speicher.clear(); laufend.clear(); warte.clear(); flaechen = 0; };
+export const laeuft = () => laufend.size + warte.size + (performance.now() - nachholen < 400 ? 1 : 0);
+export const vergiss = () => { speicher.clear(); laufend.clear(); warte.clear(); feine.clear(); flaechen = feinSumme = 0; };

@@ -159,7 +159,7 @@ export class View extends EventTarget {
    * above = Ebenen darüber, sofern sie sich nicht mit dem Untergrund mischen. whole = fertiges Bild ohne Live-Strich, falls nötig.
    */
   renderScene() {
-    const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip, grob: !!this.moving }), full = [0, 0, env.w, env.h], q = this.clip || full;
+    const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip, grob: !!this.moving, fein: { ms: this.moving ? 14 : 70, zahl: 1.2e7 } }), full = [0, 0, env.w, env.h], q = this.clip || full;
     const i = store.layers.indexOf(store.layer), act = store.layer, top = store.layers.slice(i + 1).filter(visible), skip = this.hidden, xf = this.xf?.lift ? null : this.xf;
     const hide = this.xf?.lift && !this.xf.dup ? new Set([...(skip || []), ...this.xf.ids]) : skip;
     this.own = !isPlain(act) && act.v && act.o > 0; this.hasAbove = top.length > 0; this.pure = this.hasAbove && !top.some(mixing); this.split = this.own || (this.hasAbove && !this.pure);

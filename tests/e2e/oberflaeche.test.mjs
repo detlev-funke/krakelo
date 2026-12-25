@@ -76,7 +76,7 @@ describe('Oberfläche', { concurrency: 4 }, () => {
   it('Mischteller: Gelb und Blau geben Grün, Wasser verdünnt, Zustand bleibt', () => mitApp(async ({ page, app, draw, errors }) => {
     await befehl(app, 'w-teller'); const b = await page.locator('#teller').boundingBox(), P = (x, y) => [b.x + b.width * x, b.y + b.height * y];
     const nimm = (n) => page.click(`.napf [aria-label="${n}"]`), farbe = () => app(() => window.krakelo.prefs.color), rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-    const feld = (x, y) => app(([u, v]) => [...document.getElementById('teller').getContext('2d').getImageData(Math.round(u * 160), Math.round(v * 160), 1, 1).data], [x, y]);
+    const feld = (x, y) => app(([u, v]) => [...document.getElementById('teller').getContext('2d').getImageData(Math.round(u * document.getElementById('teller').width), Math.round(v * document.getElementById('teller').width), 1, 1).data], [x, y]);
     const gruen = ([r, g, bl], was) => assert.ok(g > r * 1.15 && g > bl * 1.15, `${was} ist nicht grün: ${[r, g, bl]}`), hin = (y) => draw((t) => P(0.45 - 0.2 * Math.cos(t * 5 * Math.PI), y), 40);
     for (const [blau, y] of [['Coelinblau', 0.3], ['Ultramarin', 0.55]]) { await nimm('Zitronengelb'); await hin(y); await nimm(blau); await hin(y); await page.waitForTimeout(60); gruen(await feld(0.45, y), blau + ' auf dem Teller'); gruen(rgb(await farbe()), blau + ' auf dem Pinsel'); }
     assert.equal(await app(() => window.krakelo.prefs.brush), 'aqua'); assert.ok(await app(() => window.krakelo.prefs.recent.length) <= 5, 'Zwischenstände füllen die Merkliste nicht');
@@ -92,7 +92,7 @@ describe('Oberfläche', { concurrency: 4 }, () => {
 
   it('Ein frisch geöffneter Teller malt mit der eingestellten Farbe', () => mitApp(async ({ page, app, set, draw }) => {
     await set({ color: '#d23c32' }); await befehl(app, 'w-teller'); const b = await page.locator('#teller').boundingBox(); await draw((t) => [b.x + b.width * (0.3 + 0.4 * t), b.y + b.height / 2], 20); await page.waitForTimeout(60);
-    const [r, g, , a] = await app(() => [...document.getElementById('teller').getContext('2d').getImageData(80, 80, 1, 1).data]); assert.ok(a === 255 && r > g + 40);
+    const [r, g, , a] = await app(() => [...document.getElementById('teller').getContext('2d').getImageData(document.getElementById('teller').width / 2, document.getElementById('teller').width / 2, 1, 1).data]); assert.ok(a === 255 && r > g + 40);
   }));
 
   it('Jede Symmetrieart vervielfacht den Strich', () => mitApp(async ({ page, app, set, draw, errors }) => {

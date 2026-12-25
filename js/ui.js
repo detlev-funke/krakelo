@@ -226,12 +226,12 @@ export const ui = {
 
   // ---------- Mischteller ----------
   p_teller() {
-    const P = app.prefs, pl = (this.plate ||= new Plate()), c = h('canvas', { id: 'teller', width: pl.n, height: pl.n, role: 'img', 'aria-label': 'Mischteller' }), x = c.getContext('2d'), dot = h('span', { class: 'dot' }), info = h('p', { class: 'note', role: 'status', style: 'min-height:4.2em;align-content:center' }, 'Farbe antippen, auf dem Teller vermalen, nächste Farbe dazu. Der Pinsel übernimmt die Mischung.');
+    const P = app.prefs, pl = (this.plate ||= new Plate()), px = Math.round(360 * Math.min(2.5, Math.max(1.5, devicePixelRatio || 1))), c = h('canvas', { id: 'teller', width: px, height: px, role: 'img', 'aria-label': 'Mischteller' }), x = c.getContext('2d'), dot = h('span', { class: 'dot' }), info = h('p', { class: 'note', role: 'status', style: 'min-height:4.2em;align-content:center' }, 'Farbe antippen, auf dem Teller vermalen, nächste Farbe dazu. Der Pinsel übernimmt die Mischung.');
     // Der Pinsel trägt, was gerade eingestellt ist – außer er wurde eben ausgewaschen
     if (!pl.clean && pl.color !== P.color) pl.dip(P.color, P.wet);
     const zeig = () => { dot.style.background = pl.clean ? 'none' : pl.color || P.color; }; zeig();
     pl.render(x); let last = null, moved = 0, run = false;
-    const flow = () => { if (run) return; run = true; const t = () => { const a = pl.flow(); pl.render(x); if (a && c.isConnected) requestAnimationFrame(t); else { run = false; pl.store(); } }; requestAnimationFrame(t); };
+    const flow = () => { if (run) return; run = true; const t = () => { const a = pl.flow(); pl.render(x, a); if (a && c.isConnected) requestAnimationFrame(t); else { run = false; pl.store(); } }; requestAnimationFrame(t); };
     const at = (e) => { const r = c.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * pl.n, ((e.clientY - r.top) / r.height) * pl.n]; };
     const use = () => {
       zeig(); const k = pl.color; if (!k || pl.clean) return;

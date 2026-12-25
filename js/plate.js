@@ -1,12 +1,13 @@
 // Mischteller aus Porzellan: derselbe Rechenkern wie auf dem Blatt (nass.js), nur ohne Saugen und Relief.
 // Je Zelle fließen fünf Größen mit dem Wasser: Pigmentmenge, Absorption je Farbkanal und Streuung.
 import { stoff, schicht, kodiert, rgbToHex } from './color.js';
+import { felder, kannGL, schnell, langsam } from './nassbild.js';
 import { clamp } from './geom.js';
 import { Nass, PORZELLAN } from './nass.js';
 
-const KEY = 'krakelo.teller3', FELDER = Array.from({ length: 5 }, () => ({ korn: 0, haft: 0, fein: 0.5 })), LEER = [0, 0, 0, 0];
+const KEY = 'krakelo.teller4', ALT = 160, FELDER = Array.from({ length: 5 }, () => ({ korn: 0, haft: 0, fein: 0.5 })), LEER = [0, 0, 0, 0];
 export class Plate {
-  constructor(n = 160) {
+  constructor(n = 240) {
     this.n = n; this.r = n / 15; this.rand = n / 2 - 3; this.load = { m: 0, v: LEER.slice(), w: 0.5 }; this.clean = false;
     this.wash(false); this.restore();
   }
@@ -20,7 +21,7 @@ export class Plate {
   innen(x, y) { return Math.hypot(x - this.n / 2 + 0.5, y - this.n / 2 + 0.5) < this.rand; }
   /** Strich von (x0,y0) nach (x1,y1) in Zellkoordinaten */
   drag(x0, y0, x1, y1) {
-    const d = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.round(d / 2)), k = Math.min(1, d / 2 / n);
+    const d = Math.hypot(x1 - x0, y1 - y0), s = this.n / 80, n = Math.max(1, Math.round(d / s)), k = Math.min(1, d / s / n);
     for (let i = 1; i <= n; i++) this.dab(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n, k);
   }
   /** Ein Tupfer; k = Anteil eines vollen Schritts, damit langsames Ziehen nicht mehr Farbe abgibt */
@@ -49,15 +50,13 @@ export class Plate {
   /** Feuchte Farbe verläuft; liefert false, wenn alles trocken ist */
   flow() { return this.g.schritt(); }
   get color() { const L = this.load; return L.m <= 0.01 ? null : L.hex || rgbToHex(...[0, 1, 2].map((c) => 255 * kodiert(schicht(L.v[c], L.v[3])[0]))); }
-  /** Auf weißem Porzellan: dünne Farbe leuchtet, dicke deckt */
-  render(ctx) {
-    const { n, g: { q, d } } = this, b = ctx.createImageData(n, n), o = b.data;
-    for (let i = 0; i < n * n; i++) {
-      const m = q[0][i] + d[0][i]; if (m < 0.006) continue; const t = 1.5, S = (q[4][i] + d[4][i]) * t;
-      for (let c = 0; c < 3; c++) o[i * 4 + c] = 255 * kodiert(schicht((q[c + 1][i] + d[c + 1][i]) * t, S)[0]);
-      o[i * 4 + 3] = Math.min(255, m * 5000);
-    }
-    ctx.putImageData(b, 0, 0);
+  /** Auf weißem Porzellan: dünne Farbe leuchtet, dicke deckt. Gemischt wird für jeden Bildpunkt; fliesst: ohne Grafikeinheit derweil gröber */
+  render(ctx, fliesst = false) {
+    const { n, g: { q, d } } = this, w = ctx.canvas.width, f = (this.f ||= felder(n, n)), { A, M } = f, t = 1.5; f.v++;
+    for (let i = 0; i < n * n; i++) { M[i] = q[0][i] + d[0][i]; const j = 4 * i; for (let c = 0; c < 4; c++) A[j + c] = (q[c + 1][i] + d[c + 1][i]) * t; }
+    const gl = kannGL(f), k = gl || !fliesst ? w : Math.min(w, n), L = [n / k, 0, 0, n / k], o = { papier: false, arten: ['teller'], alt: this.alt }; let b;
+    if (gl) b = this.alt = schnell(f, L, [0, 0], k, k, o); else { const z = langsam(f, L, [0, 0], k, k, o); let r; do r = z.next(); while (!r.done); b = r.value; }
+    ctx.globalCompositeOperation = 'copy'; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(b.teller, 0, 0, w, w); ctx.globalCompositeOperation = 'source-over';
   }
   store() {
     const { n, g: { q, d } } = this, N = n * n, o = new Uint8Array(N * 5);
@@ -68,8 +67,12 @@ export class Plate {
   }
   restore() {
     try {
-      for (const k of ['krakelo.teller', 'krakelo.teller2']) localStorage.removeItem(k); const N = this.n * this.n, { d } = this.g, s = atob(localStorage.getItem(KEY) || ''); if (s.length !== N * 5) return;
-      for (let i = 0; i < N; i++) { const m = (d[0][i] = s.charCodeAt(i) / 200); for (let c = 1; c < 5; c++) d[c][i] = (s.charCodeAt(c * N + i) / 91) ** 4 * m; }
+      for (const k of ['krakelo.teller', 'krakelo.teller2']) localStorage.removeItem(k); const alt = localStorage.getItem(KEY) ? '' : localStorage.getItem('krakelo.teller3'), m = alt ? ALT : this.n, N = m * m, { n } = this, { d } = this.g, s = atob(alt || localStorage.getItem(KEY) || ''); if (s.length !== N * 5) return;
+      const o = LEER.concat(0).map(() => new Float32Array(N)); for (let i = 0; i < N; i++) { const v = (o[0][i] = s.charCodeAt(i) / 200); for (let c = 1; c < 5; c++) o[c][i] = (s.charCodeAt(c * N + i) / 91) ** 4 * v; }
+      if (!alt) { o.forEach((f, c) => d[c].set(f)); return; }
+      // Teller aus einer früheren Fassung mit gröberem Gitter übernehmen
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { if (!this.innen(x, y)) continue; const u = clamp(((x + 0.5) * m) / n - 0.5, 0, m - 1.001), v = clamp(((y + 0.5) * m) / n - 0.5, 0, m - 1.001), i = u | 0, j = v | 0, a = u - i, b = v - j, p = j * m + i; o.forEach((f, c) => { d[c][y * n + x] = (f[p] * (1 - a) + f[p + 1] * a) * (1 - b) + (f[p + m] * (1 - a) + f[p + m + 1] * a) * b; }); }
+      this.store(); localStorage.removeItem('krakelo.teller3');
     } catch { /* leerer Teller */ }
   }
 }

@@ -73,6 +73,22 @@ describe('Aquarell', { concurrency: 4 }, () => {
     assert.deepEqual(await app(() => S.layer.items.map((e) => [e.t, e.weg?.length > 0])), [['s', true], ['s', true]]);
   }));
 
+  it('Vergrößert bleibt die Farbe scharf und lückenlos, mit und ohne Grafikeinheit gleich', mit(async ({ app, draw, farbe, trocken }) => {
+    await farbe('#2746b8'); await draw(waagrecht(300)); await farbe('#c09d0c'); await draw(waagrecht(330)); await trocken();
+    const r = await app(async () => {
+      const B = await import('/js/nassbild.js'), el = S.layer.items[0], b = A.nassBox(el), z = 6, W = 1300, H = 900, S0 = [z, 0, 0, z, 60 - b[0] * z, 60 - b[1] * z], aus = {};
+      const male = (extra) => { const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); A.zeichneNass(x, el, S0, { w: W, h: H, spaet: false, ...extra }, 1); return x.getImageData(0, 0, W, H).data; };
+      const grob = male({ probe: true }), gl = male({}); B.ohneGL(true); const js = male({}); B.ohneGL(false);
+      const blau = (d, i) => 765 - d[i] - d[i + 1] - d[i + 2]; let anders = 0, luecke = 0, farbig = 0; for (let i = 0; i < gl.length; i += 4) { if (Math.max(...[0, 1, 2].map((c) => Math.abs(gl[i + c] - js[i + c]))) > 24) anders++; 
+        // Lücke: Papier blitzt durch, wo ringsum Farbe liegt (der Außenrand selbst zählt nicht)
+        if ([0, 56, -56, 56 * W, -56 * W, 40 * W + 40, 40 * W - 40, 40 - 40 * W, -40 * W - 40].every((o) => blau(grob, i + o) > 150)) { farbig++; if (blau(gl, i) < 40) luecke++; } }
+      // Steilster Anstieg vom Papier in die Farbe, von oben kommend, je Spalte in Bildpunkten: so breit wirkt der Rand
+      const breit = (d) => { const l = []; for (let x = 400; x < 1200; x += 20) { let a = -1, e = -1; for (let y = 0; y < H; y++) { const v = blau(d, (y * W + x) * 4); if (a < 0 && v > 25) a = y; if (v > 140) { e = y; break; } } if (e > 0) l.push(e - a); } return l.sort((a, b) => a - b)[l.length >> 1]; };
+      return { anders: anders / (W * H), luecke, farbig, grob: breit(grob), gl: breit(gl), js: breit(js) };
+    });
+    console.log('Rand (Bildpunkte)', JSON.stringify(r)); assert.ok(r.farbig > 1e5); assert.ok(r.anders < 0.004, `Abweichung ${r.anders}`); assert.equal(r.luecke, 0, `Lücken ${r.luecke}`); assert.ok(r.gl <= 5 && r.js <= 5 && r.grob > r.gl * 2, `Rand ${r.grob} -> ${r.gl}, ${r.js}`);
+  }));
+
   it('Symmetrie ergibt eine gemeinsame Pfütze, viele Lasuren blockieren die Bedienung nicht', mit(async ({ app, draw, farbe, trocken }) => {
     await app(() => { const P = window.krakelo.prefs; P.sym = { ...P.sym, art: 'dreh', n: 6, x: 0, y: 0 }; }); await farbe('#2746b8'); await draw((t) => [660 + 80 * t, 400 + 20 * t]); assert.deepEqual(await app(() => [S.layer.items.length, S.layer.items[0].n, S.layer.items[0].c.length > 3]), [1, 1, true]); await trocken();
     const r = await app(async () => {
