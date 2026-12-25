@@ -44,14 +44,19 @@ const schluessel = (el) => { let k = merk.get(el); if (!k) merk.set(el, (k = el.
 
 // ---------- Auftragen ----------
 let deckung, stand, beruehrt;
+/** Pinselabdrücke eines Strichs in Papierpunkten: x, y, Druck und Weg bis dorthin, hintereinander */
+function stempel(e) {
+  const o = []; let weg = 0;
+  for (const run of sample(strokeGeo(e), 0.12, null, Math.max(0.5, (e.s * 0.09)))) for (let i = 0; i < run.length; i += 3) { if (i) weg += Math.hypot(run[i] - run[i - 3], run[i + 1] - run[i - 2]); o.push(...apply(e.m, run[i], run[i + 1]), run[i + 2], weg); }
+  return o;
+}
 /** Setzt einen Strich ins Gitter: Der Pinsel gibt Wasser und Pigment ab, wird unterwegs leerer und streift trocken nur noch die Kuppen */
-function auftragen(sim, e) {
+function auftragen(sim, e, st = stempel(e), lang = Math.max(1e-6, (st.at(-1) || 0) * 0.75)) {
   const { nx, ny, x0, y0, zelle: Z, w, s, q, h, on } = sim, n = nx * ny, wet = e.w ?? 0.5, k = scaleOf(e.m), R = (e.s / 2) * k, br = brushOf('aqua');
   if (!deckung || deckung.length < n) { deckung = new Float32Array(n); stand = new Float32Array(n); beruehrt = new Int32Array(n); }
-  const a = sim.stoffe.findIndex((f) => f.hex === e.c), b = e.c2 ? sim.stoffe.findIndex((f) => f.hex === e.c2) : -1, { H, N } = relief(); let zahl = 0, weg = 0;
-  for (const run of sample(strokeGeo(e), 0.12, null, Math.max(0.5, (e.s * 0.09)))) for (let i = 0; i < run.length; i += 3) {
-    if (i) weg += Math.hypot(run[i] - run[i - 3], run[i + 1] - run[i - 2]);
-    const [X, Y] = apply(e.m, run[i], run[i + 1]), p = run[i + 2], cx = X / Z - x0, cy = Y / Z - y0, r = (R * br.w(p)) / Z;
+  const a = sim.stoffe.findIndex((f) => f.hex === e.c), b = e.c2 ? sim.stoffe.findIndex((f) => f.hex === e.c2) : -1, { H, N } = relief(); let zahl = 0;
+  for (let i = 0; i < st.length; i += 4) {
+    const p = st[i + 2], weg = st[i + 3], cx = st[i] / Z - x0, cy = st[i + 1] / Z - y0, r = (R * br.w(p)) / Z; if (cx + r < 0 || cy + r < 0 || cx - r > nx || cy - r > ny) continue;
     // Vorrat: ein nasser Pinsel reicht weit, ein fast trockener reißt bald auf. Druck presst nach.
     const rest = Math.exp(-weg / (e.s * (22 + 90 * wet))), saft = wet * rest, zahn = clamp(0.5 - saft * 2.6 - p * 0.35 + (1 - rest) * 0.42, 0, 0.8);
     for (let y = Math.max(1, Math.floor(cy - r - 1)), y1 = Math.min(ny - 2, cy + r + 1); y <= y1; y++) for (let x = Math.max(1, Math.floor(cx - r - 1)), x1 = Math.min(nx - 2, cx + r + 1); x <= x1; x++) {
@@ -61,7 +66,7 @@ function auftragen(sim, e) {
       const t = f * (0.55 + 0.45 * rest); if (!deckung[j]) beruehrt[zahl++] = j; if (t > deckung[j]) { deckung[j] = t; stand[j] = weg; }
     }
   }
-  const W = 0.16 + 0.95 * wet, P = (1.12 - 0.86 * wet) * (e.o ?? 1), lang = Math.max(1e-6, weg * 0.75);
+  const W = 0.16 + 0.95 * wet, P = (1.12 - 0.86 * wet) * (e.o ?? 1);
   for (let i = 0; i < zahl; i++) {
     const j = beruehrt[i], f = deckung[j]; deckung[j] = 0; if (on[j] === 255) continue; w[j] += W * f * (1 - 0.45 * Math.min(1, w[j])); if (sim.art.saugt) s[j] = Math.max(s[j], sim.c[j] * 0.5 * f);
     if (b < 0) q[a][j] += P * f; else { const t = clamp(stand[j] / lang, 0, 1); q[a][j] += P * f * t; q[b][j] += P * f * (1 - t); }
@@ -168,8 +173,11 @@ function bildVon(el, spaet, s = Infinity, nurDa = false) {
   bestelle('n' + q + k, 'nass', { art: 'nass', el: nackt, q }, () => nassRoh(el, q), (p) => trocken(k, p)); return e || null;
 }
 /** Zeichnet eine Pfütze; false, wenn ihr Bild noch nicht fertig ist. S: lokal -> Gerätepixel */
+/** Solange eine Pfütze aus gespiegelten Strichen noch gerechnet wird, bleibt das Bild stehen, das beim Malen zu sehen war */
+function vertritt(ctx, el, S, env, a) { const V = vertretung; if (V?.G !== el) return false; for (const c of el.c) V.v.zeichne(ctx, V.el, mul(S, c.m), env, a, V.blaetter); return true; }
 export function zeichneNass(ctx, el, S, env, a) {
-  const e = bildVon(el, env.spaet, scaleOf(S), env.probe); if (!e) return false;
+  if (el.live) return el.live.zeichne(ctx, el, S, env, a);
+  const e = bildVon(el, env.spaet, scaleOf(S), env.probe); if (!e) return !!env.spaet && !env.probe && vertritt(ctx, el, S, env, a); if (vertretung?.G === el) vertretung = null;
   if (env.spaet && !env.probe) { const r = boxOf(S, nassBox(el)), c = haupt?.view.drawnKey?.(); e.wo = e.cam === c && e.wo ? union(e.wo, r) : r; e.cam = c; }
   const { cv } = e, G = mul(S, [e.z, 0, 0, e.z, e.x, e.y]), v = boxOf(inv(G), [0, 0, env.w, env.h]), x0 = clamp(Math.floor(v[0]) - 1, 0, cv.width), y0 = clamp(Math.floor(v[1]) - 1, 0, cv.height), x1 = clamp(Math.ceil(v[2]) + 1, 0, cv.width), y1 = clamp(Math.ceil(v[3]) + 1, 0, cv.height);
   if (x1 <= x0 || y1 <= y0) return true;
@@ -223,6 +231,35 @@ export function alsBild(el) {
 }
 
 // ---------- Malen ----------
+const blaetter = {}; let vertretung = null;
+/**
+ * Bild des Strichs, der gerade entsteht. Er liegt einfach über der nassen Farbe; ineinander laufen beide erst beim Absetzen.
+ * Gerechnet wird nur das Stück an der Pinselspitze, das sich seit dem letzten Bild geändert hat. So bleibt das Malen auch in
+ * großen Pfützen und bei langen Strichen gleich schnell, und das Gezeigte ist trotzdem so scharf wie das Ergebnis.
+ */
+class Vorschau {
+  #neu(el, S, env, arten) {
+    const e = { ...el, m: I }, z = zelleVon(e), st = stempel(e), alt = this.st || [], ende = (st.at(-1) || 0) * 0.75, R = (e.s / 2) * 1.16, w = brushOf('aqua').w, M = S.join() + arten + env.w + ',' + env.h;
+    let k = 0, b = emptyBox(); const n = Math.min(st.length, alt.length), dazu = (l, i) => { for (; i < l.length; i += 4) { const r = R * w(l[i + 2]); addPt(b, l[i] - r, l[i + 1] - r); addPt(b, l[i] + r, l[i + 1] + r); } };
+    // Ganz von vorn nur, wenn sich Zellgröße, Ansicht oder der Farbverlauf über die Länge merklich ändern
+    if (!this.Z || z > this.Z * 1.3 || this.M !== M || (e.c2 && ende > this.lang * 1.25)) { this.Z = z; this.M = M; this.S = S; this.arten = arten; this.lang = Math.max(1e-6, ende * (this.st ? 1.12 : 1)); for (const a of arten) { const c = (blaetter[a] ||= flaeche(env.w, env.h)); if (c.width !== env.w || c.height !== env.h) { c.width = env.w; c.height = env.h; } else c.getContext('2d').clearRect(0, 0, env.w, env.h); } } else {
+      const t = this.Z * 0.03; while (k < n && Math.abs(st[k] - alt[k]) < t && Math.abs(st[k + 1] - alt[k + 1]) < t && Math.abs(st[k + 2] - alt[k + 2]) < 0.004) { for (let c = 0; c < 4; c++) st[k + c] = alt[k + c]; k += 4; } dazu(alt, k);
+    }
+    dazu(st, k); this.st = st; if (b[0] > b[2]) return; const { Z } = this, sicht = boxOf(inv(S), [0, 0, env.w, env.h]);
+    b = grow(b, 3 * Z); b = [Math.max(b[0], sicht[0]), Math.max(b[1], sicht[1]), Math.min(b[2], sicht[2]), Math.min(b[3], sicht[3])]; if (b[0] >= b[2] || b[1] >= b[3]) return;
+    const [x0, y0, x1, y1] = gitter(grow(b, 4 * Z), Z), p = punkte(auftragen(new Nass(x0, y0, x1 - x0, y1 - y0, farbenVon([e]), undefined, Z), e, st, e.c2 ? this.lang : undefined));
+    const G = mul(S, [Z, 0, 0, Z, p.x, p.y]), J = inv(G), q = boxOf(S, b), X = Math.max(0, Math.floor(q[0])), Y = Math.max(0, Math.floor(q[1])), W = Math.min(env.w, Math.ceil(q[2])) - X, H = Math.min(env.h, Math.ceil(q[3])) - Y; if (W < 1 || H < 1) return;
+    const gl = kannGL(p.f), s = gl ? schnell(p.f, J.slice(0, 4), [J[0] * X + J[2] * Y + J[4], J[1] * X + J[3] * Y + J[5]], W, H, { zelle: Z, ort: [p.x, p.y], arten, lesen: true, alt: (this.alt ||= {}) }) : lege(p, {});
+    for (const a of arten) { const c = blaetter[a].getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(X, Y, W, H); if (gl) { c.drawImage(s[a], X, Y); continue; } c.save(); c.beginPath(); c.rect(X, Y, W, H); c.clip(); c.setTransform(...G); c.imageSmoothingQuality = 'high'; c.drawImage(s[a], 0, 0); c.restore(); }
+  }
+  zeichne(ctx, el, S, env, a, bild = blaetter) {
+    const arten = env.dark || env.leer || stoff(el.c).deck <= 0.3 && !(el.c2 && stoff(el.c2).deck > 0.3) ? ['cv'] : ['mal', 'licht'], misch = env.dark ? ['source-over'] : arten.length > 1 ? ['multiply', 'lighter'] : ['multiply'];
+    if (this.el !== el) { this.el = el; this.#neu(el, S, env, arten); }
+    // Gespiegelte und gedrehte Kopien zeigen dasselbe Bild an anderer Stelle
+    const T = mul(S, inv(this.S)), r = boxOf(this.S, strichBox(el)), x = clamp(Math.floor(r[0]) - 2, 0, env.w), y = clamp(Math.floor(r[1]) - 2, 0, env.h), w = clamp(Math.ceil(r[2]) + 2, 0, env.w) - x, h = clamp(Math.ceil(r[3]) + 2, 0, env.h) - y; if (w < 1 || h < 1) return true;
+    ctx.setTransform(...(S === this.S || T.every((v, i) => Math.abs(v - I[i]) < 1e-6) ? I : T)); ctx.globalAlpha = a; this.arten.forEach((n, i) => { ctx.globalCompositeOperation = misch[i] || 'source-over'; ctx.drawImage(bild[n], x, y, w, h, x, y, w, h); }); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; return true;
+  }
+}
 /** Ein begonnener Aquarellstrich. nass: läuft in frische Farbe derselben Ebene hinein */
 export class Pinselzug {
   constructor(layer, nass) { this.nass = nass ? this.#offene(layer) : []; this.dabei = []; this.basis = null; }
@@ -234,7 +271,11 @@ export class Pinselzug {
     const M = mul(inv(el.m), z.m), Z = e.sim.zelle, r = (z.s / 2) * scaleOf(M); if (!hits(boxOf(M, strichBox(z)), nassBox(el))) return false;
     for (let i = 0; i < z.p.length; i += 3) { const [x, y] = apply(M, z.p[i], z.p[i + 1]), R = r * brushOf('aqua').w(z.p[i + 2]); for (const [u, v] of [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R]]) if (e.sim.feucht((x + u) / Z, (y + v) / Z)) return true; } return false;
   }
-  /** Element für den Strich z, wie er jetzt aussieht: allein oder vereint mit den Pfützen, die er berührt */
+  /** Fängt der Strich in nasser Farbe an? */
+  inNass(z) { z = { ...z, p: z.p.slice() }; return this.nass.some((o) => this.#trifft(o, z)); }
+  /** Der Strich, solange er entsteht. bild: gemeinsam für alle Bilder dieses Strichs */
+  vorschau(z) { z = { ...z, n: 1, p: z.p.slice(), live: (this.bild ||= new Vorschau()) }; if (rechenbar(z)) return z; const { n, live, ...ohne } = z; return ohne; }
+  /** Element für den fertigen Strich z: allein oder vereint mit den Pfützen, die er berührt */
   element(z, id = z.id) {
     // Eigene Punktliste: Die wächst beim Zeichnen weiter, Zwischenspeicher hängen aber an ihr
     z = { ...z, n: 1, p: z.p.slice() }; if (!rechenbar(z)) { const { n, ...ohne } = z; return ohne; }
@@ -256,6 +297,8 @@ export class Pinselzug {
   get ersetzt() { return new Set(this.dabei.map((o) => o.el.id)); }
   /** Strich ist fertig: ab jetzt läuft die Farbe */
   los() { if (!this.live) return; const e = this.live; for (const o of this.dabei) laufend.delete(o.e); this.live = null; e.halt = false; starte(e); }
+  /** Die Vorschau vertritt das Element G, bis dessen Bild gerechnet ist */
+  bleibt(G) { if (this.bild?.st) vertretung = { G, v: this.bild, el: this.bild.el, blaetter: { ...blaetter } }; for (const k in blaetter) delete blaetter[k]; }
   weg() { if (this.live) { entferne(this.live.k); this.live = null; } }
 }
 /** Fasst gleichzeitig entstandene Striche (Symmetrie) zu einer Pfütze zusammen */

@@ -281,13 +281,16 @@ export function generate(gen) {
 
 // ---------- Symmetrien für den Ornamentmodus (jeder Strich wird vervielfacht) ----------
 export const SYMMETRIES = { aus: 'Aus', dreh: 'Drehung', kaleido: 'Kaleidoskop', spiegel: 'Spiegel', kachel: 'Kacheln', hex: 'Sechseck-Kacheln', fraktal: 'Fraktal-Spirale' };
-/** Liste von Weltmatrizen. s: {art,n,tiefe,faktor,dreh,weite}, (x,y) Zentrum, unit = Weltgröße von 1 Bildschirmpixel beim Einrichten */
+/** Richtung der Spiegelachse im Bogenmaß auf dem Bildschirm (y nach unten). s.w in Grad: 0 waagerecht, 90 senkrecht, gegen den Uhrzeigersinn */
+export const achse = (s) => (-(s.w ?? 90) * Math.PI) / 180;
+export const mitAchse = (art) => art === 'spiegel' || art === 'kaleido';
+/** Liste von Weltmatrizen. s: {art,n,tiefe,faktor,dreh,weite,w}, (x,y) Zentrum, unit = Weltgröße von 1 Bildschirmpixel beim Einrichten */
 export function symmetry(s, x, y) {
-  const out = [], n = Math.max(1, s.n | 0), T = 2 * Math.PI, w = s.weite;
+  const out = [], n = Math.max(1, s.n | 0), T = 2 * Math.PI, w = s.weite, A = achse(s);
   switch (s.art) {
     case 'dreh': for (let i = 0; i < n; i++) out.push(rotation((i * T) / n, x, y)); break;
-    case 'kaleido': for (let i = 0; i < n; i++) { const r = rotation((i * T) / n, x, y); out.push(r, mul(r, mirror(-Math.PI / 2, x, y))); } break;
-    case 'spiegel': out.push([1, 0, 0, 1, 0, 0], mirror(Math.PI / 2, x, y)); break;
+    case 'kaleido': for (let i = 0; i < n; i++) { const r = rotation((i * T) / n, x, y); out.push(r, mul(r, mirror(A, x, y))); } break;
+    case 'spiegel': out.push([1, 0, 0, 1, 0, 0], mirror(A, x, y)); break;
     case 'kachel': for (let i = -s.tiefe; i <= s.tiefe; i++) for (let j = -s.tiefe; j <= s.tiefe; j++) out.push(translate(i * w, j * w)); break;
     case 'hex': for (let i = -s.tiefe; i <= s.tiefe; i++) for (let j = -s.tiefe; j <= s.tiefe; j++) if (Math.abs(i + j) <= s.tiefe) out.push(translate((i + j / 2) * w, j * w * Math.sqrt(0.75))); break;
     case 'fraktal': for (let d = 0; d <= s.tiefe; d++) { const k = mul(rotation((s.dreh * d * Math.PI) / 180, x, y), scaling(s.faktor ** d, s.faktor ** d, x, y)); for (let i = 0; i < n; i++) out.push(mul(rotation((i * T) / n, x, y), k)); } break;

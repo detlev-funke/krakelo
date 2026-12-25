@@ -4,7 +4,7 @@ import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
 import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox, zuSehen } from './scene.js';
 import { drawLayers } from './view.js';
-import { symmetry } from './generators.js';
+import { symmetry, achse, mitAchse } from './generators.js';
 import { mixPigments, rgbToHex } from './color.js';
 import { Handgriff, HOECHSTENS } from './acryl.js';
 import { verbindeWerk } from './werk.js';
@@ -57,7 +57,7 @@ export class Tools {
     else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, key: 'e' + uid(), at: e.timeStamp }; this.erase(x, y, x, y); }
     else if (tool === 'auswahl') { this.startSelect(e, x, y); if (e.pointerType === 'touch') this.startPress(e, x, y); }
     else if (tool === 'pipette') { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); }
-    else if (tool === 'symmetrie') { const [wx, wy] = view.toWorld(x, y); Object.assign(app.prefs.sym, { x: wx, y: wy }); app.save(); this.mode = { t: 'symc', id: e.pointerId }; view.request(); }
+    else if (tool === 'symmetrie') { this.mode = { t: 'symc', id: e.pointerId, x, y, alt: { ...app.prefs.sym } }; this.zugSym(x, y); }
     else if (tool === 'text') { this.mode = { t: 'text', id: e.pointerId, x, y }; }
   }
   move(e) {
@@ -77,7 +77,7 @@ export class Tools {
     else if (m.t === 'rect') { m.x1 = x; m.y1 = y; view.request(); }
     else if (m.t === 'xf') this.dragTransform(x, y, e);
     else if (m.t === 'pick') this.pick(x, y);
-    else if (m.t === 'symc') { const [wx, wy] = view.toWorld(x, y); Object.assign(this.app.prefs.sym, { x: wx, y: wy }); view.request(); }
+    else if (m.t === 'symc') { this.zugSym(x, y); }
     else if (m.t === 'crank') { const a = this.crankAngle(x, y); let d = a - m.a; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; m.a = a; this.app.preview.crank(d); }
     else if (m.t === 'movegen') this.app.preview.move((x - ox) / view.cam.z, (y - oy) / view.cam.z);
   }
@@ -104,7 +104,7 @@ export class Tools {
     else if (m.t === 'lasso' || m.t === 'rect') this.endSelect(m, x, y, e);
     else if (m.t === 'xf') this.endTransform(m);
     else if (m.t === 'pick') { app.set('tool', this.prevTool || 'stift'); }
-    else if (m.t === 'symc') { app.save(); app.set('tool', 'stift'); }
+    else if (m.t === 'symc') { app.symSchritt(null, m.alt); app.set('sym', app.prefs.sym); app.set('tool', 'stift'); }
     else if (m.t === 'text') app.dispatchEvent(new CustomEvent('text', { detail: { world: view.toWorld(x, y) } }));
     view.request();
   }
@@ -119,7 +119,7 @@ export class Tools {
     const m = this.mode; this.mode = null; if (!m) return;
     clearTimeout(this.hold); clearTimeout(this.press);
     if (m.t === 'xf') this.view.drag(null);
-    if (m.t === 'erase') this.app.store.key = null;
+    if (m.t === 'erase') this.app.store.key = null; if (m.t === 'symc') Object.assign(this.app.prefs.sym, m.alt);
     if (m.g) { cancelAnimationFrame(m.raf); m.g.ende?.(); if (m.g.alt) { this.view.hidden = null; this.view.redraw(); } }
     if (m.zug) { m.zug.weg(); if (this.view.hidden) { this.view.hidden = null; this.view.redraw(); } }
     this.view.live = null; this.app.dispatchEvent(new Event('live')); this.view.request();
@@ -165,7 +165,7 @@ export class Tools {
     const zug = br.kind === 'wash' ? new Pinselzug(L, P.wetMix && P.sym.art === 'aus') : null; if (zug && P.nei > 0) el.nei = P.nei;
     this.mode = { t: 'draw', zug, id: e.pointerId, el, x0: x, y0: y, at: e.timeStamp, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
     this.point(e, x, y);
-    if (zug && el.c2) { zug.element(el); if (zug.dabei.length) delete el.c2; } // in nasser Farbe mischt sich der Strich von selbst
+    if (zug && el.c2 && zug.inNass(el)) delete el.c2; // in nasser Farbe mischt sich der Strich von selbst
     this.showLive();
   }
   point(e, x, y) {
@@ -202,11 +202,7 @@ export class Tools {
     const m = this.mode, el = { ...m.el, p: m.el.p.slice() };
     if (el.l === 5 && !m.snap) el.l = 2; // Form rastet erst beim Loslassen ein
     if (brushOf(el.b).taper && el.p.length > 9) taper(el.p, true, !m.pen); // wie nach dem Loslassen, sonst springt das Ende
-    if (m.zug) {
-      const E = m.zug.element(el), weg = m.zug.ersetzt, n = this.view.hidden?.size || 0;
-      if (weg.size !== n) { this.view.hidden = weg.size ? weg : null; this.view.redraw(); }
-      this.view.live = { items: (m.sym || [I]).map((T) => [E, T]) };
-    } else this.view.live = { items: (m.sym || [I]).map((T) => [el, T]) };
+    const E = m.zug ? m.zug.vorschau(el) : el; this.view.live = { items: (m.sym || [I]).map((T) => [E, T]) };
     this.app.dispatchEvent(new CustomEvent('live', { detail: el })); this.view.request();
   }
   endStroke(m) {
@@ -216,11 +212,20 @@ export class Tools {
     app.dispatchEvent(new Event('live'));
     if (m.zug) {
       const E = m.zug.element(el), alt = m.zug.ersetzt, L = app.store.layer; view.hidden = null;
-      if (m.sym && E.n) { m.zug.weg(); app.store.add([pfuetze(m.sym.map((T) => ({ ...E, id: uid(), m: mul(T, E.m) })))], 'Ornament'); return; }
+      if (m.sym && E.n) { m.zug.weg(); const G = pfuetze(m.sym.map((T) => ({ ...E, id: uid(), m: mul(T, E.m) }))); m.zug.bleibt(G); app.store.add([G], 'Ornament'); return; }
       if (!m.sym) { m.zug.los(); if (alt.size) app.store.merke(E.id); if (!alt.size) app.store.add([E]); else app.store.commit('Zeichnen', { layers: app.store.layers.map((l) => (l === L ? { ...l, items: [...l.items.filter((e) => !alt.has(e.id)), E] } : l)) }); return; }
     }
     if (!m.sym) { app.store.add([el]); return; }
     app.store.add([{ id: uid(), t: 'g', m: I, c: m.sym.map((T) => ({ ...el, id: uid(), m: mul(T, el.m) })) }], 'Ornament');
+  }
+  /** Mitte der Symmetrie setzen. Hat sie eine Spiegelachse, legt Ziehen deren Richtung fest: Anfang und Ende sind zwei Punkte der Achse */
+  zugSym(x, y) {
+    const m = this.mode, s = this.app.prefs.sym, zieht = mitAchse(s.art), [wx, wy] = this.view.toWorld(zieht ? m.x : x, zieht ? m.y : y); Object.assign(s, { x: wx, y: wy }); m.label = null;
+    if (zieht) {
+      const lang = Math.hypot(x - m.x, y - m.y); s.w = m.alt.w ?? 90;
+      if (lang > 14) { let w = (Math.atan2(m.y - y, x - m.x) * 180) / Math.PI; w = (w + 360) % 180; const r = Math.round(w / 15) * 15; if (Math.abs(w - r) < 2.5) w = r % 180; s.w = Math.round(w * 10) / 10; m.label = `${String(Math.round(s.w)).replace('.', ',')}°`; }
+    }
+    this.view.request();
   }
   // ---------- Acryl gießen und mischen ----------
   /** Der Guss, um den es an einem Bildschirmpunkt geht: der oberste unter dem Zeiger, beim Gießen auch knapp daneben */
@@ -445,11 +450,11 @@ export class Tools {
   symGuide(x) {
     const s = this.app.prefs.sym, [cx, cy] = this.view.toScreen(s.x, s.y), L = this.view.W + this.view.H, z = this.view.cam.z;
     x.strokeStyle = 'rgba(210,60,50,.38)'; x.lineWidth = 1; x.beginPath();
-    if (s.art === 'spiegel') { x.moveTo(cx, cy - L); x.lineTo(cx, cy + L); }
+    const A = achse(s); if (s.art === 'spiegel') { const u = Math.cos(A) * L, v = Math.sin(A) * L; x.moveTo(cx - u, cy - v); x.lineTo(cx + u, cy + v); }
     else if (s.art === 'kachel' || s.art === 'hex') {
       const w = s.weite * z; if (w > 6) for (let i = -s.tiefe; i <= s.tiefe; i++) for (let j = -s.tiefe; j <= s.tiefe; j++) { const X = cx + (i + (s.art === 'hex' ? j / 2 : 0)) * w, Y = cy + j * w * (s.art === 'hex' ? 0.866 : 1); if (s.art === 'hex' && Math.abs(i + j) > s.tiefe) continue; x.moveTo(X + 2.5, Y); x.arc(X, Y, 2.5, 0, 7); }
-    } else { const n = s.n * (s.art === 'kaleido' ? 2 : 1); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i / n) * 2 * Math.PI; x.moveTo(cx, cy); x.lineTo(cx + Math.cos(a) * L, cy + Math.sin(a) * L); } }
-    x.stroke(); x.fillStyle = '#d23c32'; x.beginPath(); x.arc(cx, cy, 4, 0, 7); x.fill();
+    } else { const n = s.n * (s.art === 'kaleido' ? 2 : 1); for (let i = 0; i < n; i++) { const a = (s.art === 'kaleido' ? A : -Math.PI / 2) + (i / n) * 2 * Math.PI; x.moveTo(cx, cy); x.lineTo(cx + Math.cos(a) * L, cy + Math.sin(a) * L); } }
+    x.stroke(); x.fillStyle = '#d23c32'; x.beginPath(); x.arc(cx, cy, 4, 0, 7); x.fill(); if (this.mode?.t === 'symc' && this.mode.label) { const p = this.ptr.get(this.mode.id); if (p) { x.beginPath(); x.arc(p.x, p.y, 4, 0, 7); x.fill(); } this.tag(x, this.mode.label); }
   }
 }
 /** Spitz auslaufende Enden bei simuliertem Druck */

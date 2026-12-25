@@ -6,7 +6,7 @@ const base = {
   level: 'auto', smooth: 0.35, wet: 0.5, wetMix: true, nei: 0, finger: 'auto', holdShape: true, tapUndo: true, theme: 'auto',
   acryl: { art: 'giessen', menge: 46, breite: 14, mi: 0.12, kr: 0.6, kamm: false, schicht: false, becher: ['#ffffff', '#1488c4', '#0c3a5c', '#f9a80c'] },
   selMode: 'lasso', eraser: 'teil', eraserSize: 24, debug: true, lastDoc: null, keys: {}, recent: [],
-  sym: { art: 'aus', n: 8, tiefe: 4, faktor: 0.72, dreh: 30, weite: 160, x: 0, y: 0 }, trainer: [], intro: false,
+  sym: { art: 'aus', n: 8, tiefe: 4, faktor: 0.72, dreh: 30, weite: 160, x: 0, y: 0, w: 90 }, trainer: [], intro: false,
 };
 const lesen = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 const load = () => {
@@ -27,6 +27,8 @@ export const app = new (class extends EventTarget {
     const p = lesen(); for (const [k, v] of Object.entries(this.prefs)) if (JSON.stringify(v) !== stand[k]) p[k] = v;
     try { localStorage.setItem(KEY, JSON.stringify(p)); this.merken(); } catch { /* Speicher voll oder gesperrt */ }
   }
+  /** Vor jeder Änderung an der Symmetrie aufrufen: macht sie rückgängig machbar. alt: Stand davor, key fasst einen Reglerzug zusammen */
+  symSchritt(key, alt = this.prefs.sym) { this.store.einstellung('Symmetrie ändern', { ...alt }, () => ({ ...this.prefs.sym }), (v) => this.set('sym', { ...v }), key); }
   get size() { return this.prefs.sizes[this.prefs.brush]; }
   setSize(v) { this.prefs.sizes[this.prefs.brush] = v; this.save(); this.dispatchEvent(new CustomEvent('pref', { detail: 'size' })); }
   setColor(c) {

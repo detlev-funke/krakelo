@@ -69,6 +69,8 @@ test('Generatoren liefern gültige Linien', () => {
 test('Symmetrien beginnen mit der Identität', () => {
   for (const art of Object.keys(SYMMETRIES)) { const l = symmetry({ art, n: 6, tiefe: 2, faktor: 0.7, dreh: 20, weite: 50 }, 30, -20); l[0].forEach((v, i) => assert.ok(Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-9, art)); }
   assert.equal(symmetry({ art: 'kaleido', n: 6 }, 0, 0).length, 12);
+  // Spiegelachse: senkrecht als Vorgabe, sonst durch den Punkt in Richtung w (gegen den Uhrzeigersinn, y zeigt nach unten)
+  const spiegle = (w, x, y) => apply(symmetry({ art: 'spiegel', w }, 10, 20)[1], x, y).map((v) => Math.round(v * 1e6) / 1e6); assert.deepEqual(spiegle(undefined, 13, 25), [7, 25]); assert.deepEqual(spiegle(0, 13, 25), [13, 15]); assert.deepEqual(spiegle(45, 13, 20), [10, 17]);
 });
 test('Gelb und Blau ergeben Grün', () => { const [R, G, B] = hexToRgb(mixPigments([['#f7e017', 1], ['#1488c4', 1]])); assert.ok(G > R + 20 && G > B + 20, [R, G, B].join()); });
 
