@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node tools/serve.mjs",
+    "kern": "node tools/kern.mjs",
     "build": "node tools/build.mjs",
     "test": "node --test tests/*.test.mjs",
     "e2e": "node --test --test-concurrency=4 tests/e2e/*.test.mjs"

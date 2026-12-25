@@ -76,8 +76,8 @@ const gitter = (b, Z) => [Math.floor(b[0] / Z) - 3, Math.floor(b[1] / Z) - 3, Ma
 /** Rechnet eine Pfütze bis zu ihrem letzten Strich (oder bis Schritt bis) */
 function* ablauf(el, bis = 0, grob = 1) {
   const l = teile(el), Z = zelleVon(el) * grob, [x0, y0, x1, y1] = gitter(nassBox(el), Z), sim = new Nass(x0, y0, x1 - x0, y1 - y0, farbenVon(l), undefined, Z);
-  for (const e of l) { while (sim.takt < e.n - 1) { if (!sim.schritt()) sim.takt = e.n - 1; yield; } auftragen(sim, e); yield; }
-  while (sim.takt < bis) { if (!sim.schritt()) break; yield; } return sim;
+  for (const e of l) { while (sim.takt < e.n - 1) { if (!sim.schritte(Math.min(sim.happen(), e.n - 1 - sim.takt))) sim.takt = e.n - 1; yield; } auftragen(sim, e); yield; }
+  while (sim.takt < bis) { if (!sim.schritte(Math.min(sim.happen(), bis - sim.takt))) break; yield; } return sim;
 }
 const durch = (g) => { let r; do r = g.next(); while (!r.done); return r.value; };
 
@@ -152,7 +152,7 @@ function ticken() {
   }, TAKT);
 }
 const starte = (e) => { if (e.fertig || !e.sim || e.halt) return; if (!laufend.has(e)) { laufend.add(e); e.ende ??= e.sim.takt + 420; } ticken(); };
-function* ganz(el, grob = 1) { const sim = yield* ablauf(el, 0, grob); let i = 0; while (i++ < 420 && sim.schritt()) yield; sim.absetzen(); return sim; }
+function* ganz(el, grob = 1) { const sim = yield* ablauf(el, 0, grob); for (let i = 0, n; i < 420; i += n) { n = Math.min(sim.happen(), 420 - i); if (!sim.schritte(n)) break; yield; } sim.absetzen(); return sim; }
 const trocken = (k, p) => { const da = speicher.get(k); if (da && (da.sim || da.q >= p.q)) return da; const e = lege(p, {}); e.fertig = true; return ablegen(k, e); };
 /** Bild einer Pfütze. spaet: Ansicht am Bildschirm, darf später kommen (null) und zeigt nasse Farbe; sonst immer fertig getrocknet. s: Gerätepixel je lokaler Einheit */
 function bildVon(el, spaet, s = Infinity, nurDa = false) {

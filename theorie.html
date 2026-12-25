@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>Theorie-Handbuch – Krakelo</title>
 <meta name="description" content="Wie Krakelo rechnet: Striche glätten, Aquarell, Pigmente mischen, Acryl gießen, Krümmung und Ornamente.">
 <meta name="theme-color" content="#e9edf5" media="(prefers-color-scheme: light)">
@@ -481,6 +481,10 @@
 
 <h3>Mehrere Threads und Grafikeinheit</h3>
 <p>Die Rückverfolgung eines Bildpunkts braucht kein Ergebnis von anderen Bildpunkten. Deshalb können mehrere Prozessorkerne zugleich rechnen, höchstens sechs, und einer bleibt für die Bedienung frei. Nur Zulaufen, Wulst, Runden und Vermengen schauen auf Nachbarn. Dafür rechnet jede Kachel einen Rand mit, der wieder abgeschnitten wird, und die Kacheln passen ohne Naht zusammen. Ist das Runden aus oder nicht zu sehen, darf auch die Grafikeinheit rechnen, wenn sie schneller ist. Während eines Handgriffs siehst du eine Vorschau, danach folgt das genaue Bild.</p>
+
+<h3>Rechenkern mit SIMD</h3>
+<p>Die aufwendigsten Schleifen stehen in einem kleinen Rechenkern in Rust, der als WebAssembly im Browser läuft. Ein Befehl rechnet dort auf 128 Bit zugleich: zwei Zahlen mit 16 Stellen oder vier mit 7 Stellen. Die Rückverfolgung im Acryl nimmt die genauen, denn sonst würden tief vergrößerte Kanten ungenau. Aquarell, Verwischen und das Vorbereiten von Bildern kommen mit den kurzen aus. Kennt ein Browser das nicht, rechnet Krakelo mit denselben Verfahren in JavaScript, nur langsamer.</p>
+<p>Beim Aquarell können sich beide Wege im Kleinen unterscheiden. Ob Wasser auf trockenes Papier übertritt, entscheidet eine Schwelle, und an ihr genügt ein Rundungsfehler für eine etwas andere Front. Im Test wich die Pigmentmenge im Mittel um 0,2 % ab, genauso viel wie bei JavaScript mit absichtlich verrauschter letzter Stelle.</p>
 
 <h3>Grenzen der Rechengenauigkeit</h3>
 <p>Der Zoom reicht von 10⁻⁵ bis 10¹² Prozent. Eine Kommazahl im Rechner hat etwa 16 gültige Stellen. Bei Koordinaten um 1000 ist damit bei etwa <math><msup><mn>10</mn><mrow><mo>−</mo><mn>13</mn></mrow></msup></math> Einheiten Schluss, ein Bildpunkt ist in der tiefsten Vergrößerung <math><msup><mn>10</mn><mrow><mo>−</mo><mn>10</mn></mrow></msup></math> Einheiten groß. Das reicht, solange die Handgriffe benachbarte Punkte nicht weit auseinanderziehen. Haben sie einen Faden aber um den Faktor <math><mi>Λ</mi></math> gestreckt, wächst auch der Rundungsfehler rückwärts um <span class="nw"><math><mi>Λ</mi></math>.</span> Ganz tief in stark gerührter Farbe kann das Bild deshalb körnig werden:</p>

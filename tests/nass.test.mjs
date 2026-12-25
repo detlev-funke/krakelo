@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Nass, PAPIER, PORZELLAN } from '../js/nass.js';
 import { stoff, schicht, hexToRgb, kodiert, PIGMENTS } from '../js/color.js';
+import { bereit } from '../js/kern.js';
+await bereit;
 
 const N = 90, sum = (f) => f.reduce((a, b) => a + b, 0);
 /** Runder Tropfen in der Mitte */

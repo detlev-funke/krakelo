@@ -18,7 +18,8 @@ const waagrecht = (y, a = 250, b = 600) => (t) => [a + (b - a) * t, y];
 
 describe('Aquarell', { concurrency: 4 }, () => {
   it('Farbe läuft beim Trocknen aus und wird aus den Strichen genau gleich wieder berechnet', mit(async ({ app, draw, farbe, trocken, bild, anders }) => {
-    await app(() => A.stelleUhr(60)); await farbe('#b0123f'); await draw(waagrecht(300)); const nass = await bild(); await farbe('#2746b8'); await draw((t) => [420, 240 + 130 * t]); await app(() => A.stelleUhr(4)); await trocken();
+    // Langsame Uhr, damit der erste Strich auch auf einem ausgelasteten Rechner noch nass ist, wenn der zweite kommt
+    await app(() => A.stelleUhr(300)); await farbe('#b0123f'); await draw(waagrecht(300)); const nass = await bild(); await farbe('#2746b8'); await draw((t) => [420, 240 + 130 * t]); await app(() => A.stelleUhr(4)); await trocken();
     const fertig = await bild(); assert.ok(anders(nass, fertig) > 3000, 'es bewegt sich etwas');
     assert.deepEqual(await app(() => [S.layer.items.length, S.layer.items[0].t, S.layer.items[0].c.length]), [1, 'g', 2], 'gemeinsame Pfütze');
     // Zwischenspeicher weg, dann speichern und neu laden: dasselbe Bild

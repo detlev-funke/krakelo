@@ -9,6 +9,8 @@ import { baue, Sieb, kacheln, grobBox } from '../js/spur.js';
 import { BRUSHES } from '../js/brushes.js';
 import { parse, stringify } from '../js/format.js';
 import { rng } from '../js/geom.js';
+import { bereit } from '../js/kern.js';
+await bereit;
 
 const R = '#e6401f', G = '#f7e017', B = '#1488c4', I = [1, 0, 0, 1, 0, 0], el = (ops) => ({ id: 'a', t: 'a', m: I, ops, mi: 0.1 });
 /** Fläche je Farbe, auf einem Raster gezählt */

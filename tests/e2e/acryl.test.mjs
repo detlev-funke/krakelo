@@ -85,6 +85,16 @@ describe('Acryl', { concurrency: 3 }, () => {
     await app(() => GL.ohneGL(false));
   }));
 
+  it('Mit und ohne WebAssembly entsteht in den Threads dasselbe Bild', async () => {
+    const bilder = []; for (const mitKern of [true, false]) await mitApp(async ({ page, app, errors }) => {
+      if (!mitKern) { await page.route('**/kern.wasm', (r) => r.fulfill({ status: 200, contentType: 'application/wasm', body: 'kaputt' })); await page.reload(); await page.waitForSelector('html[data-bereit]'); }
+      assert.equal(await app(async () => { window.A = await import('/js/acryl.js'); (await import('/js/acrylgl.js')).ohneGL(true); return (await import('/js/kern.js')).bereit; }), mitKern);
+      await app(() => { const S = window.krakelo.store, V = window.krakelo.view, ops = [[0, 0, 0, 160, '#d23c32'], [0, 90, 0, 90, '#2746b8'], [0, -60, 40, 60, '#f7e017']]; for (let i = 0; i < 60; i++) ops.push([1, -150 + ((i * 53) % 300), -90 + ((i * 37) % 180), ((i * 7) % 19) - 9, ((i * 5) % 17) - 8, 14]); S.setPaper({ k: 'blank', c: '#ffffff' }); S.load({ ...S.doc, layers: [{ ...S.doc.layers[0], items: [{ id: 'a', t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0.12, kr: 0.6, ops }] }] }); V.setCam({ x: 0, y: 0, z: 2 }, false); V.redraw(); V.frame(); });
+      await page.waitForFunction(() => !window.A.acrylLaeuft(), null, { timeout: 30000 }); bilder.push(await app(() => { const V = window.krakelo.view; V.redraw(); V.frame(); return Array.from(V.ctx.getImageData(200, 100, 880, 600).data); })); assert.deepEqual(errors, []);
+    });
+    let viel = 0; bilder[0].forEach((v, i) => { if (Math.abs(v - bilder[1][i]) > 1) viel++; }); assert.ok(new Set(bilder[0]).size > 20); assert.ok(viel < 40, `${viel} Werte verschieden`);
+  });
+
   it('Abbrechen lässt den Guss unverändert, ohne Farbe gibt es nichts zu ziehen', mit(async ({ page, app, draw, art, halt, fertig, px, items }) => {
     await art({ art: 'ziehen' }); await draw((t) => [300 + 100 * t, 300]); assert.deepEqual(await items(), []);
     await halt(450, 350, 500, ROT); await fertig(); const vor = await app(() => JSON.stringify(S.layer.items)); await art({ art: 'ziehen' }); await page.mouse.move(450, 350); await page.mouse.down(); await page.mouse.move(520, 420, { steps: 6 }); assert.equal(await app(() => window.krakelo.view.hidden?.size), 1);

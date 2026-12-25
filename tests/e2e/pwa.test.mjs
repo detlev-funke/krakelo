@@ -46,6 +46,7 @@ test('Erststart meldet kein Update, danach läuft alles offline', () => mitPwa(a
   assert.deepEqual(await p.evaluate(async (l) => { const weg = []; for (const f of l) if (!(await fetch(f).catch(() => null))?.ok) weg.push(f); return weg; }, dateien), []);
   const worker = await p.evaluate(() => new Promise((ok) => { const w = new Worker('js/trace-worker.js', { type: 'module' }); w.onerror = () => ok('Fehler'); w.onmessage = (e) => { if (!('progress' in e.data)) ok(Object.keys(e.data)[0]); }; w.postMessage({ img: new ImageData(8, 8), opt: {} }); }));
   assert.ok(['done', 'error'].includes(worker), worker);
+  assert.equal(await p.evaluate(async () => (await import('./js/kern.js')).bereit), true, 'Der Rechenkern läuft offline und trotz Content-Security-Policy');
   await strich(p); const t = await p.context().newPage(); await t.goto(new URL('theorie.html', p.url()).href); assert.match(await t.title(), /Theorie/); assert.equal(await t.locator('#kruemmung').count(), 1); await t.close(); assert.deepEqual(errors, []);
 }));
 

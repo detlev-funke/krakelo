@@ -7,6 +7,7 @@
 import { clamp } from './geom.js';
 import { acrylstoff, schicht, kodiert } from './color.js';
 import { baue, Sieb } from './spur.js';
+import { zellen, verwischeKern, rundeKern } from './kern.js';
 import { SPALT, quadrate, freiraum, uebergang, ton } from './acryl.js';
 
 /** So groß muss der Anteil in der Mitte sein, damit ein freier Fleck stehen bleibt. Das ist genau ab dem Radius FLECK · Breite der Glocke der Fall */
@@ -22,9 +23,12 @@ const halt = (g, s) => Math.round((5 * g) / s) + 1;
 export const rundZellen = (el, k, w, h) => { const s = schritt(glocke(el), k), m = 2 * reichweite(el, k); return ((w / k + m) / s) * ((h / k + m) / s); };
 const schritt = (g, k) => { let s = Math.min(g, 0.5); while (s * 2 <= g && s * 2 * k <= 1) s *= 2; return s; };
 
-/** Glockenkurve der Breite r Zellen, erst längs, dann quer. Rand: Wert der letzten Zelle */
+/** Glockenkurve der Breite r Zellen: Gewichte ab der Mitte */
+const gewichte = (r) => { const g = Float64Array.from({ length: Math.ceil(3 * r) + 1 }, (_, i) => Math.exp((-i * i) / (2 * r * r))); let s = 0; for (let i = 0; i < g.length; i++) s += i ? 2 * g[i] : g[i]; return g.map((v) => v / s); };
+/** Verwischt f erst längs, dann quer. Rand: Wert der letzten Zelle */
 function verwische(f, W, H, r, t) {
-  const m = Math.ceil(3 * r), g = new Float64Array(2 * m + 1); let s = 0; for (let i = -m; i <= m; i++) s += g[i + m] = Math.exp((-i * i) / (2 * r * r)); for (let i = 0; i < g.length; i++) g[i] /= s;
+  const G = gewichte(r), K = verwischeKern(f, W, H, G); if (K) { f.set(K); return f; }
+  const m = G.length - 1, g = Float64Array.from({ length: 2 * m + 1 }, (_, i) => G[Math.abs(i - m)]);
   const gang = (a, b, n, dn, l, dl) => { for (let q = 0; q < l; q++) { const o = q * dl; let gleich = m, alt = a[o]; for (let i = 1; i < m && i < n; i++) if (a[o + i * dn] !== alt) gleich = 0;
     for (let i = 0; i < n; i++) { const neu = a[o + Math.min(n - 1, i + m) * dn]; gleich = neu === alt ? gleich + 1 : 0; alt = neu; if (gleich > 2 * m) { b[o + i * dn] = neu; continue; } let v = 0; if (i >= m && i < n - m) for (let e = 0, j = o + (i - m) * dn; e < g.length; e++, j += dn) v += g[e] * a[j]; else for (let e = -m; e <= m; e++) v += g[e + m] * a[o + clamp(i + e, 0, n - 1) * dn]; b[o + i * dn] = v; } } };
   gang(f, t, W, 1, H, W); gang(t, f, H, W, W, 1); return f;
@@ -33,6 +37,31 @@ function verwische(f, W, H, r, t) {
 function spline(t, o, i) {
   const q = t * t, c = q * t, u = 1 - t; o[i] = (u * u * u) / 6; o[i + 1] = (3 * c - 6 * q + 4) / 6; o[i + 2] = (-3 * c + 3 * q + 3 * t + 1) / 6; o[i + 3] = c / 6;
   o[i + 4] = (-u * u) / 2; o[i + 5] = (3 * q - 4 * t) / 2; o[i + 6] = (-3 * q + 2 * t + 1) / 2; o[i + 7] = q / 2;
+}
+/**
+ * Schritt 3 ohne Rechenkern (sonst rundeKern() in kern.js). F: Anteile der Farben, P bekommt den des Papiers, alle verwischt.
+ * Ergebnis je Zelle: wulst (gehört sie Farbe, verwischt), rein (Nummer + 1 des Feldes, dem sie so gut wie ganz gehört), klasse (Farbe fürs Vermengen oder -1)
+ */
+function* entscheide(F, deck, P, W, H, r, r2, HALT, FREI, steil, t) {
+  const N = W * H, C = F.length, A = [...F, P]; for (let j = 0; j < N; j++) P[j] = 1 - deck[j]; for (const f of A) { verwische(f, W, H, r, t); yield; }
+  // Ein Faden an der Grenze des Erlaubten zerfiele in einzelne Striche. Knappe Mehrheiten gelten deshalb nur in der Nähe
+  // einer klaren derselben Farbe, wenn beide zusammenhängen. Mit dem Abstand e laufen sie spitz aus. Was eine Farbe abgibt,
+  // bekommen die anderen im Verhältnis ihrer Anteile: So verschiebt sich keine Grenze zwischen ihnen. Gewöhnliche Kanten
+  // liegen näher als FREI Zellen an einer klaren Stelle und bleiben unberührt
+  const ab = (f, j, a) => { a = Math.min(a, f[j]); if (!(a > 0)) return; let r = 0; for (const q of A) if (q !== f) r += q[j]; if (r < 1e-6) return; f[j] -= a; for (const q of A) if (q !== f) q[j] += (a * q[j]) / r; };
+  for (const f of A) {
+    const m = new Uint8Array(N); let rand = [], knapp = 0; for (let j = 0; j < N; j++) if (f[j] > KLAR) m[j] = 2; else if (f[j] > 0.38) { m[j] = 1; knapp++; } if (!knapp) continue;
+    for (let y = 1; y < H - 1; y++) for (let x = 1, j = y * W + 1; x < W - 1; x++, j++) if (m[j] === 1 && (m[j - 1] === 2 || m[j + 1] === 2 || m[j - W] === 2 || m[j + W] === 2 || m[j - W - 1] === 2 || m[j - W + 1] === 2 || m[j + W - 1] === 2 || m[j + W + 1] === 2)) rand.push(j);
+    for (const j of rand) m[j] = 3; for (let e = 1; e < HALT && rand.length; e++) { const neu = [], a = 0.3 * clamp((e + 1 - FREI) / (HALT - FREI), 0, 1); for (const j of rand) for (const q of [j - 1, j + 1, j - W, j + W, j - W - 1, j - W + 1, j + W - 1, j + W + 1]) if (m[q] === 1) { m[q] = 3; neu.push(q); ab(f, q, a * clamp((f[q] - 0.38) / 0.08, 0, 1)); } rand = neu; }
+    for (let j = 0; j < N; j++) if (m[j] === 1) ab(f, j, f[j] * clamp((f[j] - 0.38) / 0.08, 0, 1)); yield;
+  }
+  // Zuordnung nach dem Schwellwert: für den Wulst am Rand und für breites Vermengen
+  const wulst = new Float32Array(N), klasse = new Int16Array(N).fill(-1), rein = new Int16Array(N);
+  for (let j = 0; j < N; j++) {
+    let m = -1, e = -1, q = 0, i = 0; for (let l = 0; l <= C; l++) { const v = A[l][j]; if (v > m) { e = m; m = v; q = l; if (l < C) i = l; } else if (v > e) e = v; if (v > 0.999) rein[j] = l + 1; }
+    const p = P[j], a = clamp(0.5 - (q === C ? p - e : p - m) * steil, 0, 1); wulst[j] = a; if (a > 0) klasse[j] = i;
+  } yield;
+  verwische(wulst, W, H, r2, t); return { wulst, rein, klasse };
 }
 const art = new Int32Array(64);
 
@@ -46,42 +75,40 @@ export function* rundRoh(el, b, k) {
   const feld = new Map(), von = (l) => { let f = feld.get(l); if (!f) feld.set(l, (f = new Float32Array(N))); return f; }, deck = new Float32Array(N), viel = s * k > 3 ? 64 : s * k > 2 ? 16 : 8;
   const fuell = (x, y, m, f) => { if (f < 0) return; const F = von(f), x1 = Math.min(W, x + m); for (let v = y; v < Math.min(H, y + m); v++) for (let j = v * W + x; j < v * W + x1; j++) F[j] = deck[j] = 1; };
   const mische = (x, y) => { if (x >= W || y >= H) return; const j = y * W + x; for (let e = 0; e < viel; e++) if (art[e] >= 0) { von(art[e])[j] += 1 / viel; deck[j] += 1 / viel; } };
+  /** Ergebnis des Rechenkerns ab Zelle o in die Felder eintragen */
+  const verbuche = ({ id, mix }, o) => {
+    let l = -1, F = null; for (let i = 0, j = o; i < id.length; i++, j++) {
+      const f = id[i]; if (f >= 0) { if (f !== l) F = von((l = f)); F[j] = deck[j] = 1; }
+      else if (f <= -10) for (let e = 0, q = (-10 - f) * viel; e < viel; e++, q++) if (mix[q] >= 0) { von(mix[q])[j] += 1 / viel; deck[j] += 1 / viel; }
+    }
+  };
   // Papier wirkt am weitesten: Es bestimmt, wo Spalte zulaufen und wo ein Wulst liegt. Ist in der Nähe keins, bleibt der äußere Rand ungerechnet
   const e = Math.floor((M - innen(el, g, s)) / s / 8) * 8, nah = (x, y) => x >= e && y >= e && x < W - e && y < H - e; let papier = false;
   for (let lauf = 0; lauf < 2; lauf++) {
-    for (let y = c0 & ~7; y < c1; y += 8) { for (let x = a0 & ~7; x < a1; x += 8) if (nah(x, y) !== !!lauf) { const q = nur.bei(x, y); quadrate(q.z, q.n, X0 + x * s, Y0 + y * s, s, x, y, 8, viel, art, fuell, mische); } yield; }
+    for (let y0 = c0 & ~7; y0 < c1; y0 += 24) {
+      const y1 = Math.min(y0 + 24, (c1 + 7) & ~7), Z = zellen(z, n, X0, Y0, s, W, H, a0 & ~7, (a1 + 7) & ~7, y0, y1, e, !!lauf, viel);
+      if (Z) verbuche(Z, y0 * W); else for (let y = y0; y < y1; y += 8) for (let x = a0 & ~7; x < a1; x += 8) if (nah(x, y) !== !!lauf) { const q = nur.bei(x, y); quadrate(q.z, q.n, X0 + x * s, Y0 + y * s, s, x, y, 8, viel, art, fuell, mische); }
+      yield;
+    }
     if (!lauf) { for (let y = e; y < H - e && !papier; y++) for (let x = e, j = y * W + e; x < W - e; x++, j++) if (deck[j] < 0.99) { papier = true; break; } if (!papier) break; }
   }
   if (!feld.size) return aus;
   const L = [...feld.keys()].sort((p, q) => p - q), F = L.map((l) => feld.get(l)), C = L.length, t = new Float32Array(N);
   // 2. Enge Papierspalte laufen zu, siehe SPALT in acryl.js
   if (papier) {
-    const R = Math.max(1.5, SPALT / s), f = freiraum(Uint8Array.from(deck, (v) => (v >= 0.5 ? 1 : 0)), W, H, R), zu = []; yield;
+    const R = Math.max(1.5, SPALT / s), f = freiraum(deck.map((v) => (v >= 0.5 ? 1 : 0)), W, H, R), zu = []; yield;
     for (let j = 0; j < N; j++) if (deck[j] < 0.999 && f[j] > R + 1) zu.push(j);
     // Der Spalt gehört den Farben daneben, jeder nach ihrer Nähe. Weich gemessen, sonst bekäme die neue Grenze die Stufen des Rasters
     if (zu.length) {
-      const teil = function* (r) { const l = []; for (const v of F) { const q = verwische(v.slice(), W, H, r, t); l.push(Float32Array.from(zu, (j) => q[j])); yield; } return l; }, fern = (l) => zu.some((_, e) => l.reduce((a, v) => a + v[e], 0) < 1e-3), eng = yield* teil(Math.max(0.8, g / s)), weit = fern(eng) ? yield* teil(Math.max(1, R / 2.5)) : null;
+      const teil = function* (r) { const l = []; const g = gewichte(r); for (const v of F) { const q = verwischeKern(v, W, H, g) || verwische(v.slice(), W, H, r, t), o = new Float32Array(zu.length); for (let e = 0; e < o.length; e++) o[e] = q[zu[e]]; l.push(o); yield; } return l; }, fern = (l) => zu.some((_, e) => l.reduce((a, v) => a + v[e], 0) < 1e-3), eng = yield* teil(Math.max(0.8, g / s)), weit = fern(eng) ? yield* teil(Math.max(1, R / 2.5)) : null;
       zu.forEach((j, e) => { const a = eng.map((v, l) => v[e] + (weit ? weit[l][e] * 1e-4 : 0)), m = a.reduce((p, q) => p + q, 0); if (m < 1e-12) return; const v = (1 - deck[j]) * clamp(f[j] - R - 1, 0, 1); F.forEach((f, l) => { f[j] += (a[l] / m) * v; }); deck[j] += v; }); yield;
     }
   }
-  // 3. Verwischen. Zelle und Spline verwischen selbst schon ein wenig, das wird abgezogen
-  const r = Math.sqrt(Math.max(0.09, (g / s) ** 2 - 5 / 12)), P = Float32Array.from(deck, (v) => 1 - v); for (const f of [...F, P]) { verwische(f, W, H, r, t); yield; } const A = [...F, P];
-  // Ein Faden an der Grenze des Erlaubten zerfiele in einzelne Striche. Knappe Mehrheiten gelten deshalb nur in der Nähe
-  // einer klaren derselben Farbe, wenn beide zusammenhängen. Mit dem Abstand e laufen sie spitz aus. Was eine Farbe abgibt,
-  // bekommen die anderen im Verhältnis ihrer Anteile: So verschiebt sich keine Grenze zwischen ihnen. Gewöhnliche Kanten
-  // liegen näher als FREI Zellen an einer klaren Stelle und bleiben unberührt
-  const HALT = halt(g, s), FREI = Math.ceil((1.6 * g) / s) + 1, ab = (f, j, a) => { a = Math.min(a, f[j]); if (!(a > 0)) return; let r = 0; for (const q of A) if (q !== f) r += q[j]; if (r < 1e-6) return; f[j] -= a; for (const q of A) if (q !== f) q[j] += (a * q[j]) / r; };
-  for (const f of A) {
-    const m = new Uint8Array(N); let rand = [], knapp = 0; for (let j = 0; j < N; j++) if (f[j] > KLAR) m[j] = 2; else if (f[j] > 0.38) { m[j] = 1; knapp++; } if (!knapp) continue;
-    for (let y = 1; y < H - 1; y++) for (let x = 1, j = y * W + 1; x < W - 1; x++, j++) if (m[j] === 1 && (m[j - 1] === 2 || m[j + 1] === 2 || m[j - W] === 2 || m[j + W] === 2 || m[j - W - 1] === 2 || m[j - W + 1] === 2 || m[j + W - 1] === 2 || m[j + W + 1] === 2)) rand.push(j);
-    for (const j of rand) m[j] = 3; for (let e = 1; e < HALT && rand.length; e++) { const neu = [], a = 0.3 * clamp((e + 1 - FREI) / (HALT - FREI), 0, 1); for (const j of rand) for (const q of [j - 1, j + 1, j - W, j + W, j - W - 1, j - W + 1, j + W - 1, j + W + 1]) if (m[q] === 1) { m[q] = 3; neu.push(q); ab(f, q, a * clamp((f[q] - 0.38) / 0.08, 0, 1)); } rand = neu; }
-    for (let j = 0; j < N; j++) if (m[j] === 1) ab(f, j, f[j] * clamp((f[j] - 0.38) / 0.08, 0, 1)); yield;
-  }
-  // Zuordnung nach dem Schwellwert, je Zelle: für den Wulst am Rand und für breites Vermengen
-  const steil = 1.2533 * (g / s), wulst = new Float32Array(N), breit = u > s * 0.4, misch = breit ? F.map(() => new Float32Array(N)) : null;
-  for (let j = 0; j < N; j++) { let m = -1, e = -1, q = 0; for (let l = 0; l <= C; l++) { const v = A[l][j]; if (v > m) { e = m; m = v; q = l; } else if (v > e) e = v; } const p = P[j], a = clamp(0.5 - (q === C ? p - e : p - m) * steil, 0, 1); wulst[j] = a; if (breit && a > 0) { let i = 0; if (q === C) { m = -1; for (let l = 0; l < C; l++) if (F[l][j] > m) { m = F[l][j]; i = l; } } else i = q; misch[i][j] = 1; } } yield;
-  verwische(wulst, W, H, Math.sqrt(Math.max(0.09, (WULST / s) ** 2 - 1 / 3)), t); yield; if (breit) for (const f of misch) { verwische(f, W, H, Math.sqrt(Math.max(0.09, ((0.816 * u) / s) ** 2 - 1 / 3)), t); yield; }
-  const rein = new Int16Array(N); for (let l = 0; l <= C; l++) { const f = A[l]; for (let j = 0; j < N; j++) if (f[j] > 0.999) rein[j] = l + 1; } yield;
+  // 3. Verwischen und je Zelle entscheiden, welche Fläche sie bekommt. Zelle und Spline verwischen selbst schon ein wenig, das wird abgezogen
+  const P = new Float32Array(N), A = [...F, P], r = Math.sqrt(Math.max(0.09, (g / s) ** 2 - 5 / 12)), r2 = Math.sqrt(Math.max(0.09, (WULST / s) ** 2 - 1 / 3)), HALT = halt(g, s), FREI = Math.ceil((1.6 * g) / s) + 1, steil = 1.2533 * (g / s);
+  const { wulst, rein, klasse } = rundeKern(F, deck, P, W, H, gewichte(r), gewichte(r2), HALT, FREI, steil) || (yield* entscheide(F, deck, P, W, H, r, r2, HALT, FREI, steil, t)); yield;
+  const breit = u > s * 0.4, misch = breit ? F.map(() => new Float32Array(N)) : null;
+  if (breit) { for (let j = 0; j < N; j++) if (klasse[j] >= 0) misch[klasse[j]][j] = 1; for (const f of misch) { verwische(f, W, H, Math.sqrt(Math.max(0.09, ((0.816 * u) / s) ** 2 - 1 / 3)), t); yield; } }
   // 4. Bildpunkte. Je Rasterfeld wird erst geprüft, ob dort überhaupt eine Grenze liegen kann
   const T = [...L.map((l) => ton(farben[l])), [0, 0, 0]], S = L.map((l) => acrylstoff(farben[l])), px = u * k, hart = 1 - clamp((px - 0.4) / 1.2, 0, 1), rampe = breit ? 1 : Math.max(1, 2.5 * px), nenn = 1.2533 * g * k, rand = rampe * 0.75, ci = new Int32Array(w), wx = new Float64Array(w * 8), wy = new Float64Array(8);
   for (let x = 0; x < w; x++) { const q = (b[0] + (x + 0.5) / k) / s - i0 - 0.5, i = Math.floor(q); ci[x] = i; spline(q - i, wx, x * 8); }

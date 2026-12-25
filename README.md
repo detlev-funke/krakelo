@@ -21,13 +21,14 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 
 ## Entwickeln
 
-Reine ES-Module, keine Abhängigkeiten, kein Bundler. Node 22 genügt.
+Reine ES-Module, keine Abhängigkeiten, kein Bundler. Node 22 genügt. Rust braucht nur, wer den Rechenkern ändert (`rustup target add wasm32-unknown-unknown`), denn die übersetzte Datei liegt bei.
 
 ```sh
 npm start        # http://localhost:8080
 npm test         # Kerntests
 npm run e2e      # Browsertests (benötigt Playwright)
 npm run build    # dist/ mit Versionsnummer und Prüfsummen für den Service Worker
+npm run kern     # übersetzt den Rechenkern neu (nur nach Änderungen in wasm/, braucht Rust)
 ```
 
 Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Einmalig nötig: *Settings → Pages → Source: GitHub Actions*.
@@ -39,6 +40,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/model.js` | unveränderliches Dokumentmodell, Rückgängig |
 | `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |
 | `js/acryl.js`, `js/rund.js`, `js/acrylgl.js` | Acryl: Rückverfolgung, kleinster Krümmungsradius, Vorschau auf der Grafikeinheit |
+| `wasm/`, `js/kern.js`, `js/kern.wasm` | Rechenkern in Rust mit WebAssembly SIMD für Acryl, Aquarell, Mischteller und Bildvorbereitung. Ohne SIMD rechnen dieselben Verfahren in JavaScript |
 | `js/werk.js` | Rechnen in Threads, Fortschritt für den Ladestatus |
 | `theorie.html` | Theorie-Handbuch: Modelle und Formeln hinter Strichen, Aquarell, Acryl und Ornamenten |
 | `js/generators.js` | Ornamente und Symmetrien |

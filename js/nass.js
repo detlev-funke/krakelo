@@ -3,7 +3,8 @@
 //   q[] im Wasser schwebendes Pigment  d[] abgelagertes Pigment (je Farbstoff ein Feld)
 // Ein Schritt rechnet Strömung, Diffusion, Kapillarwirkung, Verdunstung, Ablagern und Anlösen.
 // Alles ist wiederholbar: gleiche Eingaben ergeben dasselbe Bild, es gibt keinen Zufall zur Laufzeit.
-import { rng } from './geom.js';
+import { rng, clamp } from './geom.js';
+import { nassSchritte, kannKern } from './kern.js';
 
 const N = 256; let papier;
 /** Papierrelief H (0 Tal, 1 Kuppe) und Saugfähigkeit F der Fasern als nahtlose Kachel */
@@ -64,7 +65,12 @@ export class Nass {
     if (!on[i - nx]) { on[i - nx] = 1; liste[this.zahl++] = i - nx; } if (!on[i + nx]) { on[i + nx] = 1; liste[this.zahl++] = i + nx; }
   }
   /** Ein Zeitschritt. false = alles trocken */
-  schritt() {
+  schritt() { return this.schritte(1); }
+  /** Bis zu n Zeitschritte. false = alles trocken */
+  schritte(n) { const r = nassSchritte(this, n); if (r) { this.takt += r[0]; return r[1]; } while (n-- > 0) if (!this.#einer()) return false; return true; }
+  /** So viele Schritte dauern nur ein paar Millisekunden */
+  happen() { return kannKern() ? clamp(Math.round(1e6 / (this.zahl + 1)), 1, 24) : 1; }
+  #einer() {
     const { w, s, q, d, h, c, on, liste, nx, art: A, stoffe, neigung } = this, Z = this.zahl, K = q.length, n = w.length;
     if (this.dw?.length !== n || this.dq.length !== K) { this.dw = new Float32Array(n); this.ds = new Float32Array(n); this.dq = q.map(() => new Float32Array(n)); this.fluss = new Float32Array(n * 2); this.saug = new Float32Array(n * 2); }
     const { dw, ds, dq, fluss: F, saug: G } = this, { fluss, diffusion, kapillar, faser, relief: R, rand, film, haftet, saugt, saum, verdunstung, trocken } = A; this.takt++;
@@ -105,16 +111,16 @@ export class Nass {
         }
       }
     }
-    // 3. Wasser je Zelle: einsickern und verdunsten
-    let nass = false;
+    // 3. Wasser je Zelle: einsickern und verdunsten. Offene Ränder zählen nach dem Stand vor diesem Schritt, dann ist die Reihenfolge egal
+    let nass = false; const O = (this.offen ||= new Uint8Array(n));
+    for (let z = 0; z < Z; z++) { const i = liste[z], t = c[i] * 0.55; O[i] = (w[i - 1] < EPS && s[i - 1] <= t) + (w[i + 1] < EPS && s[i + 1] <= t) + (w[i - nx] < EPS && s[i - nx] <= t) + (w[i + nx] < EPS && s[i + nx] <= t); }
     for (let z = 0; z < Z; z++) {
       const i = liste[z]; let W = w[i] + dw[i], S = s[i] + ds[i]; dw[i] = 0; ds[i] = 0; if (W < 0) W = 0;
       if (W > EPS) {
         if (saugt) { const a = Math.min(W, saugt * (c[i] - S) * 0.5); if (a > 0) { W -= a; S += a; } }
         // Am Rand der Pfütze verdunstet mehr: das nachströmende Wasser trägt Pigment dorthin (dunkler Saum)
         // Als Rand zählt nur trockene Umgebung, nicht was innerhalb der Pfütze gerade abtrocknet
-        const t = c[i] * 0.55, offen = (w[i - 1] < EPS && s[i - 1] <= t) + (w[i + 1] < EPS && s[i + 1] <= t) + (w[i - nx] < EPS && s[i - nx] <= t) + (w[i + nx] < EPS && s[i + nx] <= t);
-        W -= verdunstung * (1 + saum * offen); if (W < 0) W = 0;
+        W -= verdunstung * (1 + saum * O[i]); if (W < 0) W = 0;
       } else if (S > 0) { S -= trocken; if (S < 0) S = 0; }
       w[i] = W; s[i] = S; if (W + S > EPS) { if (W > EPS || S > c[i] * 0.36) nass = true; if (on[i] === 1) this.wach(i); } // unter dieser Restfeuchte bewegt sich nichts mehr
     }
@@ -132,7 +138,7 @@ export class Nass {
     return nass;
   }
   /** Rechnet, bis alles trocken ist */
-  trocknen(max = 420) { let i = 0; while (i++ < max && this.schritt()); this.absetzen(); return this; }
+  trocknen(max = 420) { for (let i = 0, n; i < max; i += n) { n = Math.min(24, max - i); if (!this.schritte(n)) break; } this.absetzen(); return this; }
   absetzen() { for (let k = 0; k < this.q.length; k++) for (let z = 0; z < this.zahl; z++) { const i = this.liste[z]; this.d[k][i] += this.q[k][i]; this.q[k][i] = 0; this.w[i] = this.s[i] = 0; } }
   /** Steht an dieser Gitterstelle noch Feuchtigkeit? */
   feucht(x, y) { x = Math.round(x) - this.x0; y = Math.round(y) - this.y0; if (x < 1 || y < 1 || x >= this.nx - 1 || y >= this.ny - 1) return false; const i = y * this.nx + x; return this.w[i] > 0.01 || this.s[i] > this.c[i] * 0.45; }

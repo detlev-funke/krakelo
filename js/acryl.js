@@ -11,6 +11,7 @@ import { mul, inv, boxOf, emptyBox, addPt, grow, clamp, rng, scaleOf } from './g
 import { acrylstoff, schicht, kodiert } from './color.js';
 import { baue, sieb, alle, wirkung, Sieb, aufwand } from './spur.js';
 import { bestelle, offen, jetzt, kannThreads, viele } from './werk.js';
+import { raster, vieleProben, weichKern, kannKern } from './kern.js';
 import { rundet, rundRoh, reichweite, rundZellen } from './rund.js';
 import { Zug, genauGL, dauerGL, kannGL } from './acrylgl.js';
 
@@ -137,7 +138,7 @@ export function acrylFarbe(el, x, y) { const c = baue(el.ops), i = zurueck(c.z, 
 // ---------- Bild ----------
 const weich = (f, w, h, r, t) => {
   // Zweimal gleitender Mittelwert je Richtung nähert die Glockenkurve der Diffusion an
-  r = Math.max(1, Math.round(r)); const g = 1 / (2 * r + 1);
+  r = Math.max(1, Math.round(r)); if (weichKern(f, w, h, r)) return; const g = 1 / (2 * r + 1);
   for (let k = 0; k < 2; k++) {
     for (let y = 0; y < h; y++) { const o = y * w; let s = 0; for (let x = -r; x <= r; x++) s += f[o + clamp(x, 0, w - 1)]; for (let x = 0; x < w; x++) { t[o + x] = s * g; s += f[o + Math.min(w - 1, x + r + 1)] - f[o + Math.max(0, x - r)]; } }
     for (let x = 0; x < w; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[clamp(y, 0, h - 1) * w + x]; for (let y = 0; y < h; y++) { f[y * w + x] = s * g; s += t[Math.min(h - 1, y + r + 1) * w + x] - t[Math.max(0, y - r) * w + x]; } }
@@ -183,7 +184,9 @@ function* zugelaufen(z, n, b, k, w, h, D, ganz) {
   if (ganz && g === k) { const f = freiraum(D.map((v) => (v >= 0.5 ? 1 : 0)), w, h, R); yield; for (let j = 0; j < o.length; j++) o[j] = clamp(f[j] - R - 1, 0, 1); return o; }
   // Ausschnitt: Der Rand zählt mit, sonst hinge das Zulaufen davon ab, was gerade zu sehen ist
   const m = (g < k ? 4.4 : 0) + 2 * SPALT + 3 / g, X = Math.floor((b[0] - m) * g) / g, Y = Math.floor((b[1] - m) * g) / g, W = Math.ceil((b[2] + m - X) * g) + 1, H = Math.ceil((b[3] + m - Y) * g) + 1, F = new Uint8Array(W * H);
-  const nur = new Sieb(z, n, X, Y, g, W, H); for (let y = 0; y < H; y++) { for (let x = 0; x < W; x++) { const s = nur.bei(x, y); F[y * W + x] = zurueck(s.z, s.n, X + (x + 0.5) / g, Y + (y + 0.5) / g) >= 0 ? 1 : 0; } if (y % 4 === 3) yield; }
+  const nur = new Sieb(z, n, X, Y, g, W, H); for (let y = 0; y < H; y++) {
+    if (y % 24 === 0) { const y2 = Math.min(H, y + 24), r = raster(z, n, X + 0.5 / g, Y + 0.5 / g, 1 / g, W, y, y2); if (r) { for (let i = 0; i < r.length; i++) F[y * W + i] = r[i] >= 0 ? 1 : 0; y = y2 - 1; yield; continue; } }
+    for (let x = 0; x < W; x++) { const s = nur.bei(x, y); F[y * W + x] = zurueck(s.z, s.n, X + (x + 0.5) / g, Y + (y + 0.5) / g) >= 0 ? 1 : 0; } if (y % 4 === 3) yield; }
   const f = freiraum(F, W, H, R); yield; const L = g < k ? new Float32Array(W * H) : null; if (L) { for (let j = 0; j < L.length; j++) L[j] = Math.max(F[j], clamp(f[j] - R - 1, 0, 1)); weich(L, W, H, 2.2 * g, new Float32Array(W * H)); o.licht = new Float32Array(w * h); yield; }
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const u = (b[0] + (x + 0.5) / k - X) * g - 0.5, v = (b[1] + (y + 0.5) / k - Y) * g - 0.5, i = u | 0, j = v | 0, s = u - i, t = v - j, q = j * W + i;
@@ -201,17 +204,29 @@ export function* acrylRoh(el, b, k, rand = 0) {
   const aussen = b; if (rand) b = [b[0] - rand / k, b[1] - rand / k, b[2] + rand / k, b[3] + rand / k];
   const { z, n, farben } = el.spur || baue(el.ops), w = Math.max(1, Math.ceil((b[2] - b[0]) * k - 1e-6)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k - 1e-6)), F = farben.map((c) => acrylstoff(c)), nur = new Sieb(z, n, b[0], b[1], k, w, h);
   // Grenzen suchen: eine Probe je 2 × 2 Bildpunkte genügt, denn von jeder Fundstelle aus wird die Grenze unten weiterverfolgt
-  const W = (w >> 1) + 2, V = (h >> 1) + 2, id = new Int16Array(W * V); for (let y = 0; y < V; y++) { const Y = b[1] + (2 * y) / k; for (let x = 0; x < W; x++) { const s = nur.bei(2 * x, 2 * y); id[y * W + x] = zurueck(s.z, s.n, b[0] + (2 * x) / k, Y); } if (y % 4 === 3) yield; }
+  const W = (w >> 1) + 2, V = (h >> 1) + 2, id = new Int16Array(W * V);
+  for (let y = 0; y < V; y++) {
+    if (y % 24 === 0) { const r = raster(z, n, b[0], b[1], 2 / k, W, y, Math.min(V, y + 24)); if (r) { id.set(r, y * W); y += 23; yield; continue; } }
+    const Y = b[1] + (2 * y) / k; for (let x = 0; x < W; x++) { const s = nur.bei(2 * x, 2 * y); id[y * W + x] = zurueck(s.z, s.n, b[0] + (2 * x) / k, Y); } if (y % 4 === 3) yield;
+  }
   // An Grenzen 16 Proben je Bildpunkt. Wo sie verschieden ausfallen, kommen die Nachbarn dazu: So wird auch eine Schliere,
   // die schmaler als ein Bildpunkt ist, bis ans Ende verfolgt und reißt nicht zu Punkten auf
-  const N = w * h, feld = [0, 1, 2, 3, 4].map(() => new Float32Array(N)), [A, B, C, S, D] = feld, r = uebergang(el) * k, trenn = 1 - clamp((r - 0.4) / 1.2, 0, 1), licht = trenn > 0 ? [0, 1, 2].map(() => new Float32Array(N)) : [], T = farben.map(ton), stapel = [], fein = new Uint8Array(N);
+  const N = w * h, feld = [0, 1, 2, 3, 4].map(() => new Float32Array(N)), [A, B, C, S, D] = feld, r = uebergang(el) * k, trenn = 1 - clamp((r - 0.4) / 1.2, 0, 1), licht = trenn > 0 ? [0, 1, 2].map(() => new Float32Array(N)) : [], T = farben.map(ton), reihe = new Int32Array(N), fein = new Uint8Array(N);
   const gib = (j, i, a) => { if (i < 0) return; const f = F[i]; A[j] += f.K[0] * a; B[j] += f.K[1] * a; C[j] += f.K[2] * a; S[j] += f.S * a; D[j] += a; for (let e = 0; e < licht.length; e++) licht[e][j] += T[i][e] * a; };
-  const rundum = (x, y) => { for (let v = Math.max(0, y - 1); v <= Math.min(h - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(w - 1, x + 1); u++) if (!fein[v * w + u]) { fein[v * w + u] = 1; stapel.push(v * w + u); } };
+  let von = 0, bis = 0; const rundum = (x, y) => { for (let v = Math.max(0, y - 1); v <= Math.min(h - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(w - 1, x + 1); u++) if (!fein[v * w + u]) { fein[v * w + u] = 1; reihe[bis++] = v * w + u; } };
   for (let y = 0; y < V - 1; y++) for (let x = 0; x < W - 1; x++) { const o = y * W + x, i = id[o]; if (i !== id[o + 1] || i !== id[o + W] || i !== id[o + W + 1]) for (let e = 0; e < 4; e++) if (2 * x + (e & 1) < w && 2 * y + (e >> 1) < h) rundum(2 * x + (e & 1), 2 * y + (e >> 1)); } yield;
   // Proben eines Bildpunkts mischen sich wie echte Pigmente über Absorption und Streuung
-  for (let c = 1; stapel.length; c++) {
-    const j = stapel.pop(), x = j % w, y = (j - x) / w, s = nur.bei(x, y); if (proben(s.z, s.n, b[0] + x / k, b[1] + y / k, 1 / k, art)) { for (let q = 0; q < 16; q++) gib(j, art[q], 1 / 16); rundum(x, y); } else gib(j, art[0], 1);
-    if (c % 200 === 0) yield;
+  const kern = kannKern(), G = Math.ceil(w / 96), kachel = (j) => { const x = j % w, y = (j - x) / w; return (((y / 96) | 0) * G + ((x / 96) | 0)) * 16 + (((y / 24) & 3) << 2) + ((x / 24) & 3); }, wie = kern ? new Int32Array(G * Math.ceil(h / 96) * 16 + 1) : null;
+  while (von < bis) {
+    if (kern) {
+      // Der Rechenkern nimmt viele Bildpunkte auf einmal, nach Kacheln geordnet, damit er jede nur einmal aussieben muss
+      const l = reihe.slice(von, Math.min(bis, von + 8192)), xy = new Int32Array(l.length * 2); wie.fill(0); for (const j of l) wie[kachel(j) + 1]++; for (let i = 1; i < wie.length; i++) wie[i] += wie[i - 1];
+      for (const j of l) { const i = wie[kachel(j)]++, x = j % w; xy[2 * i] = x; xy[2 * i + 1] = (j - x) / w; }
+      const r = vieleProben(z, n, b[0], b[1], 1 / k, xy);
+      if (r) { for (let i = 0; i < l.length; i++) { const x = xy[2 * i], y = xy[2 * i + 1], j = y * w + x; if (r.bunt[i]) { for (let q = 0; q < 16; q++) gib(j, r.art[i * 16 + q], 1 / 16); rundum(x, y); } else gib(j, r.art[i * 16], 1); } von += l.length; yield; continue; }
+    }
+    const j = reihe[von++], x = j % w, y = (j - x) / w, s = nur.bei(x, y); if (proben(s.z, s.n, b[0] + x / k, b[1] + y / k, 1 / k, art)) { for (let q = 0; q < 16; q++) gib(j, art[q], 1 / 16); rundum(x, y); } else gib(j, art[0], 1);
+    if (von % 200 === 0) yield;
   }
   for (let y = 0, j = 0; y < h; y++) for (let x = 0; x < w; x++, j++) if (!fein[j]) gib(j, id[(y >> 1) * W + (x >> 1)], 1); yield;
   const zu = yield* zugelaufen(z, n, b, k, w, h, D, !el.spur && enthaelt(b, acrylBox(el))), leer = [], hat = new Uint8Array(N); yield;
@@ -227,13 +242,14 @@ export function* acrylRoh(el, b, k, rand = 0) {
   for (let j = 0; j < N; j++) if (zu[j] && !hat[j]) { const f = zu[j] / D[j]; for (const q of feld) q[j] *= f; for (const q of licht) q[j] *= f; }
   const t = new Float32Array(N), deck = D.slice(); if (r >= 0.6) for (const f of feld) { weich(f, w, h, r, t); yield; }
   const H = zu.licht ? null : deck.slice(); if (H) weich(H, w, h, 2.2 * k, t); yield;
-  const o = new Uint8ClampedArray(N * 4);
+  // Nebeneinander liegt meist dieselbe Farbe: Dann gilt noch, was für den Bildpunkt davor gemischt wurde
+  const o = new Uint8ClampedArray(N * 4), M = [A, B, C], alt = [-1, -1, -1, -1], ist = [0, 0, 0];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const j = y * w + x, m = deck[j]; if (!m) continue; const g = 1 / Math.max(1e-6, D[j]), s = S[j] * g;
+      const j = y * w + x, m = deck[j]; if (!m) continue; const g = 1 / Math.max(1e-6, D[j]), s = S[j] * g, neu = s !== alt[3]; alt[3] = s;
       // Wulst am Rand: Licht kommt von links oben
       const l = zu.licht ? clamp(zu.licht[j], -0.3, 0.3) : clamp((H[Math.min(h - 1, y + 1) * w + Math.min(w - 1, x + 1)] - H[Math.max(0, y - 1) * w + Math.max(0, x - 1)]) * k * 0.7, -0.3, 0.3), q = j * 4;
-      for (let e = 0; e < 3; e++) { let v = kodiert(schicht((e ? (e > 1 ? C : B) : A)[j] * g, s)[0]); if (trenn) v += (licht[e][j] / m - v) * trenn; o[q + e] = 255 * (l > 0 ? v + (1 - v) * l : v * (1 + l)); } o[q + 3] = 255 * m;
+      for (let e = 0; e < 3; e++) { const a = M[e][j] * g; if (neu || a !== alt[e]) { alt[e] = a; ist[e] = kodiert(schicht(a, s)[0]); } let v = ist[e]; if (trenn) v += (licht[e][j] / m - v) * trenn; o[q + e] = 255 * (l > 0 ? v + (1 - v) * l : v * (1 + l)); } o[q + 3] = 255 * m;
     }
     if (y % 16 === 15) yield;
   }
@@ -285,7 +301,7 @@ function baustelle(el, name, b, k) {
     const u = Math.min(W, w - X), v = Math.min(H, h - Y), q = [b[0] + X / k, b[1] + Y / k, b[0] + (X + u) / k, b[1] + (Y + v) / k];
     if (alt && !alt.neu.some(([mx, my, r]) => Math.hypot(mx - clamp(mx, q[0], q[2]), my - clamp(my, q[1], q[3])) < r + s / k)) continue; if (alt) x.clearRect(X, Y, u, v);
     const c = sieb(z, l, n, q[0] - weit, q[1] - weit, q[2] + weit, q[3] + weit, p); let farbe = false; for (let i = 0; i < c && !farbe; i++) farbe = z[p[i] * 6] === 0; if (!farbe) continue;
-    const o = new Float64Array(c * 6); for (let e = 0; e < c; e++) o.set(z.subarray(p[c - 1 - e] * 6, p[c - 1 - e] * 6 + 6), e * 6); B.offen.push({ X, Y, b: q, w: u, h: v, el: { spur: { z: o, n: c, farben }, mi: el.mi, kr: el.kr, voll }, rand: ganz ? 0 : Math.ceil(7 * (k > 4 ? 1 : Math.max(k, 1)) + 3 * uebergang(el) * k) + 4 }); const last = rund ? (u * v * 2.5e-4 + rundZellen(el, k, u, v) * (3.5e-4 + c * 4e-6)) + 1 : (u * v * (c + 20)) / 2.4e4 + 0.5; B.offen.at(-1).last = last; B.js += last;
+    const o = new Float64Array(c * 6); for (let e = 0; e < c; e++) o.set(z.subarray(p[c - 1 - e] * 6, p[c - 1 - e] * 6 + 6), e * 6); B.offen.push({ X, Y, b: q, w: u, h: v, el: { spur: { z: o, n: c, farben }, mi: el.mi, kr: el.kr, voll }, rand: ganz ? 0 : Math.ceil(7 * (k > 4 ? 1 : Math.max(k, 1)) + 3 * uebergang(el) * k) + 4 }); const last = (rund ? u * v * 2.5e-4 + rundZellen(el, k, u, v) * (3.5e-4 + c * 4e-6) : (u * v * (c + 20)) / 2.4e4) * (kannKern() ? 0.4 : 1) + 0.5; B.offen.at(-1).last = last; B.js += last;
   }
   B.fertig = () => { m.delete(name); return lege(el.ops, name, { cv, x: b[0], y: b[1], k, genau: true, art: B.art, mi: el.mi, kr: el.kr }, b); };
   // Für die Grafikeinheit ist ein großes Stück schneller als viele kleine
@@ -308,7 +324,8 @@ function besorge(el, name, b, k, gl, rest) {
 /** Weiche, in Sekundenbruchteilen gerechnete Andeutung, bis das richtige Bild da ist */
 function skizze(el, K, fein) {
   const b = acrylBox(el), k = Math.min(K, Math.sqrt((fein ? clamp(1e5 / (aufwand(el.ops, el.ops.length, b) + 1), 1600, 1e4) : 500) / flaeche(b))), w = Math.max(1, Math.ceil((b[2] - b[0]) * k)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k)), { z, n, farben } = baue(el.ops), s = new Sieb(z, n, b[0], b[1], k, w, h), o = new Uint8ClampedArray(w * h * 4), F = farben.map((c) => ton(c).map((v) => v * 255));
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = s.bei(x, y), j = (y * w + x) * 4; let R = 0, G = 0, B = 0, a = 0; for (let e = 0; e < 4; e++) { const i = zurueck(c.z, c.n, b[0] + (x + 0.25 + (e & 1) * 0.5) / k, b[1] + (y + 0.25 + (e >> 1) * 0.5) / k); if (i >= 0) { const f = F[i]; R += f[0]; G += f[1]; B += f[2]; a++; } } if (a) { o[j] = R / a; o[j + 1] = G / a; o[j + 2] = B / a; o[j + 3] = (255 * a) / 4; } }
+  const E = raster(z, n, b[0] + 0.25 / k, b[1] + 0.25 / k, 0.5 / k, 2 * w, 0, 2 * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = E ? null : s.bei(x, y), j = (y * w + x) * 4; let R = 0, G = 0, B = 0, a = 0; for (let e = 0; e < 4; e++) { const i = E ? E[(2 * y + (e >> 1)) * 2 * w + 2 * x + (e & 1)] : zurueck(c.z, c.n, b[0] + (x + 0.25 + (e & 1) * 0.5) / k, b[1] + (y + 0.25 + (e >> 1) * 0.5) / k); if (i >= 0) { const f = F[i]; R += f[0]; G += f[1]; B += f[2]; a++; } } if (a) { o[j] = R / a; o[j + 1] = G / a; o[j + 2] = B / a; o[j + 3] = (255 * a) / 4; } }
   return lege(el.ops, 'skizze', alsBild({ o, w, h, x: b[0], y: b[1], k }), b);
 }
 /** Übersicht über den ganzen Guss, grob, aber nirgends abgeschnitten */

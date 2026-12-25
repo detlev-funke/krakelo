@@ -1,6 +1,7 @@
 // Bilder vektorisieren: Farbflächen (Quantisierung + Konturen) oder Linien (Skelett -> Striche).
 import { fitCurves } from './vectorize.js';
 import { rgbToHex } from './color.js';
+import { glaette, kante } from './kern.js';
 import { rng, uid } from './geom.js';
 
 const lin = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
@@ -162,9 +163,9 @@ export function prepare({ data, width: w, height: h }) {
   const H = new Uint32Array(256); let c = 0; for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 3) { const i = (y * w + x) * 4; H[Math.min(255, Math.abs(4 * lum(i) - lum(i - 4) - lum(i + 4) - lum(i - w * 4) - lum(i + w * 4)) | 0)]++; c++; }
   let noise = 0; for (let t = 0; noise < 255 && (t += H[noise]) < c / 2;) noise++;
   if (noise > 3) {
-    const o = new Uint8ClampedArray(src), R = Math.min(90, 14 + noise * 2.2), W = Float32Array.from({ length: 766 }, (_, d) => Math.exp(-((d / 3 / R) ** 2) * 2)), S = [];
+    const R = Math.min(90, 14 + noise * 2.2), K = glaette(src, w, h, R), o = K || new Uint8ClampedArray(src), W = Float32Array.from({ length: 766 }, (_, d) => Math.exp(-((d / 3 / R) ** 2) * 2)), S = [];
     for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) if (x * x + y * y < 8) S.push([x, y, Math.exp(-(x * x + y * y) / 8)]);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!K) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4, r = src[i], g = src[i + 1], b = src[i + 2]; let sr = 0, sg = 0, sb = 0, q = 0;
       for (const [dx, dy, k] of S) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const j = (Y * w + X) * 4, e = k * W[Math.abs(src[j] - r) + Math.abs(src[j + 1] - g) + Math.abs(src[j + 2] - b)]; sr += e * src[j]; sg += e * src[j + 1]; sb += e * src[j + 2]; q += e; }
       o[i] = sr / q; o[i + 1] = sg / q; o[i + 2] = sb / q;
@@ -173,6 +174,7 @@ export function prepare({ data, width: w, height: h }) {
   }
   // Pixel zwischen zwei deutlich verschiedenen Farben gehört zur ähnlicheren; feine Linien (beide Seiten gleich) bleiben
   for (const d of [1, 2]) {
+    const K = kante(src, w, h, d); if (K) { src = K; continue; }
     const o = new Uint8ClampedArray(src), D = [d, w * d, w * d + d, w * d - d];
     for (let y = d; y < h - d; y++) for (let x = d; x < w - d; x++) {
       const i = y * w + x; let best = 90, k = 0; for (const e of D) { const a = (i - e) * 4, b = (i + e) * 4, q = Math.abs(src[a] - src[b]) + Math.abs(src[a + 1] - src[b + 1]) + Math.abs(src[a + 2] - src[b + 2]); if (q > best) { best = q; k = e; } }
