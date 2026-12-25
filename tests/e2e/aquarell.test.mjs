@@ -44,8 +44,27 @@ describe('Aquarell', { concurrency: 4 }, () => {
   }));
 
   it('Abbrechen mitten im Strich lässt die nasse Farbe darunter unversehrt', mit(async ({ page, app, draw, farbe, trocken, px }) => {
-    await app(() => A.stelleUhr(60)); await farbe('#b0123f'); await draw(waagrecht(300)); await page.mouse.move(300, 300); await page.mouse.down(); await page.mouse.move(400, 330, { steps: 4 }); assert.ok(await app(() => window.krakelo.view.hidden?.size === 1));
+    await app(() => A.stelleUhr(60)); await farbe('#b0123f'); await draw(waagrecht(300)); await page.mouse.move(300, 300); await page.mouse.down(); await page.mouse.move(400, 330, { steps: 4 }); assert.ok(await app(() => window.krakelo.view.hidden === null && window.krakelo.view.live.items.length === 1), 'die Pfütze bleibt beim Malen stehen');
     await page.keyboard.press('Escape'); await page.mouse.up(); assert.deepEqual(await app(() => [window.krakelo.view.hidden, S.layer.items.length, S.layer.items[0].t]), [null, 1, 's']); await app(() => A.stelleUhr(4)); await trocken(); const [r, g] = await px(400, 300); assert.ok(r > g + 40);
+  }));
+
+  it('Vorschau beim Malen: scharf wie das Ergebnis, auch lang, spitz, deckend und auf Ebenen mit Deckkraft', mit(async ({ app }) => {
+    const r = await app(async () => {
+      const K = window.krakelo, V = K.view, out = {}; K.penSeen = true; A.stelleUhr(5000); document.body.classList.add('zen'); V.overlay = null; V.canvas.setPointerCapture = () => {};
+      const ev = (t, x, y) => V.canvas.dispatchEvent(new PointerEvent(t, { pointerId: 7, pointerType: 'pen', clientX: x, clientY: y, pressure: 0.5, buttons: 1, button: t === 'pointermove' ? -1 : 0, bubbles: true })), g = (t) => [600 + (80 + t * 230) * Math.cos(t * 23), 400 + (60 + t * 240) * Math.sin(t * 19)], bild = () => { V.frame(); return V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height).data; };
+      for (const [name, farbe, wet, o] of [['lasierend', '#eaa553', 0.5, 1], ['deckend', '#e6401f', 0.5, 1], ['trocken', '#2746b8', 0, 1], ['Ebene', '#2746b8', 0.5, 0.5]]) {
+        S.edit('weg', () => null); S.patchLayer(S.layer.id, { o }); K.setColor(farbe); K.prefs.wet = wet; ev('pointerdown', ...g(0)); for (let i = 1; i <= 150; i++) { ev('pointermove', ...g(i / 150)); if (i % 3 === 0) V.frame(); }
+        const a = bild(); ev('pointerup', ...g(1)); const b = bild(); let n = 0, m = 0, s = 0; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); if (d > 60) n++; if (b[i] + b[i + 1] + b[i + 2] < 720) { m++; s += d; } } out[name] = [n / m, s / m, m];
+      } return out;
+    });
+    // Das Ergebnis liegt bis zu einem halben Bildpunkt versetzt, deshalb weichen einzelne Kantenpunkte ab; ein trockener Pinsel hat fast nur Kanten
+    for (const [k, [n, s, m]] of Object.entries(r)) assert.ok(m > 20000 && n < 0.02 && s < (k === 'trocken' ? 13 : 4), `${k}: ${n} / ${s} / ${m}`);
+  }));
+
+  it('Symmetrie: Nach dem Absetzen bleibt das Gemalte stehen, bis die gemeinsame Pfütze gerechnet ist', mit(async ({ app, page, trocken }) => {
+    const r = await app(() => { const K = window.krakelo, V = K.view; K.penSeen = true; Object.assign(K.prefs.sym, { art: 'dreh', n: 5, x: 0, y: 0 }); K.setColor('#b0123f'); V.canvas.setPointerCapture = () => {}; const ev = (t, x, y) => V.canvas.dispatchEvent(new PointerEvent(t, { pointerId: 7, pointerType: 'pen', clientX: x, clientY: y, pressure: 0.5, buttons: 1, button: t === 'pointermove' ? -1 : 0, bubbles: true })), g = (t) => [640 + 260 * t * Math.cos(t * 8), 400 + 260 * t * Math.sin(t * 8)], bild = () => { V.frame(); return V.ctx.getImageData(0, 0, V.canvas.width, V.canvas.height).data; };
+      ev('pointerdown', ...g(0.1)); for (let i = 1; i <= 60; i++) ev('pointermove', ...g(0.1 + i / 67)); const a = bild(); ev('pointerup', ...g(1)); V.redraw(); const b = bild(); let n = 0, m = 0; for (let i = 0; i < a.length; i += 4) { if (a[i + 1] < 200) m++; if (Math.abs(a[i + 1] - b[i + 1]) > 30) n++; } return [n, m, S.layer.items[0].c.length]; });
+    assert.equal(r[2], 5); assert.ok(r[1] > 20000 && r[0] < r[1] * 0.01, String(r)); await page.waitForTimeout(700); await trocken(); assert.ok(await app(() => { const V = window.krakelo.view; V.redraw(); V.frame(); return !A.laeuft(); }));
   }));
 
   it('Radieren schneidet scharf, ohne dass der Rest neu ausläuft, und räumt leere Reste weg', mit(async ({ app, set, draw, farbe, trocken, px }) => {

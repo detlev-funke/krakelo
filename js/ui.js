@@ -4,13 +4,13 @@ import { h, add, fill, btn, tbtn, icon, slider, seg, toggle, select, askText } f
 import { app } from './app.js';
 import { BRUSHES, brushOf } from './brushes.js';
 import { LEVELS, vectorize } from './vectorize.js';
-import { PIGMENTS, isHex } from './color.js';
+import { PIGMENTS, isHex, lum } from './color.js';
 import { Plate } from './plate.js';
 import { drawEl, localBox } from './scene.js';
 import { leaves } from './model.js';
 import { renderTo, docBox } from './view.js';
 import { grow, isEmpty, uid, mul, translate, rng } from './geom.js';
-import { GENERATORS, genOf, defaults, cleanGen, spiroAt, umlaeufe, SYMMETRIES } from './generators.js';
+import { GENERATORS, genOf, defaults, cleanGen, spiroAt, umlaeufe, SYMMETRIES, mitAchse } from './generators.js';
 import { glyphStrokes, GLYPHS } from './recognize.js';
 import { pretty } from './commands.js';
 
@@ -81,7 +81,7 @@ export const ui = {
     S.addEventListener('layers', () => neu('ebenen'));
     S.addEventListener('load', () => { this.syncHead(); this.dock(); if (this.open) this.panel(this.open, true); });
     S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette'); });
-    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'], acryl: ['color'] };
+    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'], acryl: ['color'], ornament: ['sym'] };
     app.addEventListener('pref', (e) => { if (!this.lock) { this.dock(); if (zeigt[this.open]?.includes(e.detail)) this.panel(this.open, true); } if (e.detail === 'tool') { this.syncTools(); app.tools.updateCursor(); app.view.request(); } if (e.detail === 'keys') this.syncKeys(); });
     app.view.addEventListener('cam', () => this.syncZoom());
     app.addEventListener('live', (e) => document.body.classList.toggle('malt', !!e.detail));
@@ -102,8 +102,8 @@ export const ui = {
     if (w.height > w.width) x0 = w.right; if (p.width) { if (p.left < innerWidth * 0.4) y1 = Math.min(y1, p.top); else x1 = p.left; }
     return [x0, y0, x1, y1];
   },
-  syncHead() { const S = app.store; this.els.name.textContent = S.doc.name; this.els.undo.disabled = !S.undoStack.length; this.els.redo.disabled = !S.redoStack.length; const l = $('b-letzter'); if (l) l.disabled = !S.zuletzt().length; document.title = S.doc.name + ' – Krakelo'; },
-  syncTools() { for (const t of TOOLS) if (t) $('t-' + t[0]).setAttribute('aria-pressed', String(app.prefs.tool === t[0] || this.open === t[0])); $('b-ebenen').setAttribute('aria-pressed', String(this.open === 'ebenen')); },
+  syncHead() { const S = app.store; this.els.name.textContent = S.doc.name; const V = app.preview; this.els.undo.disabled = !V && !S.undoStack.length; this.els.redo.disabled = V ? !V.danach.length : !S.redoStack.length; const l = $('b-letzter'); if (l) l.disabled = !S.zuletzt().length; document.title = S.doc.name + ' – Krakelo'; },
+  syncTools() { for (const t of TOOLS) if (t) $('t-' + t[0]).setAttribute('aria-pressed', String(app.prefs.tool === t[0] || this.open === t[0] || (t[0] === 'ornament' && app.prefs.sym.art !== 'aus'))); $('b-ebenen').setAttribute('aria-pressed', String(this.open === 'ebenen')); },
   /** Tooltips der festen Leisten nennen das Tastenkürzel, das gerade gilt */
   syncKeys() { for (const b of document.querySelectorAll('#ui [data-kurz]')) { const t = app.cmd.hint(b.dataset.kurz); if (!t) continue; b.title = t; if (b.classList.contains('ib')) b.setAttribute('aria-label', t); } },
   syncZoom() {
@@ -136,7 +136,7 @@ export const ui = {
       fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), this.acrylArt(),
         A.art !== 'kippen' && slider(g ? 'Menge' : 'Breite', { min: g ? 8 : 3, max: g ? 200 : 90, value: g ? A.menge : A.breite, log: true, on: (v) => { A[g ? 'menge' : 'breite'] = v; app.save(); app.view.request(); if (this.open === 'acryl') this.panel('acryl', true); } })); return;
     }
-    if (P.tool === 'symmetrie') { fill(D, h('p', { class: 'note', style: 'padding:0 10px' }, 'Tippe auf das Blatt, um die Mitte der Symmetrie zu setzen.')); return; }
+    if (P.tool === 'symmetrie') { fill(D, h('p', { class: 'note', style: 'padding:0 10px' }, mitAchse(P.sym.art) ? 'Zieh auf dem Blatt eine Linie, sie wird zur Spiegelachse. Tippen verschiebt die Achse nur.' : 'Tippe auf das Blatt, um die Mitte der Symmetrie zu setzen.')); return; }
     if (P.tool === 'pipette') { fill(D, h('span', { class: 'dot', style: `background:${P.color}` }), h('p', { class: 'note', style: 'padding:0 10px' }, 'Farbe vom Blatt aufnehmen')); return; }
     if (P.tool === 'text') { fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), h('p', { class: 'note', style: 'padding:0 8px' }, 'Tippe auf das Blatt, um Text zu setzen.')); return; }
     if (P.tool === 'hand') { fill(D, tbtn('Alles zeigen', () => C.run('zoomalles')), tbtn('100 %', () => C.run('zoom100'))); return; }
@@ -145,7 +145,7 @@ export const ui = {
     fill(D, h('button', { class: 'pinselbtn', 'aria-label': `Stift: ${br.name}`, title: br.name + ' – Stift wählen', onclick: () => this.toggle('pinsel') }, c),
       h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }),
       slider('Dicke', { min: 0.5, max, value: app.size, log: true, on: (v) => { this.still(() => app.setSize(v)); paint(); if (this.open === 'pinsel') this.panel('pinsel', true); } }),
-      this.glattBtn(P.level, P.smooth), letzter(), P.sym.art !== 'aus' && btn('ornament', 'Symmetrie: ' + SYMMETRIES[P.sym.art], () => this.toggle('ornament'), { 'aria-pressed': 'true' }));
+      this.glattBtn(P.level, P.smooth), letzter(), P.sym.art !== 'aus' && btn('ornament', 'Symmetrie: ' + SYMMETRIES[P.sym.art], (e) => { const r = e.currentTarget.getBoundingClientRect(); this.menu(r.right, r.top - 212, [['zu', 'symaus'], ['auswahl', 'symachse', mitAchse(P.sym.art) ? 'Spiegelachse setzen' : 'Mitte setzen'], ['ornament', () => this.panel('ornament'), 'Einstellen']], e.currentTarget); }, { 'aria-pressed': 'true', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }));
   },
   glattBtn(l, g) {
     const c = h('canvas'); probeLevel(c, 62, 38, l, g); const name = LEVELS.find((x) => x.id === l)?.name, wert = Math.round(g * 100);
@@ -226,7 +226,7 @@ export const ui = {
 
   // ---------- Mischteller ----------
   p_teller() {
-    const P = app.prefs, pl = (this.plate ||= new Plate()), px = Math.round(360 * Math.min(2.5, Math.max(1.5, devicePixelRatio || 1))), c = h('canvas', { id: 'teller', width: px, height: px, role: 'img', 'aria-label': 'Mischteller' }), x = c.getContext('2d'), dot = h('span', { class: 'dot' }), info = h('p', { class: 'note', role: 'status', style: 'min-height:4.2em;align-content:center' }, 'Farbe antippen, auf dem Teller vermalen, nächste Farbe dazu. Der Pinsel übernimmt die Mischung.');
+    const P = app.prefs, vorher = P.color, pl = (this.plate ||= new Plate()), px = Math.round(360 * Math.min(2.5, Math.max(1.5, devicePixelRatio || 1))), c = h('canvas', { id: 'teller', width: px, height: px, role: 'img', 'aria-label': 'Mischteller' }), x = c.getContext('2d'), dot = h('span', { class: 'dot' }), info = h('p', { class: 'note', role: 'status', style: 'min-height:4.2em;align-content:center' }, 'Farbe antippen, auf dem Teller vermalen, nächste Farbe dazu. Der Pinsel übernimmt die Mischung.');
     // Der Pinsel trägt, was gerade eingestellt ist – außer er wurde eben ausgewaschen
     if (!pl.clean && pl.color !== P.color) pl.dip(P.color, P.wet);
     const zeig = () => { dot.style.background = pl.clean ? 'none' : pl.color || P.color; }; zeig();
@@ -245,7 +245,7 @@ export const ui = {
     c.addEventListener('pointermove', (e) => { if (last?.id !== e.pointerId) return; for (const q of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) { const p = at(q); p.id = last.id; moved += Math.hypot(p[0] - last[0], p[1] - last[1]); if (moved > 3) pl.drag(last[0], last[1], p[0], p[1]); last = p; } zeig(); flow(); });
     const ende = (e) => { if (last?.id !== e.pointerId) return; if (e.type === 'pointerup' && moved <= 3 && !pl.pick(...last)) { for (let i = 0; i < 6; i++) pl.dab(...last); flow(); } last = null; use(); pl.store(); };
     c.addEventListener('pointerup', ende); c.addEventListener('pointercancel', ende);
-    const napf = h('div', { class: 'napf', role: 'group', 'aria-label': 'Farbnäpfe' }, PIGMENTS.map(([n, k]) => h('button', { type: 'button', style: `background:${k}`, 'aria-label': n, title: n, 'aria-pressed': 'false', onclick: (e) => { for (const b of napf.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pl.dip(k, P.wet); info.textContent = n + ' ist auf dem Pinsel.'; use(); } })));
+    const napf = h('div', { class: 'napf', role: 'group', 'aria-label': 'Farbnäpfe' }, PIGMENTS.map(([n, k]) => h('button', { type: 'button', style: `background:${k}`, 'aria-label': n, title: n, 'aria-pressed': 'false', onclick: (e) => { for (const b of napf.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pl.dip(k, P.wet); info.textContent = n + ' ist auf dem Pinsel.'; use(); } })), h('button', { type: 'button', class: 'mal', style: `background:${vorher};color:${lum(vorher) > 0.45 ? '#1c2340' : '#fff'}`, title: 'Den Pinsel wieder mit der Farbe laden, mit der du zuletzt gemalt hast', 'aria-pressed': 'false', onclick: (e) => { for (const b of napf.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pl.dip(vorher, P.wet); info.textContent = 'Deine Malfarbe ist wieder auf dem Pinsel.'; use(); } }, 'Malfarbe'));
     return [h('div', { class: 'misch' }, napf, c), h('div', { class: 'row', style: 'flex-wrap:nowrap' }, dot, info), this.washOpts(), h('div', { class: 'row' }, tbtn('Pinsel auswaschen', () => { pl.rinse(); zeig(); for (const b of napf.children) b.setAttribute('aria-pressed', 'false'); info.textContent = 'Der Pinsel ist sauber und nass. Damit lässt sich Farbe auf dem Teller verdünnen und verziehen.'; }), tbtn('Teller abwaschen', () => { pl.wash(); pl.render(x); info.textContent = 'Der Teller ist sauber.'; })), app.store.doc.paper.k !== 'aquarell' && tbtn('Aquarellpapier auflegen', (e) => { app.store.setPaper({ k: 'aquarell', c: '#fdfbf5' }); e.currentTarget.remove(); }), this.theorie('mischen', 'Theorie: Wie sich die Farben mischen')];
   },
 
@@ -266,15 +266,20 @@ export const ui = {
   },
 
   // ---------- Ornamente ----------
+  /** Symmetrie wählen; 'aus' beendet das Vervielfachen */
+  symmetrie(v) {
+    const s = app.prefs.sym; if (s.art === v) return; app.symSchritt(); s.art = v; if (v !== 'aus') { s.x = app.view.cam.x; s.y = app.view.cam.y; if (app.prefs.tool !== 'stift') app.set('tool', 'stift'); } else if (app.prefs.tool === 'symmetrie') app.set('tool', 'stift');
+    if (v === 'kachel' || v === 'hex') s.weite = 160 / app.view.cam.z; app.set('sym', s);
+  },
   p_ornament() {
-    const P = app.prefs, s = P.sym, out = [], upd = () => { app.save(); this.dock(); app.view.request(); }, box = h('div', { style: 'display:grid;gap:12px' });
+    const P = app.prefs, s = P.sym, out = [], upd = () => this.still(() => app.set('sym', P.sym)), box = h('div', { style: 'display:grid;gap:12px' });
     const symUI = () => {
-      const R = (k, n, a, b, st = 1) => slider(n, { min: a, max: b, step: st, value: s[k], on: (v) => { s[k] = v; upd(); } });
-      fill(box, { dreh: [R('n', 'Wiederholungen', 2, 48)], kaleido: [R('n', 'Segmente', 1, 24)], kachel: [R('tiefe', 'Kacheln', 1, 6)], hex: [R('tiefe', 'Kacheln', 1, 6)], fraktal: [R('n', 'Arme', 1, 12), R('tiefe', 'Tiefe', 1, 16), R('faktor', 'Verkleinerung', 0.3, 0.97, 0.01), R('dreh', 'Drehung je Stufe', -180, 180)] }[s.art] || [],
-        ['kachel', 'hex'].includes(s.art) && slider('Kachelgröße', { min: 20, max: 600, value: Math.round(s.weite * app.view.cam.z), on: (v) => { s.weite = v / app.view.cam.z; upd(); } }), s.art !== 'aus' && tbtn('Mitte neu setzen', () => { app.set('tool', 'symmetrie'); if (innerWidth <= 760) this.close(); }));
+      const R = (k, n, a, b, st = 1) => slider(n, { min: a, max: b, step: st, value: s[k], on: (v) => { app.symSchritt('sym-' + k); P.sym[k] = v; upd(); } });
+      fill(box, { spiegel: [R('w', 'Winkel der Achse', 0, 179)], dreh: [R('n', 'Wiederholungen', 2, 48)], kaleido: [R('n', 'Segmente', 1, 24), R('w', 'Winkel der Achse', 0, 179)], kachel: [R('tiefe', 'Kacheln', 1, 6)], hex: [R('tiefe', 'Kacheln', 1, 6)], fraktal: [R('n', 'Arme', 1, 12), R('tiefe', 'Tiefe', 1, 16), R('faktor', 'Verkleinerung', 0.3, 0.97, 0.01), R('dreh', 'Drehung je Stufe', -180, 180)] }[s.art] || [],
+        ['kachel', 'hex'].includes(s.art) && slider('Kachelgröße', { min: 20, max: 600, value: Math.round(s.weite * app.view.cam.z), on: (v) => { app.symSchritt('sym-weite'); P.sym.weite = v / app.view.cam.z; upd(); } }), s.art !== 'aus' && h('div', { class: 'row' }, tbtn('Symmetrie ausschalten', () => this.symmetrie('aus'), { icon: 'zu', class: 'pri' }), tbtn(mitAchse(s.art) ? 'Achse auf dem Blatt ziehen' : 'Mitte neu setzen', () => app.cmd.run('symachse'))));
     }; symUI();
     if (app.preview) return this.genForm();
-    out.push(h('h3', {}, 'Symmetrie beim Zeichnen'), select('Art', SYMMETRIES, s.art, (v) => { s.art = v; s.x = app.view.cam.x; s.y = app.view.cam.y; if (v === 'kachel' || v === 'hex') s.weite = 160 / app.view.cam.z; if (P.tool !== 'stift') app.set('tool', 'stift'); upd(); symUI(); }), box, h('h3', {}, 'Muster erzeugen'));
+    out.push(h('h3', {}, 'Symmetrie beim Zeichnen'), select('Art', SYMMETRIES, s.art, (v) => this.symmetrie(v)), box, h('h3', {}, 'Muster erzeugen'));
     out.push(h('div', { class: 'muster' }, GENERATORS.map((g) => tbtn(g.name, () => this.startGen({ kind: g.id, ...defaults(g.id) })))));
     return out;
   },
@@ -283,9 +288,14 @@ export const ui = {
     const v = app.view, P = app.prefs, z = v.cam.z; app.preview?.cancel();
     const pr = { edit, el: edit ? { ...edit } : { id: uid(), t: 'f', m: [1, 0, 0, 1, v.cam.x, v.cam.y], gen, k: P.color, f: null, s: 1 } };
     const show = () => { v.live = { items: [[pr.el]] }; v.request(); };
-    pr.set = (g) => { pr.el = { ...pr.el, gen: { ...pr.el.gen, ...g } }; show(); }; pr.patch = (o) => { pr.el = { ...pr.el, ...o }; show(); };
-    pr.move = (dx, dy) => { pr.el = { ...pr.el, m: mul(translate(dx, dy), pr.el.m) }; show(); };
-    const end = () => { v.live = null; v.hidden = null; app.preview = null; v.redraw(); if (this.open === 'ornament') this.panel('ornament', true); this.dock(); };
+    // Jede Änderung am Muster lässt sich zurücknehmen. Ein Zug am Regler oder auf dem Blatt zählt als ein Schritt
+    pr.davor = []; pr.danach = []; const loslassen = () => { pr.key = null; }, neu = (key, el) => { const t = performance.now(); if (key !== pr.key || t - pr.at > 1200 && !pr.haelt) { pr.davor.push(pr.el); if (pr.davor.length > 200) pr.davor.shift(); } pr.key = key; pr.at = t; pr.danach = []; pr.el = el; show(); this.syncHead(); };
+    const druck = () => { pr.haelt = true; pr.key = null; }, los = () => { pr.haelt = false; loslassen(); }; addEventListener('pointerdown', druck, true); addEventListener('pointerup', los, true); addEventListener('pointercancel', los, true);
+    const hin = (von, nach) => { const e = von.pop(); if (!e) return false; nach.push(pr.el); pr.el = e; pr.key = null; pr.spielt = null; pr.crank = null; show(); if (this.open === 'ornament') this.panel('ornament', true); this.syncHead(); return true; };
+    pr.undo = () => { if (!hin(pr.davor, pr.danach)) { pr.cancel(); app.toast(edit ? 'Bearbeiten beendet, das Muster ist wie vorher.' : 'Muster verworfen.'); } }; pr.redo = () => hin(pr.danach, pr.davor);
+    pr.set = (g) => neu('g' + Object.keys(g), { ...pr.el, gen: { ...pr.el.gen, ...g } }); pr.patch = (o) => neu('p' + Object.keys(o), { ...pr.el, ...o });
+    pr.move = (dx, dy) => { neu('m', { ...pr.el, m: mul(translate(dx, dy), pr.el.m) }); };
+    const end = () => { v.live = null; v.hidden = null; app.preview = null; removeEventListener('pointerdown', druck, true); removeEventListener('pointerup', los, true); removeEventListener('pointercancel', los, true); this.syncHead(); v.redraw(); if (this.open === 'ornament') this.panel('ornament', true); this.dock(); };
     pr.cancel = end; pr.done = () => {
       const e = pr.el, L = app.store.layer; if (isEmpty(localBox(e))) { app.toast('Dieses Muster enthält keine Linien.'); return; }
       if (!edit && (L.lock || !L.v)) { app.toast(L.lock ? 'Diese Ebene ist gesperrt.' : 'Diese Ebene ist ausgeblendet.'); return; }
@@ -310,7 +320,7 @@ export const ui = {
   },
   genForm() {
     const pr = app.preview, G = genOf(pr.el.gen.kind), q = pr.el.gen, again = () => this.panel('ornament', true), out = [];
-    out.push(select('Muster', Object.fromEntries(GENERATORS.map((g) => [g.id, g.name])), G.id, (v) => { pr.el = { ...pr.el, gen: { kind: v, ...defaults(v) } }; pr.crank = null; pr.set({}); again(); }));
+    out.push(select('Muster', Object.fromEntries(GENERATORS.map((g) => [g.id, g.name])), G.id, (v) => { pr.crank = null; pr.patch({ gen: { kind: v, ...defaults(v) } }); again(); }));
     if (G.hint) out.push(h('p', { class: 'note' }, G.hint));
     for (const p of G.params) {
       if (p.only && !p.only(q)) continue;

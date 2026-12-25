@@ -78,18 +78,24 @@ export const kannGL = (f) => !!start() && !Z.g.isContextLost() && (!f || (f.nx <
 /** Nur für Tests: Grafikeinheit abschalten oder wieder erlauben */
 export const ohneGL = (aus) => { Z = aus ? null : undefined; };
 const flaeche = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }), eins = new Uint8Array(4);
+/** Kleine Bilder direkt auslesen: Über drawImage kopieren manche Browser jedes Mal die ganze Zeichenfläche */
+function holen(g, x, w, h) {
+  const d = new Uint8Array(w * h * 4), o = x.createImageData(w, h), z = o.data; g.readPixels(0, 0, w, h, g.RGBA, g.UNSIGNED_BYTE, d);
+  for (let j = 0; j < h; j++) for (let i = 0, p = j * w * 4, q = (h - 1 - j) * w * 4; i < w; i++, p += 4, q += 4) { const a = d[p + 3]; if (!a) continue; const k = 255 / a; z[q] = d[p] * k + 0.5; z[q + 1] = d[p + 1] * k + 0.5; z[q + 2] = d[p + 2] * k + 0.5; z[q + 3] = a; }
+  x.putImageData(o, 0, 0);
+}
 const ARTEN = { cv: 0, mal: 1, licht: 2, teller: 3 };
 /**
  * Bild eines Ausschnitts von w × h Punkten. L: Bildpunkt -> Zelle (2×2), o: Zelle an der linken oberen Ecke,
  * arten: gewünschte Bilder, alt: vorhandene Zeichenflächen zum Weiterverwenden. Ergebnis: {cv, mal, licht}
  */
-export function schnell(f, L, o, w, h, { zelle = 1, ort = [0, 0], papier = true, arten = ['cv'], alt = {} }) {
+export function schnell(f, L, o, w, h, { zelle = 1, ort = [0, 0], papier = true, arten = ['cv'], alt = {}, lesen = false }) {
   const { g, u, cv } = Z, q = lage(f, L, o, zelle, ort, papier), aus = {};
   if (Z.f !== f || Z.v !== f.v) { bereite(f); g.pixelStorei(g.UNPACK_ALIGNMENT, 4); (f.klein || [f.Q, f.E]).forEach((d, i) => { g.activeTexture(g.TEXTURE0 + i); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA16F, f.nx, f.ny, 0, g.RGBA, f.klein ? g.HALF_FLOAT : g.FLOAT, d); }); Z.f = f; Z.v = f.v; }
   if (cv.width < w || cv.height < h) { cv.width = Math.max(cv.width, w); cv.height = Math.max(cv.height, h); }
   g.viewport(0, 0, w, h); g.uniform4f(u.L, ...L); g.uniform2f(u.r, ...q.r); g.uniform2f(u.G, f.nx, f.ny); g.uniform2i(u.g, ...q.g); g.uniform1f(u.hoch, h); g.uniform1f(u.steil, q.steil); g.uniform1i(u.nah, +(q.p > 14)); g.uniform4fv(u.N, q.N); g.uniform2fv(u.V, q.B); g.uniform2fv(u.W, q.W);
-  for (const n of arten) { g.uniform1i(u.art, ARTEN[n]); g.drawArrays(g.TRIANGLES, 0, 3); const c = (aus[n] = alt[n] || flaeche(w, h)); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'copy'; x.drawImage(cv, 0, cv.height - h, w, h, 0, 0, w, h); x.globalCompositeOperation = 'source-over'; }
-  g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, eins); return aus; // auf die Grafikeinheit warten, sonst staut sich Arbeit an
+  for (const n of arten) { g.uniform1i(u.art, ARTEN[n]); g.drawArrays(g.TRIANGLES, 0, 3); const c = (aus[n] = alt[n] || flaeche(w, h)); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const x = c.getContext('2d'); if (lesen) { holen(g, x, w, h); continue; } x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'copy'; x.drawImage(cv, 0, cv.height - h, w, h, 0, 0, w, h); x.globalCompositeOperation = 'source-over'; }
+  if (!lesen) g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, eins); return aus; // auf die Grafikeinheit warten, sonst staut sich Arbeit an
 }
 
 // ---------- Dasselbe ohne Grafikeinheit ----------

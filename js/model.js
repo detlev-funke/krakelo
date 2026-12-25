@@ -42,10 +42,15 @@ export class Store extends EventTarget {
     this.doc.layers = layers; this.doc.paper = paper;
     this.touch(); this.emit('change', { label, ...info });
   }
+  /** Merkt eine Einstellung (z. B. die Symmetrie) als Schritt. wert: Stand davor, hol und setz lesen und schreiben sie */
+  einstellung(label, wert, hol, setz, key = null) {
+    if (key && key === this.key) return; this.undoStack.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label, wert, hol, setz }); if (this.undoStack.length > 300) this.undoStack.shift();
+    this.key = key; this.redoStack = []; this.emit('change', { label, added: [] });
+  }
   touch() { this.doc.modified = Date.now(); this.dirty = true; }
   #swap(from, to) {
     const s = from.pop(); if (!s) return null;
-    to.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label: s.label });
+    to.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label: s.label, ...(s.setz && { hol: s.hol, setz: s.setz, wert: s.hol() }) }); s.setz?.(s.wert);
     this.doc.layers = s.layers; this.doc.paper = s.paper; this.key = null;
     if (s.layers.some((l) => l.id === s.active)) this.active = s.active; else this.active = s.layers[s.layers.length - 1].id;
     this.prune(); this.touch(); this.emit('change', { label: s.label }); return s.label;

@@ -12,7 +12,7 @@ export class Plate {
     this.wash(false); this.restore();
   }
   /** Pinsel mit reinem Pigment laden */
-  dip(hex, water = 0.4) { const f = stoff(hex); this.load = { m: 1, v: [...f.K, f.S], w: water, hex }; this.clean = false; }
+  dip(hex, water = 0.4) { const f = stoff(hex); this.load = { m: 1, v: [...f.K, f.S], w: water, hex, voll: true }; this.clean = false; }
   rinse() { this.load = { m: 0, v: LEER.slice(), w: 1 }; this.clean = true; }
   wash(merken = true) {
     const { n } = this, g = (this.g = new Nass(0, 0, n, n, FELDER, PORZELLAN)); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!this.innen(x, y)) g.on[y * n + x] = 255;
@@ -28,7 +28,7 @@ export class Plate {
   dab(cx, cy, k = 1) {
     const { n, r, load: L, g: { w, q, d } } = this, auf = LEER.slice(); let gm = 0, given = 0;
     // Wasser verdünnt: ein nasser Pinsel trägt weniger Pigment auf, ein leerer saugt sich zuerst voll
-    const gab = 0.062 * (1 - 0.72 * L.w) * L.m * k, nahm = 0.062 * k * (1 + 1.6 * (1 - Math.min(1, L.m * 3)));
+    const gab = 0.062 * (1 - 0.72 * L.w) * L.m * k, nahm = k * (0.036 + 0.19 * (1 - Math.min(1, L.m * 3)));
     for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(n - 1, cy + r); y++) for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(n - 1, cx + r); x++) {
       const e = Math.hypot(x - cx, y - cy) / r; if (e >= 1 || !this.innen(x, y)) continue;
       const i = y * n + x, f = Math.min(1, (1 - e) * 2.4), give = gab * f, bleibt = 1 - nahm * f;
@@ -36,8 +36,8 @@ export class Plate {
       for (let c = 0; c < 5; c++) { const v = q[c][i] + d[c][i], t = v * (1 - bleibt); d[c][i] = 0; q[c][i] = v - t + (c ? L.v[c - 1] : 1) * give; if (c) auf[c - 1] += t; else gm += t; }
       given += give; w[i] = Math.min(0.9, Math.max(w[i], f * (0.2 + 0.5 * L.w)) + 0.02 * L.w * f * k); this.g.wach(i);
     }
-    // Vorrat des Pinsels in Zellmassen: reicht für einige Züge, übernimmt unterwegs die Mischung
-    const V = r * r * 9, keep = Math.max(0, L.m * V - given), t = keep + gm;
+    // Vorrat des Pinsels in Zellmassen: Geladen hält er seine Farbe einige Züge lang und übernimmt erst nach und nach die Mischung, ausgewaschen saugt er schnell auf
+    const V = r * r * (L.voll ? 24 : 9), keep = Math.max(0, L.m * V - given), t = keep + gm;
     if (t > 1e-6) { for (let c = 0; c < 4; c++) L.v[c] = (L.v[c] * keep + auf[c]) / t; L.m = Math.min(1, t / V); if (gm > 1e-4 * V && auf.some((v, c) => Math.abs(v / gm - L.v[c]) > 1e-3 * (1 + L.v[c]))) L.hex = null; if (L.m > 0.01) this.clean = false; }
   }
   /** Farbe vom Teller aufnehmen (Antippen) */
@@ -45,7 +45,7 @@ export class Plate {
     const { n, g: { q, d } } = this, s = LEER.slice(); let m = 0, z = 0;
     for (let y = Math.max(0, Math.round(cy) - 3); y <= Math.min(n - 1, cy + 3); y++) for (let x = Math.max(0, Math.round(cx) - 3); x <= Math.min(n - 1, cx + 3); x++) { const i = y * n + x; m += q[0][i] + d[0][i]; z++; for (let c = 0; c < 4; c++) s[c] += q[c + 1][i] + d[c + 1][i]; }
     if (!z || m / z < 0.06) return false;
-    this.load = { m: 1, v: s.map((v) => v / m), w: this.load.w }; this.clean = false; return true;
+    this.load = { m: 1, v: s.map((v) => v / m), w: this.load.w, voll: true }; this.clean = false; return true;
   }
   /** Feuchte Farbe verläuft; liefert false, wenn alles trocken ist */
   flow() { return this.g.schritt(); }

@@ -105,6 +105,33 @@ describe('Oberfläche', { concurrency: 4 }, () => {
     assert.deepEqual(errors, []);
   }));
 
+  it('Symmetrie: Achse durch zwei Punkte, ausschalten über die Leiste, alles lässt sich zurücknehmen', () => mitApp(async ({ page, app, draw, errors }) => {
+    const sym = () => app(() => { const { art, w } = window.krakelo.prefs.sym; return [art, w]; }), n = () => app(() => window.krakelo.store.layer.items.length);
+    await befehl(app, 'w-ornament'); await page.selectOption('#panel select', 'spiegel'); assert.deepEqual(await sym(), ['spiegel', 90]);
+    await page.click('text=Achse auf dem Blatt ziehen'); await draw((t) => [500 + 200 * t, 500 - 200 * t], 10); assert.deepEqual(await sym(), ['spiegel', 45]); assert.equal(await app(() => window.krakelo.prefs.tool), 'stift');
+    // Gezeichnetes liegt gespiegelt auf der anderen Seite der Linie
+    await draw((t) => [500 + 60 * t, 300], 8); const [a, b] = await app(async () => { const K = window.krakelo, { apply, mul } = await import('/js/geom.js'), G = K.store.layer.items[0]; return G.c.map((e) => { const M = mul(G.m, e.m); return K.view.toScreen(...apply(M, e.p[0], e.p[1])).map(Math.round); }); });
+    assert.deepEqual(a, [500, 300]); assert.deepEqual(b, [700, 500]);
+    // Tippen verschiebt nur, die Richtung bleibt
+    await befehl(app, 'symachse'); await page.mouse.click(600, 300); assert.deepEqual(await sym(), ['spiegel', 45]); await page.click('#panel header button');
+    await page.click('#dock button[aria-label^="Symmetrie"]'); await page.click('.menu >> text=Symmetrie ausschalten'); assert.equal((await sym())[0], 'aus'); assert.equal(await page.locator('#dock button[aria-label^="Symmetrie"]').count(), 0);
+    await befehl(app, 'undo'); assert.equal((await sym())[0], 'spiegel'); await befehl(app, 'undo'); await befehl(app, 'undo'); assert.equal(await n(), 0); await befehl(app, 'undo'); assert.deepEqual(await sym(), ['spiegel', 90]); await befehl(app, 'undo'); assert.equal((await sym())[0], 'aus');
+    for (let i = 0; i < 5; i++) await befehl(app, 'redo'); assert.deepEqual([...(await sym()), await n()], ['aus', 45, 1]); assert.deepEqual(errors, []);
+  }));
+
+  it('Fraktale und Muster: Rückgängig nimmt die letzte Änderung am Regler zurück, nicht den letzten Strich', () => mitApp(async ({ page, app, draw, errors }) => {
+    await draw((t) => [400 + 100 * t, 300], 6); await befehl(app, 'gen-rosette'); const gen = () => app(() => window.krakelo.preview?.el.gen.n), n = () => app(() => window.krakelo.store.layer.items.length), start = await gen(), box = await page.locator('#panel input[aria-label=Blätter]').boundingBox(), zieh = (a, b) => draw((t) => [box.x + box.width * (a + (b - a) * t), box.y + box.height / 2], 8);
+    await zieh(0.3, 0.6); const eins = await gen(); await zieh(0.6, 0.9); const zwei = await gen(); assert.ok(start !== eins && eins !== zwei);
+    await page.click('#aktion button[aria-label^="Rückgängig"]'); assert.equal(await gen(), eins); assert.equal(await page.locator('#panel input[aria-label=Blätter]').inputValue(), String(eins)); await befehl(app, 'undo'); assert.equal(await gen(), start); await page.click('#aktion button[aria-label^="Wiederholen"]'); assert.equal(await gen(), eins); assert.equal(await n(), 1);
+    await befehl(app, 'undo'); await befehl(app, 'undo'); assert.equal(await app(() => window.krakelo.preview), null, 'ganz am Anfang wird das Muster verworfen'); assert.equal(await n(), 1); await befehl(app, 'undo'); assert.equal(await n(), 0); assert.deepEqual(errors, []);
+  }));
+
+  it('Mischteller: Die Malfarbe hält beim Mischen vor und lässt sich zurückholen', () => mitApp(async ({ page, app, set, draw, errors }) => {
+    await set({ color: '#2746b8' }); await befehl(app, 'w-teller'); const b = await page.locator('#teller').boundingBox(), hin = () => draw((t) => [b.x + b.width * (0.25 + 0.5 * t), b.y + b.height / 2], 20), farbe = () => app(() => window.krakelo.prefs.color), rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+    for (let i = 0; i < 3; i++) { await page.click('button[aria-label=Zitronengelb]'); await hin(); } await page.click('text=Malfarbe'); assert.equal(await farbe(), '#2746b8');
+    await hin(); const [r, , bl] = rgb(await farbe()); assert.ok(bl > r + 20, 'nach einem Zug durch dickes Gelb noch nicht gelb: ' + (await farbe())); for (let i = 0; i < 6; i++) await hin(); assert.notEqual(await farbe(), '#2746b8'); await page.click('text=Malfarbe'); assert.equal(await farbe(), '#2746b8'); assert.deepEqual(errors, []);
+  }));
+
   it('Muster verschieben, einfügen und per Doppelklick nachbearbeiten', () => mitApp(async ({ page, app, set, draw, errors }) => {
     const items = () => app(() => window.krakelo.store.layers.flatMap((l) => l.items).map((e) => ({ id: e.id, t: e.t, n: e.gen?.n, m: e.m })));
     await befehl(app, 'gen-rosette'); const m0 = await app(() => window.krakelo.preview.el.m); await draw((t) => [400 + t * 80, 400 + t * 30], 6); const m1 = await app(() => window.krakelo.preview.el.m);
