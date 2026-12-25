@@ -123,6 +123,29 @@ describe('Acryl', { concurrency: 3 }, () => {
     await page.locator('#t-acryl').tap(); await page.waitForSelector('#panel .napf.acryl'); const r = await app(() => { const g = [...document.querySelectorAll('#werkzeug button, #dock button, #dock input')].map((b) => b.getBoundingClientRect()), k = [...document.querySelector('#panel .body').children].map((b) => b.getBoundingClientRect()); return { aussen: g.filter((b) => b.left < 0 || b.right > innerWidth || b.bottom > innerHeight || b.width < 24).length, ueber: k.filter((b, i) => i && b.top < k[i - 1].bottom - 1).length }; });
     assert.deepEqual(r, { aussen: 0, ueber: 0 });
   }, { context: handy }));
+
+  it('Krümmungsradius: Regler wirkt auf den letzten Guss, ist rückgängig, die Tafel führt zum Theorie-Handbuch', mit(async ({ page, ctx, app, halt, fertig }) => {
+    await halt(450, 350, 500, ROT); await fertig(); const kr = () => app(() => S.layer.items[0].kr); assert.equal(await kr(), 0.6); await app(async () => (await import('/js/ui.js')).ui.toggle('acryl'));
+    const regler = page.getByRole('slider', { name: 'Krümmungsradius' }); await regler.fill('3'); assert.equal(await kr(), 3); await app(() => S.undo()); assert.equal(await kr(), 0.6);
+    const [t] = await Promise.all([ctx.waitForEvent('page'), page.locator('#panel a.theorie').click()]); await t.waitForLoadState(); assert.match(t.url(), /theorie\.html#acryl$/); assert.equal(await t.locator('#acryl').count(), 1); assert.equal(await t.locator('#kruemmung').count(), 1); await t.close();
+  }));
+  it('Ladestatus erscheint bei langem Rechnen, zählt nur vorwärts und verschwindet wieder', mit(async ({ page, app }) => {
+    await app(() => {
+      const F = ['#d23c32', '#2746b8', '#f7e017'], ops = []; let s = 5; const z = () => ((s = (s * 16807) % 2147483647) / 2147483647); for (let i = 0; i < 24; i++) ops.push([0, z() * 500 - 250, z() * 400 - 200, 25 + z() * 40, F[i % 3]]); for (let i = 0; i < 2000; i++) ops.push([1, z() * 500 - 250, z() * 400 - 200, z() * 10 - 5, z() * 10 - 5, 14]);
+      window.werte = []; new MutationObserver(() => { const b = document.querySelector('#arbeit:not([hidden])'); if (b) werte.push([b.querySelector('progress').value, b.textContent]); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      S.load({ ...S.doc, layers: [{ ...S.doc.layers[0], items: [{ id: 'a', t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0, kr: 0.6, ops }] }] }); window.krakelo.view.setCam({ x: 0, y: 0, z: 2 }, false); window.krakelo.view.redraw();
+    });
+    await page.waitForSelector('#arbeit:not([hidden])', { timeout: 10000 }); await page.waitForFunction(() => !A.acrylLaeuft() && !document.querySelector('#arbeit'), null, { timeout: 60000 });
+    const w = await app(() => werte); assert.ok(w.length > 2); assert.match(w[0][1], /^Acryl wird gerechnet/); assert.ok(w.every(([v], i) => !i || v >= w[i - 1][0]), JSON.stringify(w.map((q) => q[0])));
+  }));
+  it('Tief hineingezoomt bleibt die Vorschau beim Ziehen scharf, auch wenn das Gerät langsam ist', mit(async ({ page, app, art, fertig }) => {
+    const lade = () => app(() => { S.load({ ...S.doc, layers: [{ ...S.doc.layers[0], items: [{ id: 'a', t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0, kr: 0.6, ops: [[0, 0, 0, 120, '#f7e017'], [0, 0, 0, 40, '#2746b8'], [0, 60, 0, 15, '#2746b8']] }] }] }); window.krakelo.view.setCam({ x: 0, y: 0, z: 5 }, false); });
+    await lade(); await fertig(); await art({ art: 'ziehen', breite: 30 }); await app(() => GL.tempoGL(2e4, 1.2e5));
+    await page.mouse.move(640, 400); await page.mouse.down(); for (let i = 1; i <= 30; i++) await page.mouse.move(640 + i * 7, 400 + 30 * Math.sin(i / 4)); await page.waitForTimeout(200);
+    // Vorschau und genau gerechnetes Bild müssen bis auf Kantenpunkte übereinstimmen
+    const lies = () => app(() => { const V = window.krakelo.view; V.redraw(); V.frame(); return [...V.ctx.getImageData(100, 100, 1080, 600).data]; }), vor = await lies(); await page.mouse.up(); await fertig(); const nach = await lies(); let anders = 0; for (let i = 0; i < vor.length; i += 4) if (Math.abs(vor[i] - nach[i]) + Math.abs(vor[i + 1] - nach[i + 1]) + Math.abs(vor[i + 2] - nach[i + 2]) > 150) anders++;
+    console.log('Vorschau tief', anders); assert.ok(anders < 1500, `${anders} Bildpunkte anders`);
+  }));
 });
 
 // Rechnet viel: für sich allein, damit die Handgriffe der anderen Tests nicht ins Stocken geraten

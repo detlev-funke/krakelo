@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<title>Theorie-Handbuch – Krakelo</title>
+<meta name="description" content="Wie Krakelo rechnet: Striche glätten, Aquarell, Pigmente mischen, Acryl gießen, Krümmung und Ornamente.">
+<meta name="theme-color" content="#e9edf5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131725" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/theorie.css">
+<noscript><style>figure { display: none; }</style></noscript>
+<script type="module" src="js/theorie.js"></script>
+</head>
+<body>
+<header class="kopf">
+<p><a class="zurueck" href="./">Zurück zu Krakelo</a></p>
+<h1>Theorie-Handbuch</h1>
+<p class="vor">Was Krakelo rechnet, wenn du zeichnest, tuschst und gießt. Jeder Abschnitt beginnt in Alltagssprache, danach kommen die Formeln, am Ende steht, was die Regler tun. Die Abbildungen rechnet dein Gerät gerade selbst, mit denselben Programmteilen wie die App.</p>
+<noscript><p class="hinweis">Ohne JavaScript fehlen nur die berechneten Abbildungen. Text, Formeln und Tabelle sind vollständig.</p></noscript>
+</header>
+
+<nav class="inhalt" aria-label="Inhalt">
+<h2>Inhalt</h2>
+<ol>
+<li><a href="#striche">Striche</a></li>
+<li><a href="#aquarell">Aquarell</a></li>
+<li><a href="#mischen">Farben mischen</a></li>
+<li><a href="#acryl">Acryl</a></li>
+<li><a href="#kruemmung">Kleinster Krümmungsradius</a></li>
+<li><a href="#ornamente">Ornamente</a></li>
+<li><a href="#rechnen">Rechnen</a></li>
+<li><a href="#regler">Alle Regler</a></li>
+<li><a href="#literatur">Literatur</a></li>
+</ol>
+</nav>
+
+<main>
+
+<section id="striche">
+<h2>1. Striche</h2>
+<p class="alltag">Eine Hand zittert, und der Bildschirm meldet nur einzelne Punkte. Krakelo macht daraus wenige glatte Kurven, die in jeder Vergrößerung glatt bleiben. Die gemessenen Punkte werden mitgespeichert, deshalb lässt sich die Glättung später ändern oder ganz abschalten.</p>
+
+<figure data-abb="glaetten">
+<div class="bild"><canvas class="breit" role="img" aria-label="Rohpunkte eines zittrigen Strichs und die daraus eingepassten Bézierkurven mit ihren Knoten und Stützpunkten"></canvas></div>
+<div class="stellen">
+<label class="wahl"><span>Vektorstufe</span><select data-r="l"><option value="auto">Auto</option><option value="0">Roh</option><option value="1">Fein</option><option value="2">Klar</option><option value="3">Stark</option><option value="4">Minimal</option><option value="5">Form</option></select></label>
+<label class="wahl"><span>Strich</span><select data-r="art"><option value="schwung">Schwung mit Ecke</option><option value="kringel">Kringel</option><option value="kasten">Kasten</option></select></label>
+<label class="sl"><span>Glätte</span><output></output><input type="range" data-r="g" min="0" max="100" value="35"></label>
+<label class="sl"><span>Zittern der Hand</span><output></output><input type="range" data-r="z" min="0" max="100" value="45"></label>
+</div>
+<p class="stand" role="status"></p>
+<figcaption>Graue Punkte: was gemessen wurde. Blau: die eingepassten Kurven. Quadrate sind Kurvenenden, die orangen Hebel führen zu den inneren Stützpunkten. „Form“ erkennt Kringel und Kasten.</figcaption>
+</figure>
+
+<h3>Vorbereiten und Ecken finden</h3>
+<p>Der Strich wird zuerst in gleichem Abstand abgetastet, alle 1,5 Bildschirmpunkte. Dann sucht das Programm Ecken: Stellen, an denen sich die Richtung innerhalb eines kurzen Fensters stark dreht. Als Ecke zählt eine Stelle nur, wenn fast die ganze Drehung in der Mitte des Fensters passiert. Sonst ist es ein enger Bogen. Ecken bleiben stehen, geglättet wird nur dazwischen.</p>
+
+<h3>Glätten</h3>
+<p>Zwischen zwei Ecken wird jeder Punkt durch einen gewichteten Mittelwert seiner Nachbarn ersetzt. Die Gewichte folgen einer Gaußglocke:</p>
+<div class="formel"><math display="block"><mrow><mi>x</mi><msub><mo>′</mo><mi>i</mi></msub><mo>=</mo><mfrac><mrow><munder><mo>∑</mo><mi>j</mi></munder><msub><mi>g</mi><mi>j</mi></msub><msub><mi>x</mi><mrow><mi>i</mi><mo>+</mo><mi>j</mi></mrow></msub></mrow><mrow><munder><mo>∑</mo><mi>j</mi></munder><msub><mi>g</mi><mi>j</mi></msub></mrow></mfrac><mo>,</mo><mspace width="0.8em"></mspace><msub><mi>g</mi><mi>j</mi></msub><mo>=</mo><mi class="f">exp</mi><mrow><mo>(</mo><mrow><mo>−</mo><mfrac><msup><mi>j</mi><mn>2</mn></msup><mrow><mn>2</mn><msup><mi>σ</mi><mn>2</mn></msup></mrow></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>Die Breite der Glocke hängt von der Glätte <math><mi>g</mi></math> (0 bis 1) und der Stufe <math><mi>n</mi></math> ab, in Bildschirmpunkten:</p>
+<div class="formel"><math display="block"><mrow><mi>σ</mi><mo>=</mo><mo stretchy="false">(</mo><mn>22</mn><msup><mi>g</mi><mn>2</mn></msup><mo>+</mo><mn>3</mn><mi>g</mi><mo stretchy="false">)</mo><mo stretchy="false">(</mo><mn>0,35</mn><mo>+</mo><mn>0,3</mn><mi>n</mi><mo stretchy="false">)</mo></mrow></math></div>
+<p>„Auto“ zählt dabei als Stufe 2. An den Enden wird der Strich punktgespiegelt fortgesetzt, damit er durch das Mitteln nicht kürzer wird.</p>
+
+<h3>Kurven einpassen</h3>
+<p>Eine kubische Bézierkurve hat zwei Endpunkte und zwei innere Stützpunkte:</p>
+<div class="formel"><math display="block"><mrow><mi>B</mi><mo stretchy="false">(</mo><mi>t</mi><mo stretchy="false">)</mo><mo>=</mo><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>t</mi><msup><mo stretchy="false">)</mo><mn>3</mn></msup><msub><mi>P</mi><mn>0</mn></msub><mo>+</mo><mn>3</mn><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>t</mi><msup><mo stretchy="false">)</mo><mn>2</mn></msup><mi>t</mi><msub><mi>P</mi><mn>1</mn></msub><mo>+</mo><mn>3</mn><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>t</mi><mo stretchy="false">)</mo><msup><mi>t</mi><mn>2</mn></msup><msub><mi>P</mi><mn>2</mn></msub><mo>+</mo><msup><mi>t</mi><mn>3</mn></msup><msub><mi>P</mi><mn>3</mn></msub></mrow></math></div>
+<p>Endpunkte und Richtungen an den Enden liegen fest. Gesucht sind nur zwei Zahlen: wie weit die inneren Stützpunkte entlang dieser Richtungen draußen liegen. Sie folgen aus der kleinsten Summe der Fehlerquadrate, das ist ein Gleichungssystem mit zwei Unbekannten. Danach wird die Zuordnung der Punkte zu den Werten <math><mi>t</mi></math> mit einem Newton-Schritt verbessert, höchstens fünf Runden lang. Dieses Verfahren stammt von Philip Schneider.</p>
+<p>Ob eine Kurve gut genug ist, entscheidet nicht der mittlere, sondern der größte Abstand:</p>
+<div class="formel"><math display="block"><mrow><mi>E</mi><mo>=</mo><msub><mi class="f">max</mi><mi>i</mi></msub><mo stretchy="false">|</mo><mi>B</mi><mo stretchy="false">(</mo><msub><mi>t</mi><mi>i</mi></msub><mo stretchy="false">)</mo><mo>−</mo><msub><mi>p</mi><mi>i</mi></msub><mo stretchy="false">|</mo><mo>≤</mo><mn>0,7</mn><mi>T</mi></mrow></math></div>
+<p>Der Faktor 0,7 gleicht aus, dass jede Kurve ihre Toleranz <math><mi>T</mi></math> voll ausreizt. Reicht eine Kurve nicht, beginnt an der Stelle eine neue. Beide haben dort dieselbe Richtung, die Naht ist also glatt.</p>
+
+<h3>Die Stufen</h3>
+<p>Die Stufen unterscheiden sich in der Toleranz: Fein 0,45, Klar 1,3, Stark 3,2 und Minimal 8 Bildschirmpunkte, jeweils mal <span class="nw"><math><mrow><mn>0,6</mn><mo>+</mo><mn>1,4</mn><mi>g</mi></mrow></math>.</span> Bei kleinen Strichen ist <math><mi>T</mi></math> zusätzlich auf 9 % der Strichgröße begrenzt, damit kleine Schrift lesbar bleibt. „Roh“ passt gar keine Kurven ein. Steht die Glätte dabei auf 0, bleibt der Strich genau so, wie er gemessen wurde.</p>
+<p>„Auto“ schätzt die Toleranz aus dem Strich selbst. Das Zittern <math><mi>J</mi></math> ist die mittlere Abweichung jedes Punkts von der Stelle, an der man ihn nach seinen vier Nachbarn erwarten würde:</p>
+<div class="formel"><math display="block"><mrow><mtext>Erwartung</mtext><mo>=</mo><mfrac><mrow><mn>4</mn><mo stretchy="false">(</mo><msub><mi>p</mi><mrow><mi>i</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><msub><mi>p</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo>−</mo><msub><mi>p</mi><mrow><mi>i</mi><mo>−</mo><mn>2</mn></mrow></msub><mo>−</mo><msub><mi>p</mi><mrow><mi>i</mi><mo>+</mo><mn>2</mn></mrow></msub></mrow><mn>6</mn></mfrac></mrow></math></div>
+<p>Ein gleichmäßiger Bogen erfüllt diese Formel fast genau. Ein schneller Schwung gilt deshalb nicht als Zittern. Aus <math><mi>J</mi></math> und der Strichgröße <math><mi>D</mi></math> (Diagonale) wird, vor dem Faktor für die Glätte:</p>
+<div class="formel"><math display="block"><mrow><mi>T</mi><mo>=</mo><mo stretchy="false">[</mo><mn>0,5</mn><mo>+</mo><mn>1,1</mn><mi>J</mi><msubsup><mo stretchy="false">]</mo><mn>0,5</mn><mn>4</mn></msubsup><mo>·</mo><mo stretchy="false">[</mo><mfrac><mi>D</mi><mn>90</mn></mfrac><msubsup><mo stretchy="false">]</mo><mn>0,45</mn><mn>1,6</mn></msubsup></mrow></math></div>
+<p>Die Zahlen an der Klammer sind untere und obere Grenze. Viel Zittern macht nachsichtiger, kleine Schrift strenger.</p>
+<p>„Form“ prüft der Reihe nach Linie, Ellipse und Kreis, Viereck und Rechteck, Vieleck und offenen Linienzug. Passt nichts davon, wird mit der Toleranz von „Minimal“ eingepasst.</p>
+
+<h3>Warum Gezeichnetes stehen bleibt</h3>
+<p>Üblich ist, den ganzen Strich einzupassen und bei zu großem Fehler zu halbieren. Dann springt beim Weiterzeichnen aber auch der Anfang. Krakelo arbeitet von vorn nach hinten: Jede Kurve wächst, bis die Toleranz erreicht ist, und steht dann fest. Auch „Auto“ schaut nur höchstens 100 Abtastpunkte voraus.</p>
+
+<figure data-abb="wachsen">
+<div class="bild"><canvas class="breit" role="img" aria-label="Ein Strich beim Zeichnen: Die vorderen Kurven stehen fest, nur die letzten ändern sich noch"></canvas></div>
+<div class="stellen"><label class="sl"><span>Gezeichnet</span><output></output><input type="range" data-r="bis" min="10" max="100" value="62" data-f=" %"></label></div>
+<p class="stand" role="status"></p>
+<figcaption>Blau: Kurven, die auch im fertigen Strich genau so vorkommen. Orange: Kurven, die sich beim Weiterzeichnen noch ändern.</figcaption>
+</figure>
+
+<h3>Vom Strich zur Fläche</h3>
+<p>Die Kurve ist nur die Mittellinie. Der Stift legt daneben zwei Ränder, deren Abstand vom Druck abhängt. Beim Füller ist die Breite zum Beispiel <math><mrow><mn>0,28</mn><mo>+</mo><mn>1,15</mn><mi>p</mi></mrow></math> mal Dicke, beim Kalligrafiestift zählt außerdem die Richtung. Meldet das Gerät keinen Druck, etwa bei Finger und Maus, wird er aus der Geschwindigkeit geschätzt: schnell ist dünn. Gezeichnet wird das Band in jeder Vergrößerung neu aus den Kurven.</p>
+
+<div class="tun">
+<h3>Was die Regler tun</h3>
+<dl>
+<dt>Vektorstufe</dt><dd>Wie weit die Kurve von den Punkten abweichen darf, also wie viele Kurven übrig bleiben.</dd>
+<dt>Glätte</dt><dd>Breite der Gaußglocke. Zugleich steigt die Toleranz, und Ecken müssen spitzer sein, um als Ecke zu gelten: von 54° Richtungsänderung bei 0 bis 97° bei 100.</dd>
+<dt>Halten für Form</dt><dd>Wer am Strichende gut eine halbe Sekunde stillhält, bekommt die erkannte Form.</dd>
+</dl>
+</div>
+</section>
+
+<section id="aquarell">
+<h2>2. Aquarell</h2>
+<p class="alltag">Ein nasser Strich ist ein dünner Wasserfilm, in dem Pigment schwebt. Das Wasser läuft auseinander, sickert ins Papier und trocknet am Rand am schnellsten. Krakelo rechnet das in kleinen Zeitschritten nach. Gleiche Striche ergeben immer dasselbe Bild, denn es ist kein Zufall im Spiel.</p>
+
+<figure data-abb="tropfen">
+<div class="bild"><canvas class="hoch" role="img" aria-label="Ein trocknender Farbtropfen von oben und darunter sein Querschnitt mit Wasser und Pigment"></canvas></div>
+<div class="stellen">
+<label class="sl"><span>Zeit</span><output></output><input type="range" data-r="t" min="0" max="100" value="100" data-f=" %"></label>
+<label class="sl"><span>Wasser</span><output></output><input type="range" data-r="w" min="0" max="100" value="60" data-f=" %"></label>
+<label class="wahl"><span>Farbstoff</span><select data-r="c"><option value="#0c3a5c">Preußischblau (fein, haftet)</option><option value="#2746b8">Ultramarin (körnig)</option><option value="#e6401f">Zinnober (deckend)</option></select></label>
+</div>
+<p class="stand" role="status"></p>
+<figcaption>Ein runder Tropfen, oben von oben gesehen, unten im Schnitt entlang der gestrichelten Linie. Am Ende liegt am Rand ein schmaler Saum. Innen daneben fehlt das Pigment, das nach außen gewandert ist. Gerechnet mit dem Kern der App auf einem Gitter von 120 × 80 Zellen.</figcaption>
+</figure>
+
+<h3>Was in jeder Zelle steht</h3>
+<p>Das Blatt ist unter dem Strich in Zellen geteilt, bei mittlerer Strichdicke sind das 22 Zellen quer zum Strich. Jede Zelle kennt vier Größen: Wasser auf der Oberfläche <span class="nw"><math><mi>w</mi></math>,</span> Wasser in den Fasern <span class="nw"><math><mi>s</mi></math>,</span> schwebendes Pigment <math><mi>q</mi></math> und abgelagertes Pigment <span class="nw"><math><mi>d</mi></math>.</span> Die letzten beiden gibt es für jeden Farbstoff einzeln. Dazu kommen zwei feste Eigenschaften des Papiers: seine Höhe <math><mi>h</mi></math> und seine Saugfähigkeit <span class="nw"><math><mi>c</mi></math>.</span></p>
+
+<h3>Strömung</h3>
+<p>Wasser fließt von einer Zelle zur Nachbarzelle, wenn seine Oberfläche dort tiefer liegt. Das Gefälle zwischen den Zellen <math><mi>i</mi></math> und <math><mi>j</mi></math> ist</p>
+<div class="formel"><math display="block"><mrow><mi>Δ</mi><mo>=</mo><msub><mi>w</mi><mi>i</mi></msub><mo>−</mo><msub><mi>w</mi><mi>j</mi></msub><mo>+</mo><mn>0,07</mn><mo stretchy="false">(</mo><msub><mi>h</mi><mi>i</mi></msub><mo>−</mo><msub><mi>h</mi><mi>j</mi></msub><mo stretchy="false">)</mo><mo>+</mo><mi>N</mi></mrow></math></div>
+<p><math><mi>N</mi></math> ist die Neigung des Blatts, sie wirkt nur nach unten. Pro Zeitschritt fließt:</p>
+<div class="formel"><math display="block"><mrow><mi>f</mi><mo>=</mo><mi class="f">min</mi><mrow><mo>(</mo><mrow><mn>0,21</mn><mi>Δ</mi><mo>·</mo><mi class="f">min</mi><mrow><mo>(</mo><mrow><mn>1</mn><mo>,</mo><mfrac><mi>w</mi><mn>0,2</mn></mfrac></mrow><mo>)</mo></mrow><mo>,</mo><mspace width="0.8em"></mspace><mn>0,2</mn><mo stretchy="false">(</mo><mi>w</mi><mo>−</mo><mi>H</mi><mo stretchy="false">)</mo></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>Der innere Bruch steht für die Zähigkeit: Dünne Filme strömen kaum. <math><mi>H</mi></math> ist der Haftrand. Auf trockenes Papier tritt Wasser erst über, wenn es höher als 0,3 steht. Deshalb hat ein nasser Strich einen klaren Rand, und nass in nass läuft er aus. Trägheit und Wirbel kennt dieses Modell nicht, das ist eine Vereinfachung gegenüber echten Strömungsgleichungen.</p>
+
+<h3>Kapillarwirkung</h3>
+<p>Ein Teil des Wassers sickert ein und kriecht in den Fasern weiter, auch über den Rand des Strichs hinaus. Der Fluss folgt dem Gefälle der Feuchte und ist dort größer, wo beide Zellen gut saugen:</p>
+<div class="formel"><math display="block"><mrow><msub><mi>f</mi><mi>s</mi></msub><mo>=</mo><mn>0,42</mn><mo stretchy="false">(</mo><msub><mi>s</mi><mi>i</mi></msub><mo>−</mo><msub><mi>s</mi><mi>j</mi></msub><mo stretchy="false">)</mo><mo stretchy="false">(</mo><mn>0,12</mn><mo>+</mo><mn>13,6</mn><msub><mi>c</mi><mi>i</mi></msub><msub><mi>c</mi><mi>j</mi></msub><mo stretchy="false">)</mo></mrow></math></div>
+<p>Fasern geben erst ab 30 % ihrer Aufnahmefähigkeit weiter. Deshalb bleibt die feuchte Front irgendwann stehen. Weil die Saugfähigkeit längs und quer unregelmäßig ist, wird der Rand fransig.</p>
+
+<h3>Diffusion</h3>
+<p>Pigment reist mit dem Wasser. Zusätzlich gleicht es Unterschiede von selbst aus, solange beide Zellen nass sind:</p>
+<div class="formel"><math display="block"><mrow><mi>Δ</mi><mi>q</mi><mo>=</mo><mn>0,075</mn><mo stretchy="false">(</mo><mn>0,5</mn><mo>+</mo><mi>F</mi><mo stretchy="false">)</mo><mo stretchy="false">(</mo><msub><mi>q</mi><mi>i</mi></msub><mo>−</mo><msub><mi>q</mi><mi>j</mi></msub><mo stretchy="false">)</mo><mo>·</mo><mi class="f">min</mi><mo stretchy="false">(</mo><mn>1</mn><mo>,</mo><mn>8</mn><mi>w</mi><mo stretchy="false">)</mo></mrow></math></div>
+<p><math><mi>F</mi></math> ist die Feinheit des Farbstoffs, <math><mi>w</mi></math> hier das kleinere der beiden Wassermaße. Feine Pigmente wie Preußischblau wandern weiter als grobe wie Zinnober.</p>
+
+<h3>Verdunstung und dunkler Saum</h3>
+<p>Je Schritt verdunstet ein wenig Wasser. Grenzt eine Zelle an trockenes Papier, geht es schneller. Mit <math><mi>n</mi></math> trockenen Nachbarn (0 bis 4) sind es</p>
+<div class="formel"><math display="block"><mrow><mi>v</mi><mo>=</mo><mn>0,0042</mn><mo stretchy="false">(</mo><mn>1</mn><mo>+</mo><mn>9</mn><mi>n</mi><mo stretchy="false">)</mo></mrow></math></div>
+<p>Am Rand fehlt also ständig Wasser, und aus der Mitte strömt welches nach. Es bringt Pigment mit, das am Rand liegen bleibt. So entsteht der dunkle Saum, wie bei einem eingetrockneten Kaffeefleck.</p>
+
+<h3>Ablagern, Anlösen, Körnung</h3>
+<p>In jedem Schritt setzt sich ein Teil des Pigments ab:</p>
+<div class="formel"><math display="block"><mrow><mi>q</mi><mo>→</mo><mi>d</mi><mo>:</mo><mspace width="0.8em"></mspace><mn>0,0035</mn><mo>+</mo><mn>0,005</mn><mi>A</mi><mo>+</mo><mn>0,011</mn><mi>K</mi><mo>·</mo><mi class="f">max</mi><mo stretchy="false">(</mo><mn>0</mn><mo>,</mo><mn>0,1</mn><mo>+</mo><mn>1,5</mn><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mn>2</mn><mi>h</mi><mo stretchy="false">)</mo><mo stretchy="false">)</mo></mrow></math></div>
+<p><math><mi>A</mi></math> ist die Haftung und <math><mi>K</mi></math> die Körnung des Farbstoffs. Grobes Pigment sinkt vor allem in die Täler des Papiers (<math><mi>h</mi></math> klein). So wird bei Ultramarin das Papierkorn sichtbar. Ist der Film fast verschwunden, geht das Ablagern fünfmal so schnell. Umgekehrt löst stehendes Wasser Pigment wieder an, je Schritt höchstens <math><mrow><mn>0,03</mn><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>A</mi><mo stretchy="false">)</mo></mrow></math> der liegenden Menge. Stark haftende Farbstoffe wie Karmin lassen sich deshalb kaum noch abheben.</p>
+
+<figure data-abb="waschen">
+<div class="bild"><canvas class="hoch papier" role="img" aria-label="Vier Aquarellstriche: fein und nass, körnig und nass, fast trocken, geneigt"></canvas></div>
+<figcaption>Vier Striche, gerechnet wie in der App. Preußischblau verläuft glatt, Ultramarin körnt. Mit wenig Wasser streift der Pinsel nur die Kuppen des Papiers. Bei geneigtem Blatt sammelt sich die Farbe unten.</figcaption>
+</figure>
+
+<h3>Vom Gitter zum Bild</h3>
+<p>Ein Schritt dauert auf dem Bildschirm 36 Millisekunden. Nach spätestens 420 Schritten, also rund 15 Sekunden, gilt der Strich als trocken. Gespeichert wird nicht das Bild, sondern der Strich, es wird beim Öffnen neu gerechnet. Das Gitter ist gröber als der Bildschirm. Zwischen den Zellen wird deshalb weich gelesen, der Rand nachgeschärft und feines Papierkorn ergänzt. Dieses feine Korn ist Zeichnung und keine Strömungsrechnung.</p>
+
+<div class="tun">
+<h3>Was die Regler tun</h3>
+<dl>
+<dt>Wasser</dt><dd>Mehr Wasser und zugleich weniger Pigment: Der Film beginnt mit der Höhe <span class="nw"><math><mrow><mn>0,16</mn><mo>+</mo><mn>0,95</mn><mi>W</mi></mrow></math>,</span> die Pigmentmenge ist <span class="nw"><math><mrow><mn>1,12</mn><mo>−</mo><mn>0,86</mn><mi>W</mi></mrow></math>.</span> Ein nasser Pinsel reicht außerdem weiter, bevor er aufreißt.</dd>
+<dt>Neigung</dt><dd>Das Gefälle <span class="nw"><math><mi>N</mi></math>,</span> von 0 bis 0,13 je Zelle.</dd>
+<dt>Nass in nass</dt><dd>Ein neuer Strich kommt in dieselbe Rechnung wie noch feuchte Striche darunter. Sonst liegt er als eigene Schicht darüber.</dd>
+</dl>
+</div>
+</section>
+
+<section id="mischen">
+<h2>3. Farben mischen</h2>
+<p class="alltag">Bildschirme mischen Licht, Maler mischen Stoffe, die Licht schlucken. Deshalb wird aus Blau und Gelb auf der Palette Grün und am Bildschirm Grau. Krakelo rechnet für jeden Farbstoff aus, wie viel Licht er schluckt und wie viel er zurückwirft, und mischt diese Größen.</p>
+
+<figure data-abb="mischen">
+<div class="bild"><canvas class="hoch" role="img" aria-label="Zwei Farbverläufe zwischen denselben Farben, einmal als Pigment und einmal als RGB-Mittelwert, dazu Balken für den Rot-, Grün- und Blauanteil"></canvas></div>
+<div class="stellen">
+<label class="wahl"><span>Farbe A</span><select data-r="a"></select></label>
+<label class="wahl"><span>Farbe B</span><select data-r="b"></select></label>
+</div>
+<p class="stand" role="status"></p>
+<figcaption>Oben: Mischung über Absorption und Streuung, wie auf dem Mischteller. Darunter: Mittelwert der RGB-Zahlen. Die Balken zeigen, wie viel rotes, grünes und blaues Licht A, B und die Mischung 1 : 1 zurückwerfen.</figcaption>
+</figure>
+
+<h3>Kubelka und Munk</h3>
+<p>Paul Kubelka und Franz Munk beschrieben 1931 eine Farbschicht mit zwei Zahlen: Absorption <math><mi>K</mi></math> und Streuung <span class="nw"><math><mi>S</mi></math>.</span> Licht läuft darin nur nach unten und nach oben. Auf jedem kleinen Stück Weg wird ein Anteil <math><mi>K</mi></math> verschluckt und ein Anteil <math><mi>S</mi></math> in die Gegenrichtung geworfen. Enthalten <math><mi>K</mi></math> und <math><mi>S</mi></math> schon die Schichtdicke, folgt mit</p>
+<div class="formel"><math display="block"><mrow><mi>a</mi><mo>=</mo><mn>1</mn><mo>+</mo><mfrac><mi>K</mi><mi>S</mi></mfrac><mo>,</mo><mspace width="0.8em"></mspace><mi>b</mi><mo>=</mo><msqrt><mrow><msup><mi>a</mi><mn>2</mn></msup><mo>−</mo><mn>1</mn></mrow></msqrt></mrow></math></div>
+<p>für das zurückgeworfene Licht <math><mi>R</mi></math> und das durchgelassene Licht <math><mi>T</mi></math> der Schicht:</p>
+<div class="formel"><math display="block"><mrow><mi>R</mi><mo>=</mo><mfrac><mrow><mi class="f">sinh</mi><mo stretchy="false">(</mo><mi>b</mi><mi>S</mi><mo stretchy="false">)</mo></mrow><mrow><mi>a</mi><mrow><mspace width="0.17em"></mspace><mi class="f">sinh</mi></mrow><mo stretchy="false">(</mo><mi>b</mi><mi>S</mi><mo stretchy="false">)</mo><mo>+</mo><mi>b</mi><mrow><mspace width="0.17em"></mspace><mi class="f">cosh</mi></mrow><mo stretchy="false">(</mo><mi>b</mi><mi>S</mi><mo stretchy="false">)</mo></mrow></mfrac></mrow></math></div>
+<div class="formel"><math display="block"><mrow><mi>T</mi><mo>=</mo><mfrac><mi>b</mi><mrow><mi>a</mi><mrow><mspace width="0.17em"></mspace><mi class="f">sinh</mi></mrow><mo stretchy="false">(</mo><mi>b</mi><mi>S</mi><mo stretchy="false">)</mo><mo>+</mo><mi>b</mi><mrow><mspace width="0.17em"></mspace><mi class="f">cosh</mi></mrow><mo stretchy="false">(</mo><mi>b</mi><mi>S</mi><mo stretchy="false">)</mo></mrow></mfrac></mrow></math></div>
+<p>Unter der Farbe liegt weißes Papier. Das Licht läuft zwischen Papier und Schicht hin und her, die Summe aller Durchgänge ergibt</p>
+<div class="formel"><math display="block"><mrow><msub><mi>R</mi><mtext>Weiß</mtext></msub><mo>=</mo><mi>R</mi><mo>+</mo><mfrac><msup><mi>T</mi><mn>2</mn></msup><mrow><mn>1</mn><mo>−</mo><mi>R</mi></mrow></mfrac></mrow></math></div>
+<p>So zeigt dieselbe Farbe dünn aufgetragen das Papier und dick aufgetragen sich selbst.</p>
+
+<h3>Mischen heißt addieren</h3>
+<p>Liegen Mengen <math><msub><mi>m</mi><mi>i</mi></msub></math> mehrerer Farbstoffe in einer Schicht, addieren sich ihre Wirkungen:</p>
+<div class="formel"><math display="block"><mrow><mi>K</mi><mo>=</mo><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>m</mi><mi>i</mi></msub><msub><mi>K</mi><mi>i</mi></msub><mo>,</mo><mspace width="0.8em"></mspace><mi>S</mi><mo>=</mo><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>m</mi><mi>i</mi></msub><msub><mi>S</mi><mi>i</mi></msub></mrow></math></div>
+<p>Gelb schluckt Blau und lässt Rot und Grün übrig. Blau schluckt vor allem Rot. In der Mischung wirkt beides gleichzeitig. Übrig bleibt, was keiner von beiden stark schluckt: Grün. Beim Mitteln der RGB-Zahlen heben sich die Gegensätze dagegen zu einem Grau auf.</p>
+
+<h3>Woher K und S kommen</h3>
+<p>Für jeden Farbton wählt das Programm <math><mi>S</mi></math> nach seiner Deckkraft <math><mi>D</mi></math> und sucht dann für Rot, Grün und Blau das <span class="nw"><math><mi>K</mi></math>,</span> bei dem eine volle Schicht auf Weiß genau diesen Ton hat:</p>
+<div class="formel"><math display="block"><mrow><mi>S</mi><mo>=</mo><mn>0,02</mn><mo>+</mo><mn>2,2</mn><msup><mi>D</mi><mn>2</mn></msup></mrow></math></div>
+<p>Acryl bekommt stattdessen immer <math><mrow><mi>S</mi><mo>=</mo><mn>8</mn></mrow></math> und deckt damit fast vollständig. Die 14 Farbnäpfe haben eigene Werte für Körnung, Haftung, Deckkraft und Feinheit. Ein gemischter Ton erbt sie von den ähnlichsten Näpfen.</p>
+<p>Zwei Vereinfachungen: Echte Farbstoffe haben eine Kurve über alle Wellenlängen, Krakelo rechnet mit drei Kanälen. Und die Werte sind aus dem Farbton geschätzt, nicht an Tuben gemessen.</p>
+
+<h3>Mischteller</h3>
+<p>Der Teller benutzt denselben Rechenkern wie das Aquarellpapier, nur mit den Eigenschaften von Porzellan: Er saugt nicht, hat kein Relief und hält Farbe nicht fest. In jeder Zelle fließen fünf Größen mit dem Wasser: die Pigmentmenge, <math><mi>K</mi></math> für Rot, Grün und Blau, und <span class="nw"><math><mi>S</mi></math>.</span> Mehr braucht es nicht, gleich wie viele Farben im Spiel sind. Der Pinsel gibt ab und nimmt zugleich auf. Darum ändert sich seine Farbe unterwegs.</p>
+
+<div class="tun">
+<h3>Was die Regler tun</h3>
+<dl>
+<dt>Wasser</dt><dd>Ein nasser Pinsel trägt weniger Pigment auf den Teller, bis zu 72 % weniger.</dd>
+<dt>Deckkraft</dt><dd>Beim Aquarell die Pigmentmenge selbst, also ein dünnerer Auftrag. Bei den übrigen Stiften wird nur das fertige Bild durchsichtiger.</dd>
+</dl>
+</div>
+</section>
+
+<section id="acryl">
+<h2>4. Acryl</h2>
+<p class="alltag">Gegossenes Acryl ist zäh und mischt sich kaum. Neue Farbe schiebt die alte beiseite, ein Stäbchen zieht sie zu Fäden. Krakelo merkt sich dafür kein Bild, sondern nur die Liste der Handgriffe. Für jeden Bildpunkt fragt es dann: Wo war diese Farbe vor dem letzten Handgriff, und wo davor?</p>
+
+<figure data-abb="handgriff">
+<div class="bild"><canvas class="hoch papier" role="img" aria-label="Fünf konzentrische Farbringe, verformt durch den gewählten Handgriff"></canvas></div>
+<div class="stellen">
+<label class="wahl"><span>Handgriff</span><select data-r="art"><option value="0">Gießen</option><option value="1">Ziehen</option><option value="2">Rühren</option><option value="3">Kippen</option><option value="4">Auskratzen</option></select></label>
+<label class="sl"><span>Stärke</span><output></output><input type="range" data-r="s" min="0" max="100" value="65" data-f=" %"></label>
+</div>
+<p class="stand" role="status"></p>
+<figcaption>Ausgangsbild sind fünf Kleckse, nacheinander in dieselbe Mitte gegossen. Jeder hat die vorigen zu Ringen auseinandergedrückt. Darauf wirkt der gewählte Handgriff.</figcaption>
+</figure>
+
+<h3>Gießen</h3>
+<p>Ein Klecks mit Radius <math><mi>r</mi></math> landet in der Mitte <span class="nw"><math><mi>C</mi></math>.</span> Was im Abstand <math><mi>d</mi></math> lag, muss nach außen, und zwar so weit, dass seine Fläche erhalten bleibt. Der Kreis mit Radius <math><mi>d</mi></math> enthält vorher die Fläche <span class="nw"><math><mrow><mi>π</mi><msup><mi>d</mi><mn>2</mn></msup></mrow></math>.</span> Danach enthält er zusätzlich den Klecks:</p>
+<div class="formel"><math display="block"><mrow><mi>π</mi><mi>d</mi><msup><mo>′</mo><mn>2</mn></msup><mo>=</mo><mi>π</mi><msup><mi>d</mi><mn>2</mn></msup><mo>+</mo><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup></mrow></math></div>
+<p>Die Richtung ändert sich nicht. Damit steht die Abbildung fest:</p>
+<div class="formel"><math display="block"><mrow><mi>P</mi><mo>′</mo><mo>=</mo><mi>C</mi><mo>+</mo><mo stretchy="false">(</mo><mi>P</mi><mo>−</mo><mi>C</mi><mo stretchy="false">)</mo><msqrt><mrow><mn>1</mn><mo>+</mo><mfrac><msup><mi>r</mi><mn>2</mn></msup><mrow><mo stretchy="false">|</mo><mi>P</mi><mo>−</mo><mi>C</mi><msup><mo stretchy="false">|</mo><mn>2</mn></msup></mrow></mfrac></mrow></msqrt></mrow></math></div>
+<p>Rückwärts wird aus dem Plus ein Minus. Liegt der gefragte Punkt näher als <math><mi>r</mi></math> an der Mitte, ist die Suche zu Ende: Er gehört zu diesem Klecks. Die Fläche des Kleckses wächst beim Halten gleichmäßig, <math><msup><mi>r</mi><mn>2</mn></msup></math> also linear mit der Zeit.</p>
+
+<h3>Ziehen</h3>
+<p>Ein Stäbchen der Breite <math><mi>R</mi></math> bewegt sich um <math><mrow><mo stretchy="false">(</mo><mi>u</mi><mo>,</mo><mi>v</mi><mo stretchy="false">)</mo></mrow></math> und nimmt Farbe mit. Zähe Farbe kann sich dabei weder stauen noch reißen. Was vorn verdrängt wird, strömt seitlich zurück. Solche Bewegungen lassen sich aus einer Stromfunktion ableiten. Mit <span class="nw"><math><mrow><mo stretchy="false">(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo stretchy="false">)</mo></mrow></math>,</span> gemessen von der Mitte des Stäbchens, ist sie</p>
+<div class="formel"><math display="block"><mrow><mi>ψ</mi><mo>=</mo><mo stretchy="false">(</mo><mi>u</mi><mi>y</mi><mo>−</mo><mi>v</mi><mi>x</mi><mo stretchy="false">)</mo><mrow><mspace width="0.17em"></mspace><mi class="f">exp</mi></mrow><mrow><mo>(</mo><mrow><mo>−</mo><mfrac><mrow><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msup><mi>y</mi><mn>2</mn></msup></mrow><msup><mi>R</mi><mn>2</mn></msup></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>und die Verschiebung ist ihre Ableitung quer zur Richtung:</p>
+<div class="formel"><math display="block"><mrow><mi>Δ</mi><mi>x</mi><mo>=</mo><mfrac><mrow><mo>∂</mo><mi>ψ</mi></mrow><mrow><mo>∂</mo><mi>y</mi></mrow></mfrac><mo>,</mo><mspace width="0.8em"></mspace><mi>Δ</mi><mi>y</mi><mo>=</mo><mo>−</mo><mfrac><mrow><mo>∂</mo><mi>ψ</mi></mrow><mrow><mo>∂</mo><mi>x</mi></mrow></mfrac></mrow></math></div>
+<p>In der Mitte ergibt das genau <span class="nw"><math><mrow><mo stretchy="false">(</mo><mi>u</mi><mo>,</mo><mi>v</mi><mo stretchy="false">)</mo></mrow></math>,</span> daneben zwei gegenläufige Wirbel. Ab dem Abstand <math><mrow><mn>3</mn><mi>R</mi></mrow></math> wird die Wirkung auf null gesetzt. Ein langer Zug besteht aus vielen Schritten von höchstens <span class="nw"><math><mrow><mn>0,4</mn><mi>R</mi></mrow></math>.</span> Das Feld selbst ist quellenfrei. Als einzelner Schritt gerechnet ist es nur näherungsweise flächentreu: Entlang eines Zuges weicht die Fläche örtlich meist um wenige Prozent ab, an einzelnen Stellen um mehr. Der Kamm sind fünf solche Stäbchen im Abstand <span class="nw"><math><mrow><mn>2,6</mn><mi>R</mi></mrow></math>.</span></p>
+
+<h3>Rühren</h3>
+<p>Ein Wirbel dreht jeden Punkt um die Mitte, innen um den vollen Winkel <span class="nw"><math><mi>ω</mi></math>,</span> außen immer weniger:</p>
+<div class="formel"><math display="block"><mrow><mi>φ</mi><mo stretchy="false">(</mo><mi>d</mi><mo stretchy="false">)</mo><mo>=</mo><mi>ω</mi><mrow><mspace width="0.17em"></mspace><mi class="f">exp</mi></mrow><mrow><mo>(</mo><mrow><mo>−</mo><mfrac><msup><mi>d</mi><mn>2</mn></msup><msup><mi>R</mi><mn>2</mn></msup></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>Jeder Kreis um die Mitte dreht sich in sich selbst. Die Fläche bleibt deshalb exakt erhalten.</p>
+
+<h3>Kippen</h3>
+<p>Die Farbe läuft in Richtung <span class="nw"><math><mrow><mo stretchy="false">(</mo><mi>u</mi><mo>,</mo><mi>v</mi><mo stretchy="false">)</mo></mrow></math>.</span> In der Mitte ist sie am schnellsten, am Rand haftet sie. Quer zur Richtung ergibt das dieselbe Parabel wie bei einer zähen Flüssigkeit zwischen zwei Platten:</p>
+<div class="formel"><math display="block"><mrow><mi>Δ</mi><mi>P</mi><mo>=</mo><mo stretchy="false">(</mo><mi>u</mi><mo>,</mo><mi>v</mi><mo stretchy="false">)</mo><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><msup><mi>η</mi><mn>2</mn></msup><mo stretchy="false">)</mo><mo>,</mo><mspace width="0.8em"></mspace><mo>−</mo><mn>1</mn><mo>&lt;</mo><mi>η</mi><mo>&lt;</mo><mn>1</mn></mrow></math></div>
+<p><math><mi>η</mi></math> ist der Querabstand, geteilt durch den Abstand <math><mi>W</mi></math> zum Rand. Auch diese Scherung ist exakt flächentreu.</p>
+
+<h3>Auskratzen</h3>
+<p>Radierst du in einem Guss und arbeitest dann weiter, werden die radierten Stellen zu Löchern. Spätere Handgriffe nehmen sie mit, ein neuer Klecks kann sie zugießen. Als einziger Handgriff entfernt dieser Farbe.</p>
+
+<h3>Rückwärts vom Bildpunkt zum Klecks</h3>
+<p>Ein Bild entsteht, indem jeder Bildpunkt alle Handgriffe rückwärts durchläuft, den letzten zuerst. Die Suche endet in einem Klecks, in einem Loch oder auf leerem Papier. Es wird also nie ein altes Bild verzerrt, und nichts kann verwaschen. Beim Hineinzoomen werden dieselben Formeln an enger liegenden Punkten ausgewertet. An Farbgrenzen nimmt das Programm mehrere Proben je Bildpunkt, damit die Kante nicht treppig wird. Bei eingeschaltetem Krümmungsradius kommt danach noch das Runden aus Abschnitt 5.</p>
+
+<figure data-abb="zoom">
+<div class="bild"><canvas class="drei papier" role="img" aria-label="Derselbe Guss in einfacher, zwölffacher und hundertfünfzigfacher Vergrößerung, überall mit scharfen Kanten"></canvas></div>
+<figcaption>Derselbe Guss bei 1-facher, 12-facher und 150-facher Vergrößerung, hier mit dem Krümmungsradius 0. Der Rahmen zeigt jeweils den nächsten Ausschnitt. Was links ein Farbband ist, löst sich beim Vergrößern in immer feinere Fäden auf.</figcaption>
+</figure>
+
+<h3>Warum Fäden beliebig dünn werden</h3>
+<p>Wird ein Fleck auf die doppelte Länge gezogen, ist er bei gleicher Fläche nur noch halb so breit. Ein einzelner Wirbel wickelt einen Faden auf, seine Länge wächst dabei ungefähr gleichmäßig. Wer dagegen abwechselnd an zwei Stellen rührt, streckt den schon gestreckten Faden erneut und faltet ihn. Dann vervielfacht sich die Länge mit jeder Runde:</p>
+<div class="formel"><math display="block"><mrow><msub><mi>L</mi><mi>n</mi></msub><mo>≈</mo><msub><mi>L</mi><mn>0</mn></msub><msup><mi>λ</mi><mi>n</mi></msup><mo>,</mo><mspace width="0.8em"></mspace><mtext>Breite</mtext><mo>≈</mo><msub><mi>B</mi><mn>0</mn></msub><msup><mi>λ</mi><mrow><mo>−</mo><mi>n</mi></mrow></msup></mrow></math></div>
+<p>Bei <math><mrow><mi>λ</mi><mo>=</mo><mn>3</mn></mrow></math> ist ein Faden von 10 Einheiten Breite nach zehn Runden noch 0,0002 Einheiten breit. Bäcker nutzen dasselbe Strecken und Falten für Blätterteig.</p>
+
+<figure data-abb="falten">
+<div class="bild"><canvas class="hoch" role="img" aria-label="Eine gerade Linie, links in einem Wirbel aufgewickelt, rechts von zwei abwechselnden Wirbeln gestreckt und gefaltet"></canvas></div>
+<div class="stellen"><label class="sl"><span>Handgriffe</span><output></output><input type="range" data-r="n" min="0" max="12" value="8"></label></div>
+<p class="stand" role="status"></p>
+<figcaption>Eine gerade Linie wird gerührt. Links immer an derselben Stelle, rechts abwechselnd an zwei Stellen. Zuerst führt der linke Wirbel, ab etwa acht Handgriffen zieht der Wechsel davon.</figcaption>
+</figure>
+
+<h3>Enge Papierspalte laufen zu</h3>
+<p>Reine Verdrängung lässt zwischen zwei Klecksen immer einen hauchdünnen Rest Papier stehen, denn auch Papier wird nur verschoben. Echte Farbe schließt solche Spalte. Papier bleibt deshalb nur dort frei, wo ein Kreis mit Radius 3 Platz hat, ohne Farbe zu berühren. Alles andere bekommt die nächstgelegene Farbe.</p>
+
+<figure data-abb="spalt">
+<div class="bild"><canvas class="flach papier" role="img" aria-label="Zwei Kleckse, links mit schmalem Papierspalt, rechts zugelaufen. Ein Kreis mit Radius 3 zeigt, wo noch Papier frei bleibt"></canvas></div>
+<figcaption>Zwei Kleckse nebeneinander, vergrößert. Links nur die Verdrängung, rechts nach dem Zulaufen. Der gestrichelte Kreis hat den Radius 3 und liegt an der engsten Stelle, an der er noch Platz hat.</figcaption>
+</figure>
+
+<h3>Wulst und Vermengen</h3>
+<p>Am Rand steht dicke Farbe leicht erhaben. Dafür wird die Deckung ein wenig verwischt und ihr Gefälle als Schräge gelesen. Licht kommt von links oben, höchstens 30 % heller oder dunkler. Das ist eine Zeichnung der Dicke, keine Rechnung mit Höhen.</p>
+<p>„Vermengen“ verwischt die Grenzen zwischen den Farben. Gemischt wird dabei wie in Abschnitt 3 über Absorption und Streuung, aus Blau und Gelb wird an der Grenze also Grün. Die Reichweite wächst erst langsam und dann schnell, bei Regler <math><mi>V</mi></math> (0 bis 1) ist sie <math><mrow><mn>16</mn><msup><mi>V</mi><mn>1,5</mn></msup></mrow></math> Einheiten.</p>
+
+<div class="tun">
+<h3>Was die Regler tun</h3>
+<p>Alle Maße sind Einheiten des Gusses. Eine Einheit ist ein Bildschirmpunkt in der Vergrößerung, in der du den Guss begonnen hast. Menge und Breite gelten am Bildschirm: Wer hineinzoomt, arbeitet feiner.</p>
+<dl>
+<dt>Menge</dt><dd>Wie schnell der Strahl gießt. Mit der Menge <math><mi>M</mi></math> wächst <math><msup><mi>r</mi><mn>2</mn></msup></math> um <math><mrow><mn>7</mn><msup><mi>M</mi><mn>2</mn></msup></mrow></math> je Sekunde. Im Schichtbecher folgt die nächste Farbe, sobald der Klecks fast den Radius <math><mi>M</mi></math> hat.</dd>
+<dt>Breite</dt><dd>Beim Ziehen der Radius <math><mi>R</mi></math> des Stäbchens. Der Wirbel beim Rühren ist 2,5-mal so groß.</dd>
+<dt>Halten beim Rühren</dt><dd>Der Winkel <math><mi>ω</mi></math> wächst um 5 Radiant je Sekunde. Bei 12 beginnt ein neuer Wirbel.</dd>
+<dt>Kamm</dt><dd>Fünf Stäbchen statt einem.</dd>
+<dt>Vermengen</dt><dd>Wie weit benachbarte Farben ineinander übergehen. 0 lässt die Grenzen scharf.</dd>
+<dt>Krümmungsradius</dt><dd>Wie feine Fäden stehen bleiben, siehe nächster Abschnitt.</dd>
+<dt>Zellen aufsteigen lassen</dt><dd>Gießt 60 kleine Kleckse in jeweils anderen Farben des Gusses an zufällige Stellen. Auch hier gibt es nur Verdrängung, keine Rechnung mit Auftrieb.</dd>
+</dl>
+</div>
+</section>
+
+<section id="kruemmung">
+<h2>5. Kleinster Krümmungsradius</h2>
+<p class="alltag">Echte Farbe bildet keine beliebig dünnen Fäden. Ihre Oberfläche zieht sich zusammen, rundet Spitzen ab und lässt feinste Fäden verschwinden. Der Regler „Krümmungsradius“ legt fest, ab welcher Größe das geschieht.</p>
+
+<figure data-abb="rund">
+<div class="bild"><canvas class="hoch papier" role="img" aria-label="Kreise auf Papier, Fäden in einer Farbe und Fäden zwischen zwei Farben, nach dem Runden, mit gestrichelten Umrissen von vorher"></canvas></div>
+<div class="stellen"><label class="sl"><span>Krümmungsradius r</span><output></output><input type="range" data-r="r" min="0" max="1.2" step="0.05" value="0.8"></label></div>
+<p class="stand" role="status"></p>
+<figcaption>Gestrichelt: vorher. Farbig: nachher. Oben Kreise mit den Radien 0,4 bis 2. Unten rote Fäden mit den Breiten 0,6 bis 2,6, links in Gelb, rechts zwischen Gelb und Blau. Gerechnet mit dem Acryl-Teil der App.</figcaption>
+</figure>
+
+<h3>Krümmung und Druck</h3>
+<p>Wie stark eine Linie gebogen ist, sagt der Kreis, der sich an der Stelle am besten anschmiegt. Hat er den Radius <span class="nw"><math><mi>r</mi></math>,</span> ist die Krümmung</p>
+<div class="formel"><math display="block"><mrow><mi>κ</mi><mo>=</mo><mfrac><mn>1</mn><mi>r</mi></mfrac></mrow></math></div>
+<p>„Kleinster Krümmungsradius“ und „größte Krümmung“ sagen also dasselbe: <math><mrow><mi>r</mi><mo>=</mo><mn>0,5</mn></mrow></math> bedeutet <span class="nw"><math><mrow><mi>κ</mi><mo>=</mo><mn>2</mn></mrow></math>.</span> An einer gekrümmten Oberfläche mit der Spannung <math><mi>γ</mi></math> herrscht nach Young und Laplace ein Druckunterschied. In der Ebene ist er</p>
+<div class="formel"><math display="block"><mrow><mi>Δ</mi><mi>p</mi><mo>=</mo><mfrac><mi>γ</mi><mi>r</mi></mfrac></mrow></math></div>
+<p>Je enger der Bogen, desto stärker drückt es ihn flach. Die einfachste Bewegung, die das nachbildet, verschiebt jede Stelle der Grenze nach innen, und zwar umso schneller, je stärker sie gekrümmt ist:</p>
+<div class="formel"><math display="block"><mrow><mi>v</mi><mo>=</mo><mo>−</mo><mi>κ</mi></mrow></math></div>
+<p>Diese Bewegung nach mittlerer Krümmung verkürzt Grenzen auf dem schnellsten Weg. Gerade Kanten bleiben stehen, Spitzen werden rund, kleine Inseln schrumpfen und verschwinden.</p>
+
+<h3>Verwischen und abstimmen</h3>
+<p>Man muss dazu keine Grenzen verfolgen. Barry Merriman, James Bence und Stanley Osher zeigten 1992, dass Verwischen und ein Schwellwert genügen. Krakelo macht davon einen einzigen Schritt:</p>
+<ol>
+<li>Für jede Farbe, und für Papier als eigene „Farbe“, steht an jedem Ort eine 1, wo sie liegt, sonst eine 0.</li>
+<li>Jede dieser Karten wird mit einer Gaußglocke der Breite <math><mrow><mi>σ</mi><mo>=</mo><mi>r</mi><mo>/</mo><mn>1,51</mn></mrow></math> verwischt. Aus der Karte wird so ein Anteil zwischen 0 und 1.</li>
+<li>An jedem Ort gewinnt die Farbe mit dem größten Anteil.</li>
+</ol>
+
+<h3>Knappe Mehrheiten brauchen Rückhalt</h3>
+<p>Ein Faden an der Grenze des Erlaubten hätte mal knapp mehr und mal knapp weniger als die Hälfte. Er zerfiele in Striche. Deshalb kommt eine Regel hinzu, die nicht aus dem Verfahren von 1992 stammt: Klar ist eine Mehrheit erst ab einem Anteil von 0,68. Eine knappere gilt nur, wenn sie mit einer klaren Mehrheit derselben Farbe zusammenhängt und höchstens etwa <math><mrow><mn>5</mn><mi>σ</mi></mrow></math> von ihr entfernt ist. Der nötige Anteil steigt mit dem Abstand. Dünne Ausläufer kräftiger Flächen laufen darum spitz aus. Fäden ohne solchen Rückhalt verschwinden ganz.</p>
+
+<h3>Was daraus folgt</h3>
+<p>In der Mitte eines einzelnen Kreises mit Radius <math><mi>ρ</mi></math> ist der Anteil nach dem Verwischen</p>
+<div class="formel"><math display="block"><mrow><mn>1</mn><mo>−</mo><mi class="f">exp</mi><mrow><mo>(</mo><mrow><mo>−</mo><mfrac><msup><mi>ρ</mi><mn>2</mn></msup><mrow><mn>2</mn><msup><mi>σ</mi><mn>2</mn></msup></mrow></mfrac></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>Der Kreis bleibt stehen, wenn das mehr als 0,68 ist, und daher kommt die Zahl 1,51:</p>
+<div class="formel"><math display="block"><mrow><mi>ρ</mi><mo>&gt;</mo><mi>σ</mi><msqrt><mrow><mo>−</mo><mn>2</mn><mrow><mspace width="0.17em"></mspace><mi class="f">ln</mi></mrow><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><mn>0,68</mn><mo stretchy="false">)</mo></mrow></msqrt><mo>=</mo><mn>1,51</mn><mi>σ</mi><mo>=</mo><mi>r</mi></mrow></math></div>
+<p>Für einen geraden Faden der Breite <math><mi>W</mi></math> lautet die Bedingung</p>
+<div class="formel"><math display="block"><mrow><mi class="f">erf</mi><mrow><mo>(</mo><mfrac><mi>W</mi><mrow><mn>2</mn><msqrt><mn>2</mn></msqrt><mi>σ</mi></mrow></mfrac><mo>)</mo></mrow><mo>&gt;</mo><mn>0,68</mn><mo>,</mo><mspace width="0.8em"></mspace><mi>W</mi><mo>&gt;</mo><mn>1,99</mn><mi>σ</mi><mo>≈</mo><mn>1,32</mn><mi>r</mi></mrow></math></div>
+<dl>
+<dt>Gerade Kanten</dt><dd>Sie bleiben, wo sie sind: Auf beiden Seiten liegt gleich viel, der Anteil an der Kante ist genau ½.</dd>
+<dt>Schwach gebogene Kanten</dt><dd>Sie wandern um etwa <math><mrow><mi>κ</mi><msup><mi>σ</mi><mn>2</mn></msup><mo>/</mo><mn>2</mn></mrow></math> nach innen. Ein Kreis mit <math><mrow><mi>ρ</mi><mo>=</mo><mn>5</mn><mi>r</mi></mrow></math> verliert so ungefähr 1 % seines Radius.</dd>
+<dt>Kleine Kreise</dt><dd>Was knapp über der Schwelle liegt, bleibt als kleinerer Punkt übrig: Aus <math><mrow><mi>ρ</mi><mo>=</mo><mn>1,2</mn><mi>r</mi></mrow></math> wird etwa <span class="nw"><math><mi>r</mi></math>,</span> aus <math><mrow><mi>ρ</mi><mo>=</mo><mn>1,02</mn><mi>r</mi></mrow></math> etwa <span class="nw"><math><mrow><mn>0,7</mn><mi>r</mi></mrow></math>.</span> Der Name des Reglers ist also etwas strenger als die Rechnung.</dd>
+<dt>Sehr feine Schlieren</dt><dd>Wo viele Fäden dichter liegen als <span class="nw"><math><mi>r</mi></math>,</span> setzt sich örtlich die Farbe mit der größten Fläche durch. Aus feinem Geflecht werden wenige klare Formen.</dd>
+</dl>
+<p>Die Fläche der einzelnen Farben bleibt bei diesem Schritt nicht erhalten.</p>
+
+<figure data-abb="kr">
+<div class="bild"><canvas class="hoch papier" role="img" aria-label="Ein gekämmter und gerührter Acrylguss, dessen feinste Fäden mit wachsendem Krümmungsradius verschwinden"></canvas></div>
+<div class="stellen"><label class="sl"><span>Krümmungsradius r</span><output></output><input type="range" data-r="r" min="0" max="4" step="0.1" value="0.6"></label></div>
+<p class="stand" role="status"></p>
+<figcaption>Ausschnitt aus einem gekämmten und gerührten Guss, gerechnet mit dem Acryl-Teil der App. Bei 0 sind alle Fäden da, auch solche, die dünner als ein Bildpunkt sind.</figcaption>
+</figure>
+
+<h3>Rechnen auf festem Raster</h3>
+<p>Die Karten aus Schritt 1 liegen auf einem Raster, das am Guss hängt und nicht am Bildschirm. Seine Schrittweite ist höchstens <span class="nw"><math><mi>σ</mi></math>.</span> Zuerst wird in Blöcken von 8 × 8 Zellen gefragt, ob dort nur eine Farbe liegt. Nur Blöcke mit einer Grenze werden weiter geteilt. In einer Grenzzelle zählen 8 Proben, in starker Vergrößerung 16 oder 64.</p>
+<p>Zwischen den Rasterpunkten wird mit kubischen B-Splines gelesen, das sind glatte Stücke aus Polynomen dritten Grades. Ist <math><mi>Δ</mi></math> der Vorsprung der stärksten vor der zweitstärksten Farbe, liegt die Grenze ungefähr im Abstand</p>
+<div class="formel"><math display="block"><mrow><mtext>Abstand</mtext><mo>≈</mo><mfrac><mi>Δ</mi><mrow><mo stretchy="false">|</mo><mo>∇</mo><mi>Δ</mi><mo stretchy="false">|</mo></mrow></mfrac></mrow></math></div>
+<p>Danach richtet sich, wie viel jede der beiden Farben vom Bildpunkt bekommt. Die Kante bleibt so in jeder Vergrößerung scharf und rund. Feinere Einzelheiten als das Raster kommen nicht mehr vor. Deshalb hängt die Rechenzeit in der Vergrößerung auch nicht davon ab, wie fein die Fäden eigentlich wären.</p>
+<p>Solange <math><mi>σ</mi></math> am Bildschirm kleiner als 0,6 Bildpunkte ist, wäre das Runden kaum zu sehen und entfällt. Beim Hineinzoomen setzt es ein.</p>
+<p>Der eine Schritt ist eine Vereinfachung. Echte Farbe zieht sich so lange zusammen, bis sie trocken ist, und ihre Zähigkeit bestimmt das Tempo. Hier steht <math><mi>r</mi></math> stellvertretend für beides.</p>
+
+<div class="tun">
+<h3>Was die Regler tun</h3>
+<dl>
+<dt>Krümmungsradius</dt><dd>Der Radius <math><mi>r</mi></math> in Einheiten des Gusses, von 0 bis 10, voreingestellt ist 0,6. Bei 0 ist das Runden aus, Fäden werden beliebig fein. Größere Werte wirken wie Farbe mit mehr Oberflächenspannung und rechnen sich schneller.</dd>
+</dl>
+</div>
+</section>
+
+<section id="ornamente">
+<h2>6. Ornamente</h2>
+<p class="alltag">Viele Muster entstehen aus einer einfachen Regel, die sich wiederholt: ein Zahnrad, das im Ring läuft, ein Strich, der gespiegelt wird, oder ein Zeichen, das sich durch mehrere ersetzt. Krakelo speichert nur die Regel mit ihren Zahlen, die Linien werden daraus erzeugt.</p>
+
+<h3>Spirograph</h3>
+<p>Ein Rad mit <math><mi>r</mi></math> Zähnen rollt in einem Ring mit <math><mi>R</mi></math> Zähnen, ohne zu rutschen. Der Stift steckt im Abstand <math><mi>d</mi></math> von der Radmitte. Das ergibt eine Hypotrochoide:</p>
+<div class="formel"><math display="block"><mrow><mi>x</mi><mo>=</mo><mo stretchy="false">(</mo><mi>R</mi><mo>−</mo><mi>r</mi><mo stretchy="false">)</mo><mrow><mspace width="0.17em"></mspace><mi class="f">cos</mi><mspace width="0.17em"></mspace></mrow><mi>t</mi><mo>+</mo><mi>d</mi><mrow><mspace width="0.17em"></mspace><mi class="f">cos</mi></mrow><mrow><mo>(</mo><mrow><mfrac><mrow><mi>R</mi><mo>−</mo><mi>r</mi></mrow><mi>r</mi></mfrac><mi>t</mi></mrow><mo>)</mo></mrow></mrow></math></div>
+<div class="formel"><math display="block"><mrow><mi>y</mi><mo>=</mo><mo stretchy="false">(</mo><mi>R</mi><mo>−</mo><mi>r</mi><mo stretchy="false">)</mo><mrow><mspace width="0.17em"></mspace><mi class="f">sin</mi><mspace width="0.17em"></mspace></mrow><mi>t</mi><mo>−</mo><mi>d</mi><mrow><mspace width="0.17em"></mspace><mi class="f">sin</mi></mrow><mrow><mo>(</mo><mrow><mfrac><mrow><mi>R</mi><mo>−</mo><mi>r</mi></mrow><mi>r</mi></mfrac><mi>t</mi></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>Läuft das Rad außen, ist es eine Epitrochoide:</p>
+<div class="formel"><math display="block"><mrow><mi>x</mi><mo>=</mo><mo stretchy="false">(</mo><mi>R</mi><mo>+</mo><mi>r</mi><mo stretchy="false">)</mo><mrow><mspace width="0.17em"></mspace><mi class="f">cos</mi><mspace width="0.17em"></mspace></mrow><mi>t</mi><mo>−</mo><mi>d</mi><mrow><mspace width="0.17em"></mspace><mi class="f">cos</mi></mrow><mrow><mo>(</mo><mrow><mfrac><mrow><mi>R</mi><mo>+</mo><mi>r</mi></mrow><mi>r</mi></mfrac><mi>t</mi></mrow><mo>)</mo></mrow></mrow></math></div>
+<div class="formel"><math display="block"><mrow><mi>y</mi><mo>=</mo><mo stretchy="false">(</mo><mi>R</mi><mo>+</mo><mi>r</mi><mo stretchy="false">)</mo><mrow><mspace width="0.17em"></mspace><mi class="f">sin</mi><mspace width="0.17em"></mspace></mrow><mi>t</mi><mo>−</mo><mi>d</mi><mrow><mspace width="0.17em"></mspace><mi class="f">sin</mi></mrow><mrow><mo>(</mo><mrow><mfrac><mrow><mi>R</mi><mo>+</mo><mi>r</mi></mrow><mi>r</mi></mfrac><mi>t</mi></mrow><mo>)</mo></mrow></mrow></math></div>
+<p>Die Linie schließt sich, wenn Rad und Ring zugleich wieder in Ausgangslage sind. Mit dem größten gemeinsamen Teiler geschieht das nach</p>
+<div class="formel"><math display="block"><mrow><mtext>Umläufe</mtext><mo>=</mo><mfrac><mi>r</mi><mrow><mi class="f">ggT</mi><mo stretchy="false">(</mo><mi>R</mi><mo>,</mo><mi>r</mi><mo stretchy="false">)</mo></mrow></mfrac><mo>,</mo><mspace width="0.8em"></mspace><mtext>Schlaufen</mtext><mo>=</mo><mfrac><mi>R</mi><mrow><mi class="f">ggT</mi><mo stretchy="false">(</mo><mi>R</mi><mo>,</mo><mi>r</mi><mo stretchy="false">)</mo></mrow></mfrac></mrow></math></div>
+<p>96 und 52 haben den Teiler 4. Das Muster braucht also 13 Umläufe und hat 24 Schlaufen. Bei <math><mrow><mi>d</mi><mo>=</mo><mi>r</mi></mrow></math> sitzt der Stift auf dem Radumfang, die Schlaufen werden zu Spitzen.</p>
+
+<figure data-abb="spiro">
+<div class="bild"><canvas class="quadrat" role="img" aria-label="Spirograph mit Ring, Zahnrad, Stift und gezeichneter Linie"></canvas></div>
+<div class="stellen">
+<label class="wahl"><span>Rad läuft</span><select data-r="art"><option value="innen">innen</option><option value="aussen">außen</option></select></label>
+<label class="sl"><span>Ring (Zähne)</span><output></output><input type="range" data-r="R" min="24" max="150" value="96"></label>
+<label class="sl"><span>Rad (Zähne)</span><output></output><input type="range" data-r="q" min="5" max="120" value="52"></label>
+<label class="sl"><span>Stiftloch</span><output></output><input type="range" data-r="d" min="0.05" max="1.6" step="0.01" value="0.72"></label>
+<label class="sl"><span>Gezeichnet</span><output></output><input type="range" data-r="t" min="0" max="100" value="70" data-f=" %"></label>
+</div>
+<p class="stand" role="status"></p>
+<figcaption>Das Stiftloch wird als Anteil am Radradius angegeben, bei 1 liegt es auf dem Umfang. Beim Schieben von „Gezeichnet“ rollt das Rad.</figcaption>
+</figure>
+
+<h3>Symmetrie beim Zeichnen</h3>
+<p>Jeder Strich wird mit einer Liste von Abbildungen vervielfacht. Hintereinander ausgeführt ergeben sie bei Drehung, Spiegel und Kaleidoskop wieder eine Abbildung der Liste. Mathematiker nennen das eine Gruppe.</p>
+
+<figure data-abb="symmetrie">
+<div class="bild"><canvas class="hoch" role="img" aria-label="Ein kleiner Strich, vervielfacht durch Drehung, Kaleidoskop, Spiegel, Kacheln, Sechseck-Kacheln und Fraktal-Spirale"></canvas></div>
+<figcaption>Orange der gezeichnete Strich, blau seine Bilder.</figcaption>
+</figure>
+
+<dl>
+<dt>Drehung</dt><dd><math><mi>n</mi></math> Drehungen um <span class="nw"><math><mrow><mn>360</mn><mo>°</mo><mo>/</mo><mi>n</mi></mrow></math>,</span> die zyklische Gruppe <span class="nw"><math><msub><mi>C</mi><mi>n</mi></msub></math>.</span></dd>
+<dt>Kaleidoskop</dt><dd>Dazu <math><mi>n</mi></math> Spiegelungen, die Diedergruppe <math><msub><mi>D</mi><mi>n</mi></msub></math> mit <math><mrow><mn>2</mn><mi>n</mi></mrow></math> Bildern.</dd>
+<dt>Spiegel</dt><dd>Eine Spiegelung an der senkrechten Achse, <span class="nw"><math><msub><mi>D</mi><mn>1</mn></msub></math>.</span></dd>
+<dt>Kacheln</dt><dd>Verschiebungen auf einem Quadratgitter, <math><mrow><mo stretchy="false">(</mo><mn>2</mn><mi>T</mi><mo>+</mo><mn>1</mn><msup><mo stretchy="false">)</mo><mn>2</mn></msup></mrow></math> Bilder bei Reichweite <span class="nw"><math><mi>T</mi></math>.</span> Das ist ein Ausschnitt aus einem unendlichen Muster.</dd>
+<dt>Sechseck-Kacheln</dt><dd>Verschiebungen auf einem Dreiecksgitter, <math><mrow><mn>3</mn><mi>T</mi><mo stretchy="false">(</mo><mi>T</mi><mo>+</mo><mn>1</mn><mo stretchy="false">)</mo><mo>+</mo><mn>1</mn></mrow></math> Bilder. Die Kacheln selbst werden dabei nicht gedreht.</dd>
+<dt>Fraktal-Spirale</dt><dd>Stufe <math><mi>j</mi></math> ist um <math><msup><mi>f</mi><mi>j</mi></msup></math> verkleinert und um <math><mrow><mi>j</mi><mi>α</mi></mrow></math> gedreht. Die Bilder eines Punkts liegen auf einer logarithmischen Spirale.</dd>
+</dl>
+
+<h3>L-Systeme</h3>
+<p>Der Biologe Aristid Lindenmayer beschrieb Pflanzenwuchs durch Ersetzen von Zeichen. Aus einem Startwort entsteht in jeder Runde ein längeres, indem alle Zeichen gleichzeitig nach festen Regeln ersetzt werden. Am Ende liest eine Schildkröte das Wort: <code>F</code> heißt ein Schritt vor, <code>+</code> und <code>-</code> drehen, <code>[</code> merkt sich die Stelle und <code>]</code> springt dorthin zurück.</p>
+<p>Für die Koch-Kurve lautet die Regel <code>F → F+F--F+F</code> mit 60°. Aus einer Strecke werden vier, jede ein Drittel so lang. Die Länge wächst je Runde um den Faktor 4/3, ohne Grenze.</p>
+
+<figure data-abb="lsys">
+<div class="bild"><canvas class="quadrat" role="img" aria-label="Das gewählte L-System in der eingestellten Tiefe"></canvas></div>
+<div class="stellen">
+<label class="wahl"><span>Muster</span><select data-r="regel"><option value="koch">Koch-Flocke</option><option value="drache">Drachenkurve</option><option value="hilbert">Hilbert-Kurve</option><option value="sierpinski">Sierpinski-Spitze</option><option value="gosper">Gosper-Kurve</option><option value="farn">Farnkraut</option><option value="busch">Strauch</option><option value="levy">Lévy-C-Kurve</option><option value="penta">Pentaflocke</option><option value="kolam">Kolam</option></select></label>
+<label class="sl"><span>Tiefe</span><output></output><input type="range" data-r="tiefe" min="0" max="7" value="3"></label>
+</div>
+<p class="stand" role="status"></p>
+<figcaption>Dieselbe Regel, Runde für Runde angewendet. Bei jedem Muster ist die Tiefe begrenzt, damit die Linienzahl beherrschbar bleibt.</figcaption>
+</figure>
+
+<h3>Fraktale aus Ähnlichkeiten</h3>
+<p>Beim Motiv-Fraktal wird jede Strecke durch dein Motiv ersetzt, passend verschoben, gedreht und verkleinert. Hat das Motiv Teilstücke mit den Verkleinerungen <span class="nw"><math><mrow><msub><mi>s</mi><mn>1</mn></msub><mo>,</mo><msub><mi>s</mi><mn>2</mn></msub><mo>,</mo><mo>…</mo></mrow></math>,</span> bestimmt die Gleichung von Moran die fraktale Dimension <span class="nw"><math><mi>D</mi></math>:</span></p>
+<div class="formel"><math display="block"><mrow><munder><mo>∑</mo><mi>i</mi></munder><msubsup><mi>s</mi><mi>i</mi><mi>D</mi></msubsup><mo>=</mo><mn>1</mn></mrow></math></div>
+<p>Bei Koch sind es vier Stücke mit je ⅓, also <span class="nw"><math><mrow><mi>D</mi><mo>=</mo><mrow><mi class="f">ln</mi><mspace width="0.17em"></mspace></mrow><mn>4</mn><mo>/</mo><mrow><mi class="f">ln</mi><mspace width="0.17em"></mspace></mrow><mn>3</mn><mo>≈</mo><mn>1,26</mn></mrow></math>:</span> mehr als eine Linie, weniger als eine Fläche. Streng gilt das nur im Grenzfall unendlicher Tiefe und wenn sich die Teile nicht überdecken.</p>
+<p>Der Fraktalbaum folgt derselben Idee. Jeder Ast bekommt kürzere Äste, deren Länge und Winkel „Wildwuchs“ zufällig streut. Die Variante legt den Zufall fest, dieselbe Nummer ergibt also denselben Baum.</p>
+
+<h3>Rosette, Guilloche, Sonnenblume, Fries</h3>
+<p>Rosette und Guilloche sind Kreise, deren Radius mit dem Winkel <math><mi>φ</mi></math> schwankt. Die Guilloche, bekannt von Banknoten, überlagert zwei Wellen mit <math><mi>n</mi></math> und <math><mi>m</mi></math> Perioden. Linie für Linie verschieben sich ihre Phasen <math><mi>δ</mi></math> gegenläufig:</p>
+<div class="formel"><math display="block"><mrow><mi>ρ</mi><mo>=</mo><mn>0,68</mn><mo>+</mo><mn>0,6</mn><mi>h</mi><mrow><mspace width="0.17em"></mspace><mi class="f">sin</mi></mrow><mo stretchy="false">(</mo><mi>n</mi><mi>φ</mi><mo>+</mo><mi>δ</mi><mo stretchy="false">)</mo><mo>+</mo><mn>0,4</mn><mi>h</mi><mrow><mspace width="0.17em"></mspace><mi class="f">sin</mi></mrow><mo stretchy="false">(</mo><mi>m</mi><mi>φ</mi><mo>−</mo><mi>δ</mi><mo stretchy="false">)</mo></mrow></math></div>
+<p>Die Sonnenblume setzt Kern <math><mi>i</mi></math> nach dem Modell von Helmut Vogel:</p>
+<div class="formel"><math display="block"><mrow><msub><mi>φ</mi><mi>i</mi></msub><mo>=</mo><mi>i</mi><mi>α</mi><mo>,</mo><mspace width="0.8em"></mspace><msub><mi>ρ</mi><mi>i</mi></msub><mo>=</mo><mn>5</mn><msqrt><mi>i</mi></msqrt></mrow></math></div>
+<p>Die Wurzel sorgt dafür, dass jeder Kern gleich viel Platz hat. Beim goldenen Winkel <math><mrow><mi>α</mi><mo>≈</mo><mn>137,51</mn><mo>°</mo></mrow></math> liegt nie ein Kern genau hinter einem anderen.</p>
+
+<figure data-abb="sonne">
+<div class="bild"><canvas class="quadrat" role="img" aria-label="260 Kerne einer Sonnenblume beim eingestellten Drehwinkel"></canvas></div>
+<div class="stellen"><label class="sl"><span>Drehwinkel</span><output></output><input type="range" data-r="a" min="130" max="145" step="0.01" value="137.51" data-f="°"></label></div>
+<p class="stand" role="status"></p>
+<figcaption>Schon ein Zehntelgrad neben dem goldenen Winkel bildet sich ein anderes Spiralmuster, einige Grad daneben entstehen Speichen.</figcaption>
+</figure>
+
+<p>Der Fries reiht eine Zelle aneinander, gerade oder im Kreis. Beim Kreis wird die Länge zum Winkel und die Höhe zum Radius.</p>
+
+<div class="tun">
+<h3>Was die Regler tun</h3>
+<dl>
+<dt>Lagen und Lagen-Versatz</dt><dd>Mehrere Spirographen übereinander, jeder mit etwas kürzerem Stiftabstand und etwas gedreht.</dd>
+<dt>Verdichtung</dt><dd>Wie weit die Phase über alle Linien der Guilloche läuft. Bei 1 ist es eine volle Periode.</dd>
+<dt>Verkürzung</dt><dd>Längenverhältnis von Ast zu Mutterast.</dd>
+</dl>
+</div>
+</section>
+
+<section id="rechnen">
+<h2>7. Rechnen</h2>
+<p class="alltag">Ein Acrylguss kann aus bis zu 2500 Handgriffen bestehen, und ein Bild hat Millionen Punkte. Alles mit allem zu verrechnen, wäre zu langsam. Krakelo lässt weg, was am Ergebnis nichts ändert.</p>
+
+<h3>Nur was zu sehen ist</h3>
+<p>Gerechnet wird der sichtbare Ausschnitt, in der Auflösung des Bildschirms oder etwas gröber, wenn der Ausschnitt sehr groß ist. Das Bild entsteht in Kacheln von einigen Hundert Bildpunkten Kantenlänge. Wirkt ein neuer Handgriff nur an einer Stelle, bleiben die übrigen Kacheln vom vorigen Bild stehen.</p>
+
+<h3>Unwirksame Handgriffe aussieben</h3>
+<p>Ein Stäbchen wirkt nur bis zum Abstand <span class="nw"><math><mrow><mn>3</mn><mi>R</mi></mrow></math>,</span> ein Wirbel bis <span class="nw"><math><mrow><mn>3,47</mn><mi>R</mi></mrow></math>.</span> Für jede kleine Kachel wird vorab geprüft, welche Handgriffe ihre Punkte überhaupt berühren können. Dazu wandert das Rechteck der Kachel rückwärts durch die Liste und wird bei jedem Handgriff so vergrößert, dass es alle seine Punkte sicher weiter enthält. Liegt es ganz in einem Klecks, ist alles Ältere egal.</p>
+<p>Das Bild bleibt dabei gleich. Weggelassen wird nur, was die Punkte der Kachel nachweislich nicht verschiebt. Im Zweifel bleibt ein Handgriff in der Liste, das kostet nur Zeit.</p>
+
+<figure data-abb="sieb">
+<div class="bild"><canvas class="hoch papier" role="img" aria-label="Ein Acrylguss, darüber ein Raster mit der Zahl der Handgriffe, die in jeder Kachel wirken"></canvas></div>
+<p class="stand" role="status"></p>
+<figcaption>Wie viele Handgriffe je Kachel von 24 Punkten übrig bleiben, gezählt mit dem Sieb der App. Je kräftiger das Blau, desto mehr.</figcaption>
+</figure>
+
+<h3>Mehrere Threads und Grafikeinheit</h3>
+<p>Die Rückverfolgung eines Bildpunkts braucht kein Ergebnis von anderen Bildpunkten. Deshalb können mehrere Prozessorkerne zugleich rechnen, höchstens sechs, und einer bleibt für die Bedienung frei. Nur Zulaufen, Wulst, Runden und Vermengen schauen auf Nachbarn. Dafür rechnet jede Kachel einen Rand mit, der wieder abgeschnitten wird, und die Kacheln passen ohne Naht zusammen. Ist das Runden aus oder nicht zu sehen, darf auch die Grafikeinheit rechnen, wenn sie schneller ist. Während eines Handgriffs siehst du eine Vorschau, danach folgt das genaue Bild.</p>
+
+<h3>Grenzen der Rechengenauigkeit</h3>
+<p>Der Zoom reicht von 10⁻⁵ bis 10¹² Prozent. Eine Kommazahl im Rechner hat etwa 16 gültige Stellen. Bei Koordinaten um 1000 ist damit bei etwa <math><msup><mn>10</mn><mrow><mo>−</mo><mn>13</mn></mrow></msup></math> Einheiten Schluss, ein Bildpunkt ist in der tiefsten Vergrößerung <math><msup><mn>10</mn><mrow><mo>−</mo><mn>10</mn></mrow></msup></math> Einheiten groß. Das reicht, solange die Handgriffe benachbarte Punkte nicht weit auseinanderziehen. Haben sie einen Faden aber um den Faktor <math><mi>Λ</mi></math> gestreckt, wächst auch der Rundungsfehler rückwärts um <span class="nw"><math><mi>Λ</mi></math>.</span> Ganz tief in stark gerührter Farbe kann das Bild deshalb körnig werden:</p>
+<div class="formel"><math display="block"><mrow><mtext>Fehler</mtext><mo>≈</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>13</mn></mrow></msup><mi>Λ</mi></mrow></math></div>
+<p>Ein Krümmungsradius über 0 umgeht das, sobald das Runden zu sehen ist: Dann wird nur auf dem Raster zurückverfolgt und dazwischen glatt gelesen. Die Grafikeinheit rechnet mit nur 7 Stellen. Sobald ihr geschätzter Fehler 0,15 Bildpunkte überschreitet, übernehmen wieder die Prozessorkerne.</p>
+
+<div class="tun">
+<h3>Was das für dich heißt</h3>
+<p>Dafür gibt es keinen Regler. Viele kurze Handgriffe an verschiedenen Stellen kosten wenig. Teuer sind lange Listen, die überall wirken: häufiges Kippen und viele Kleckse, denn beide verschieben die Farbe im ganzen Guss.</p>
+</div>
+</section>
+
+<section id="regler">
+<h2>8. Alle Regler</h2>
+<p>Regler, die für einen physikalischen oder geometrischen Wert stehen. „Gleichmäßig in Prozentschritten“ heißt: Der Regler wächst exponentiell, damit sich kleine und große Werte gleich gut treffen lassen.</p>
+<table class="regler" role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Regler</th><th role="columnheader" scope="col">Was er bedeutet</th><th role="columnheader" scope="col">Bereich</th></tr></thead>
+<tbody role="rowgroup">
+<tr role="row" class="gruppe"><th role="rowheader" scope="rowgroup" colspan="3">Striche</th></tr>
+<tr role="row"><th role="rowheader" scope="row">Dicke</th><td role="cell">Breite des Strichs in Bildschirmpunkten, bei den meisten Stiften mal Druck</td><td role="cell">0,5–160, Aquarell und Airbrush bis 300; gleichmäßig in Prozentschritten</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Vektorstufe</th><td role="cell">Toleranz <math><mi>T</mi></math> der Kurven</td><td role="cell">Auto, Roh, Fein 0,45, Klar 1,3, Stark 3,2, Minimal 8, Form</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Glätte</th><td role="cell">Breite <math><mi>σ</mi></math> der Gaußglocke, Faktor der Toleranz, Winkel für Ecken</td><td role="cell">0–100, voreingestellt 35</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Deckkraft</th><td role="cell">Durchlässigkeit, beim Aquarell die Pigmentmenge</td><td role="cell">5–100 %</td></tr>
+</tbody>
+<tbody role="rowgroup">
+<tr role="row" class="gruppe"><th role="rowheader" scope="rowgroup" colspan="3">Aquarell und Mischteller</th></tr>
+<tr role="row"><th role="rowheader" scope="row">Wasser</th><td role="cell">Höhe des Wasserfilms <math><mrow><mn>0,16</mn><mo>+</mo><mn>0,95</mn><mi>W</mi></mrow></math> und Pigmentmenge <math><mrow><mn>1,12</mn><mo>−</mo><mn>0,86</mn><mi>W</mi></mrow></math></td><td role="cell">0–100 %, voreingestellt 50 %</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Neigung</th><td role="cell">Gefälle <math><mi>N</mi></math> des Blatts nach unten, 0 bis 0,13 je Zelle</td><td role="cell">0–100 %, voreingestellt 0</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Nass in nass</th><td role="cell">Gemeinsame Rechnung mit noch feuchter Farbe</td><td role="cell">an oder aus</td></tr>
+</tbody>
+<tbody role="rowgroup">
+<tr role="row" class="gruppe"><th role="rowheader" scope="rowgroup" colspan="3">Acryl</th></tr>
+<tr role="row"><th role="rowheader" scope="row">Menge</th><td role="cell">Zufluss: <math><msup><mi>r</mi><mn>2</mn></msup></math> wächst um <math><mrow><mn>7</mn><msup><mi>M</mi><mn>2</mn></msup></mrow></math> je Sekunde</td><td role="cell">8–200, voreingestellt 46; gleichmäßig in Prozentschritten</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Breite</th><td role="cell">Radius <math><mi>R</mi></math> des Stäbchens, beim Rühren mal 2,5</td><td role="cell">3–90, voreingestellt 14; gleichmäßig in Prozentschritten</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Kamm</th><td role="cell">Zahl der Stäbchen im Abstand <math><mrow><mn>2,6</mn><mi>R</mi></mrow></math></td><td role="cell">1 oder 5</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Schichtbecher</th><td role="cell">Reihenfolge der Farben im Strahl</td><td role="cell">bis 8 Farben</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Vermengen</th><td role="cell">Reichweite der Diffusion, <math><mrow><mn>16</mn><msup><mi>V</mi><mn>1,5</mn></msup></mrow></math> Einheiten</td><td role="cell">0–100 %, voreingestellt 0</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Krümmungsradius</th><td role="cell">Kleinster Radius <math><mi>r</mi></math> in Einheiten des Gusses, größte Krümmung <math><mrow><mi>κ</mi><mo>=</mo><mn>1</mn><mo>/</mo><mi>r</mi></mrow></math></td><td role="cell">0–10, 0 = beliebig fein, voreingestellt 0,6</td></tr>
+</tbody>
+<tbody role="rowgroup">
+<tr role="row" class="gruppe"><th role="rowheader" scope="rowgroup" colspan="3">Symmetrie beim Zeichnen</th></tr>
+<tr role="row"><th role="rowheader" scope="row">Wiederholungen</th><td role="cell">Ordnung <math><mi>n</mi></math> der Drehung</td><td role="cell">2–48, voreingestellt 8</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Segmente</th><td role="cell">Ordnung <math><mi>n</mi></math> des Kaleidoskops</td><td role="cell">1–24, voreingestellt 8</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Kacheln</th><td role="cell">Reichweite <math><mi>T</mi></math> in jede Richtung</td><td role="cell">1–6, voreingestellt 4</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Kachelgröße</th><td role="cell">Abstand der Kacheln am Bildschirm</td><td role="cell">20–600, anfangs 160</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Arme, Tiefe</th><td role="cell">Drehungen und Stufen der Fraktal-Spirale</td><td role="cell">1–12 und 1–16</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Verkleinerung</th><td role="cell">Faktor <math><mi>f</mi></math> je Stufe</td><td role="cell">0,3–0,97, voreingestellt 0,72</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Drehung je Stufe</th><td role="cell">Winkel <math><mi>α</mi></math></td><td role="cell">−180° bis 180°, voreingestellt 30°</td></tr>
+</tbody>
+<tbody role="rowgroup">
+<tr role="row" class="gruppe"><th role="rowheader" scope="rowgroup" colspan="3">Muster</th></tr>
+<tr role="row"><th role="rowheader" scope="row">Ring, Rad</th><td role="cell">Zähnezahlen <math><mi>R</mi></math> und <math><mi>r</mi></math> des Spirographen</td><td role="cell">24–150 und 5–120</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Stiftloch</th><td role="cell">Stiftabstand als Anteil des Radradius, <math><mrow><mi>d</mi><mo>/</mo><mi>r</mi></mrow></math></td><td role="cell">0,05–1,6</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Lagen, Lagen-Versatz</th><td role="cell">Zahl der Linien, Unterschied im Stiftabstand</td><td role="cell">1–12 und 0–0,2</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Tiefe</th><td role="cell">Runden der Ersetzung bei L-System, Baum und Motiv</td><td role="cell">0–14, je Muster begrenzt; Baum 1–12; Motiv 0–7</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Winkel</th><td role="cell">Drehwinkel der Schildkröte im L-System</td><td role="cell">1–180°</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Spreizung, Verkürzung</th><td role="cell">Fächerwinkel der Äste und Längenverhältnis</td><td role="cell">5–160° und 0,4–0,85</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Wildwuchs</th><td role="cell">Zufällige Streuung von Winkel und Länge</td><td role="cell">0–1</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Blätter, Ringe</th><td role="cell">Wellen je Umlauf und Zahl der Ringe der Rosette</td><td role="cell">2–36 und 1–14</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Wellen, Gegenwellen</th><td role="cell">Perioden <math><mi>n</mi></math> und <math><mi>m</mi></math> der Guilloche</td><td role="cell">3–60 und 1–60</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Ausschlag, Verdichtung</th><td role="cell">Hub <math><mi>h</mi></math> und Weite der Phase <math><mi>δ</mi></math> in vollen Perioden</td><td role="cell">0,02–0,6 und 0,1–2</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Kerne, Drehwinkel</th><td role="cell">Anzahl und Winkel <math><mi>α</mi></math> der Sonnenblume</td><td role="cell">10–900 und 130–145°</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="literatur">
+<h2>Literatur</h2>
+<ul class="lit">
+<li>Paul Kubelka, Franz Munk: Ein Beitrag zur Optik der Farbanstriche. Zeitschrift für technische Physik 12, 1931.</li>
+<li>Philip J. Schneider: An Algorithm for Automatically Fitting Digitized Curves. In: Graphics Gems, 1990.</li>
+<li>Barry Merriman, James K. Bence, Stanley Osher: Diffusion Generated Motion by Mean Curvature. UCLA, 1992.</li>
+<li>Barry Merriman, James K. Bence, Stanley J. Osher: Motion of Multiple Junctions: A Level Set Approach. Journal of Computational Physics 112, 1994.</li>
+<li>Cassidy J. Curtis, Sean E. Anderson, Joshua E. Seims, Kurt W. Fleischer, David H. Salesin: Computer-Generated Watercolor. SIGGRAPH 1997.</li>
+<li>Shufang Lu, Aubrey Jaffer, Xiaogang Jin, Hanli Zhao, Xiaoyang Mao: Mathematical Marbling. IEEE Computer Graphics and Applications, 2012.</li>
+<li>Przemysław Prusinkiewicz, Aristid Lindenmayer: The Algorithmic Beauty of Plants. Springer, 1990.</li>
+<li>Helmut Vogel: A Better Way to Construct the Sunflower Head. Mathematical Biosciences 44, 1979.</li>
+</ul>
+<p class="klein">Diese Arbeiten beschreiben die Grundlagen. Krakelo übernimmt daraus Ideen und vereinfacht sie. Der Aquarellteil ist kein Nachbau des Verfahrens von 1997, und das Ziehen beim Acryl folgt einer anderen Formel als bei Lu und seinen Mitautoren.</p>
+</section>
+
+</main>
+
+<footer class="fuss"><p><a class="zurueck" href="./">Zurück zu Krakelo</a></p></footer>
+</body>
+</html>

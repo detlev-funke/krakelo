@@ -12,7 +12,7 @@ import { Updater } from './update.js';
 import { storage, channel } from './storage.js';
 import { parse, stringify, fromLink } from './format.js';
 import * as standbild from './standbild.js';
-import { kannThreads } from './werk.js';
+import { kannThreads, beiArbeit, arbeit } from './werk.js';
 import { vorbereiten } from './acryl.js';
 import { makeFile, download } from './export.js';
 import { boxOfAll, subsOf } from './scene.js';
@@ -29,6 +29,17 @@ app.toast = (text, action) => {
   while (box.children.length > 2) box.firstChild.remove(); box.append(t); if (!action?.[2]) setTimeout(() => t.remove(), action ? 8000 : 3600); return t;
 };
 const theme = () => { const t = app.prefs.theme, d = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme = d ? 'dark' : 'light'; document.querySelector('meta[name=theme-color]').content = d ? '#131725' : '#e9edf5'; };
+
+// ---------- Ladestatus ----------
+// Erscheint erst, wenn das Rechnen spürbar dauert, und läuft nie rückwärts
+beiArbeit(() => {
+  if (app.ladestatus) return; let weit = 0, ab = 0, aus = 0; const bar = h('progress', { max: '1', 'aria-label': 'Fortschritt' }), text = h('span'), box = h('div', { id: 'arbeit', hidden: true }, text, bar); (document.getElementById('ui') || document.body).append(box);
+  const t = (app.ladestatus = setInterval(() => {
+    const a = arbeit(), jetzt = performance.now(); if (!a) { aus ||= jetzt; if (jetzt - aus > 450) { clearInterval(t); app.ladestatus = null; box.remove(); } else if (weit) { bar.value = 1; } return; }
+    aus = 0; if (a.ab !== ab) { ab = a.ab; weit = 0; bar.removeAttribute('value'); } if (a.anteil > 0) { weit = Math.max(weit, Math.min(0.99, a.anteil)); bar.value = weit; } if (jetzt - a.ab < 500) return; box.hidden = false;
+    text.textContent = `${a.von.length > 1 ? 'Farben werden' : a.von[0] === 'acryl' ? 'Acryl wird' : 'Aquarell wird'} gerechnet${weit ? ` · ${Math.round(weit * 100)} %` : ' …'}`;
+  }, 120));
+});
 
 // ---------- Speichern und Laden ----------
 // doc.saved: liegt in der Ablage · doc.rev: Stand dort · doc.stand: Änderungszeit des zuletzt gespeicherten Inhalts
@@ -241,7 +252,7 @@ function commands() {
   C.add('oeffnen', 'Datei öffnen …', 'Datei', 'Mod+O', async () => { const f = await pickFile('', true); if (f.length) await app.openFiles(f); }, { words: 'import krakelo laden' });
   C.add('speichern', 'Als .krakelo speichern', 'Datei', 'Mod+S', async () => { await app.saveNow(); const f = await makeFile(app, 'krakelo'); if (window.showSaveFilePicker) { try { const q = await showSaveFilePicker({ suggestedName: f.name, types: [{ description: 'Krakelo-Datei', accept: { 'application/x-krakelo+json': ['.krakelo'] } }] }), w = await q.createWritable(); await w.write(f); await w.close(); app.toast('Gespeichert.'); return; } catch (e) { if (e.name === 'AbortError') return; } } download(f); }, { words: 'export json sichern' });
   C.add('exportpng', 'Als PNG exportieren', 'Datei', null, async () => download(await makeFile(app, 'png'))); C.add('exportsvg', 'Als SVG exportieren', 'Datei', null, async () => download(await makeFile(app, 'svg'))); C.add('teilen', 'Teilen', 'Datei', 'Mod+E', () => D.share(), { words: 'export senden' }); C.add('sicherung', 'Alle Scribbles sichern', 'Datei', null, () => D.backup());
-  C.add('einstellungen', 'Einstellungen', 'Allgemein', 'Mod+,', () => D.settings(), { words: 'tastenkürzel shortcuts' }); C.add('fehlerbericht', 'Fehler melden', 'Allgemein', 'Mod+Shift+B', () => D.bugReport(), { words: 'bug debug aufzeichnung' });
+  C.add('einstellungen', 'Einstellungen', 'Allgemein', 'Mod+,', () => D.settings(), { words: 'tastenkürzel shortcuts' }); C.add('theorie', 'Theorie-Handbuch', 'Allgemein', null, () => { window.open('./theorie.html', '_blank', 'noopener'); }, { words: 'hilfe anleitung manual formeln physik mathematik' }); C.add('fehlerbericht', 'Fehler melden', 'Allgemein', 'Mod+Shift+B', () => D.bugReport(), { words: 'bug debug aufzeichnung' });
   C.add('update', 'Nach Updates suchen', 'Allgemein', null, async () => { const s = await app.updater.check(); if (s === 'bereit') updateDa(); else app.toast(D.updateText(s) || 'Fertig.'); });
   C.add('installieren', 'Krakelo installieren', 'Allgemein', null, async () => { if (install) { install.prompt(); install = null; } else await ask('Krakelo installieren', /iP(hone|ad|od)|Mac.*Safari(?!.*Chrome)/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent) ? 'Tippe in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“ (iPhone, iPad) oder „Zum Dock hinzufügen“ (Mac).' : 'Öffne das Menü deines Browsers und wähle „App installieren“ oder „Zum Startbildschirm hinzufügen“.', 'Verstanden'); }, { when: () => !matchMedia('(display-mode: standalone)').matches, need: 'Krakelo ist schon installiert.' });
 }

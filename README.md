@@ -38,6 +38,9 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/brushes.js`, `js/scene.js` | Pinselgeometrie, Zeichnen, Treffertest, Radieren |
 | `js/model.js` | unveränderliches Dokumentmodell, Rückgängig |
 | `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |
+| `js/acryl.js`, `js/rund.js`, `js/acrylgl.js` | Acryl: Rückverfolgung, kleinster Krümmungsradius, Vorschau auf der Grafikeinheit |
+| `js/werk.js` | Rechnen in Threads, Fortschritt für den Ladestatus |
+| `theorie.html` | Theorie-Handbuch: Modelle und Formeln hinter Strichen, Aquarell, Acryl und Ornamenten |
 | `js/generators.js` | Ornamente und Symmetrien |
 | `js/trace.js`, `js/recognize.js` | Bildvektorisierung, Handschrift |
 | `js/format.js`, `js/export.js` | Dateiformat, SVG, PNG, Teilen |

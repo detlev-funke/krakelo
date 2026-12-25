@@ -3,7 +3,7 @@ import { uid } from './geom.js';
 import { isHex } from './color.js';
 import { cleanGen } from './generators.js';
 import { brushOf } from './brushes.js';
-import { HOECHSTENS } from './acryl.js';
+import { HOECHSTENS, KR } from './acryl.js';
 
 export const FORMAT = 1;
 // Grenzen für Fremdes: Koordinaten, die sicher rechnen, Verschachtelung ohne Stapelüberlauf
@@ -56,7 +56,7 @@ export function unpack(d) {
       case 'a': {
         // Handgriffe eines Acrylgusses: [Art, Zahlen …], Maße müssen positiv sein
         const ops = (Array.isArray(e.ops) ? e.ops.slice(0, HOECHSTENS) : []).filter((q) => Array.isArray(q) && q.length === [5, 6, 5, 6, 4][q[0]] && q.every((v, i) => (q[0] === 0 && i === 4 ? isHex(v) : ok(v))) && q[[3, 5, 3, 5, 3][q[0]]] > 0).map((q) => q.slice());
-        if (!ops.some((q) => q[0] === 0)) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1) }); weg(o, e); return o;
+        if (!ops.some((q) => q[0] === 0)) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1), kr: num(e.kr, KR, 0, 1e5) }); weg(o, e); return o;
       }
       case 't': return Object.assign(o, { tx: str(e.tx, '', 20000), c: col(e.c, '#1f2a6b'), s: num(e.s, 24, 0.01, 1e5), f: ['hand', 'sans', 'serif', 'mono'].includes(e.f) ? e.f : 'sans' });
       case 'g': { const c = (Array.isArray(e.c) ? e.c : []).map((x) => el(x, depth + 1)).filter(Boolean); if (!c.length) return null; o.c = c; if (e.n > 0 && c.every((x) => x.t === 's' && x.n)) nass(o, e); return o; }

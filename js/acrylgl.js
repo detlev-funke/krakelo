@@ -156,21 +156,24 @@ const enthaelt = (a, b, t = 1e-6) => a[0] <= b[0] + t && a[1] <= b[1] + t && a[2
 /** Laufender Handgriff */
 export class Zug {
   /** ops, fest: Handgriffe des vorhandenen Gusses, vorlage(b, k): Bild davon, falls er sich nicht schnell genug rechnen lässt */
+  // matt: Es geht vom fertigen Bild aus weiter, weil Rundungen (rund.js) zu sehen sind oder der Guss zu lange rechnet
   constructor(farbe, spalt, fest, alt, vorlage) { Object.assign(this, { da: G, farbe, spalt, fest, alt, vorlage, S: null, U: null, ab: 0, glanz: true }); }
   /** Alle Programme einmal klein durchlaufen lassen: Manche Geräte übersetzen sie erst beim ersten Gebrauch */
   probelauf(ops, b) { weg(this.#genau(ops, 1, b, 1)); const t = this.#zieh(ops, 0, 1, b, 1); zeige(t, 1); weg(t); warte(); }
   /** Nach einem Verlust der Grafikeinheit sind die Tafeln weg */
   get gilt() { return this.da === G; }
-  #zieh(ops, ab, bis, b, k) {
+  /** Bis zu dieser Breite laufen Spalte zu. Das fertige Bild hat keine mehr, neue entstehen schmal: Stark vergrößert genügt weniger */
+  #enge(k) { return this.matt ? Math.min(this.spalt / 2, 40 / k) : this.spalt; }
+  #zieh(ops, ab, bis, b, k, roh = false) {
     const [w, h] = masse(b, k), { S, U } = this, A = tafel(w, h), Z = tafel(w, h), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, lage = (t) => (t ? [t.x - mx, t.y - my, t.k, 0] : [0, 0, 0, 0]);
-    gang('zug', [A], w, h, { S, U }, { b: [b[0] - mx, b[1] - my, k], s: lage(S), u: lage(U), ...stueck(ops, reihe(ab, bis), this.farbe, mx, my) }); schliesse(A, Z, w, h, k, this.spalt); weg(A); return { ...Z, x: b[0], y: b[1], k, b };
+    gang('zug', [A], w, h, { S, U }, { b: [b[0] - mx, b[1] - my, k], s: lage(S), u: lage(U), ...stueck(ops, reihe(ab, bis), this.farbe, mx, my) }); if (roh) { weg(Z); return { ...A, x: b[0], y: b[1], k, b }; } schliesse(A, Z, w, h, k, this.#enge(k)); weg(A); return { ...Z, x: b[0], y: b[1], k, b };
   }
   #genau(ops, n, b, k) { return durch(tafelAus(ops, n, b, k, this.farbe, this.spalt)); }
   /** Neuer Zwischenstand nach bis Handgriffen, möglichst genau gerechnet statt aus dem vorigen verzerrt */
   #stand(ops, bis, b, K, k, voll, ku) {
-    const F = G.frisch, anfang = !this.S; let S = null, U = null; if (dauerGL(b, K, ops, bis) < (anfang ? 150 : 40) || (F && F.ops === this.alt && F.k > K * 0.99)) k = K; // so scharf wie der Bildschirm
-    if (anfang && F && bis === this.fest && F.ops === this.alt && F.k > k * 0.99 && enthaelt(F.b, b)) { S = F; G.frisch = null; } else if (dauerGL(b, k, ops, bis) < (anfang ? 150 : 40)) S = this.#genau(ops, bis, b, k);
-    if (dauerGL(voll, ku, ops, bis) < (anfang ? 150 : 40)) U = this.#genau(ops, bis, voll, ku);
+    const F = G.frisch, anfang = !this.S; let S = null, U = null; const frei = this.matt ? 0 : anfang ? 150 : 40; if (dauerGL(b, K, ops, bis) < frei || this.matt || (F && !this.matt && F.ops === this.alt && F.k > K * 0.99)) k = K; // so scharf wie der Bildschirm
+    if (anfang && F && !this.matt && bis === this.fest && F.ops === this.alt && F.k > k * 0.99 && enthaelt(F.b, b)) { S = F; G.frisch = null; } else if (dauerGL(b, k, ops, bis) < frei) S = this.#genau(ops, bis, b, k);
+    if (dauerGL(voll, ku, ops, bis) < frei) U = this.#genau(ops, bis, voll, ku);
     if (S && U) { weg(this.S, this.U); this.S = S; this.U = U; this.ab = bis; return; } weg(S, U);
     if (anfang) { this.ab = this.fest; if (this.fest) { this.glanz = false; const lade = (b, k) => { const e = this.vorlage(b, k); return { ...tafel(e.cv.width, e.cv.height, e.cv), x: b[0], y: b[1], k: e.k, b }; }; const alt = this.vorlage.voll; this.S = lade(alt.enge, alt.k); this.U = lade(alt.b, Math.min(alt.k, Math.sqrt(GANZ / ((alt.b[2] - alt.b[0]) * (alt.b[3] - alt.b[1]))))); } }
     while (this.ab < bis) { const e = Math.min(bis, this.ab + STUECK), s = this.#zieh(ops, this.ab, e, b, k), u = this.#zieh(ops, this.ab, e, voll, ku); weg(this.S, this.U); this.S = s; this.U = u; this.ab = e; }
@@ -181,15 +184,31 @@ export class Zug {
    */
   #teil(ops, n, b) {
     const L = this.letzt; if (!L || L.S !== this.S || L.b.some((v, i) => v !== b[i])) return null; let i = Math.min(n, L.n); while (i > this.ab && ops[i - 1] !== L.ops[i - 1]) i--;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const o of [...L.ops.slice(i, L.n), ...ops.slice(i, n)]) { const w = wirkung(o); if (!w) return null; x0 = Math.min(x0, w[0] - w[2]); y0 = Math.min(y0, w[1] - w[2]); x1 = Math.max(x1, w[0] + w[2]); y1 = Math.max(y1, w[1] + w[2]); }
-    const { k } = L, [w, h] = masse(b, k), m = Math.ceil(18 * Math.max(k, 1)), r = (d) => [clamp(Math.floor((x0 - b[0]) * k) - d, 0, w), clamp(Math.floor((y0 - b[1]) * k) - d, 0, h), clamp(Math.ceil((x1 - b[0]) * k) + d, 0, w), clamp(Math.ceil((y1 - b[1]) * k) + d, 0, h)], innen = x1 > x0 ? r(m) : [0, 0, 0, 0], aussen = x1 > x0 ? r(2 * m) : innen, c = Math.max(1, (k * this.spalt) / 3);
+    return this.#umkreis([...L.ops.slice(i, L.n), ...ops.slice(i, n)], b, L.k);
+  }
+  #umkreis(liste, b, k) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const o of liste) { const w = wirkung(o); if (!w) return null; x0 = Math.min(x0, w[0] - w[2]); y0 = Math.min(y0, w[1] - w[2]); x1 = Math.max(x1, w[0] + w[2]); y1 = Math.max(y1, w[1] + w[2]); }
+    const [w, h] = masse(b, k), m = this.matt ? Math.ceil(4.2 * this.#enge(k) * k) + 4 : Math.ceil(18 * Math.max(k, 1)), r = (d) => [clamp(Math.floor((x0 - b[0]) * k) - d, 0, w), clamp(Math.floor((y0 - b[1]) * k) - d, 0, h), clamp(Math.ceil((x1 - b[0]) * k) + d, 0, w), clamp(Math.ceil((y1 - b[1]) * k) + d, 0, h)], innen = x1 > x0 ? r(m) : [0, 0, 0, 0], aussen = x1 > x0 ? r(2 * m) : innen, c = Math.max(1, (k * this.#enge(k)) / 3);
     // Auf das Raster gelegt, in dem enge Spalte gesucht werden: So läuft im Teilbild dasselbe zu wie im ganzen
     if (x1 > x0) [w, h, w, h].forEach((v, i) => { const e = aussen[i], q = i < 2 ? Math.round(Math.floor(e / c) * c) : Math.round(Math.ceil(e / c) * c); aussen[i] = clamp(q, 0, v); });
-    return (aussen[2] - aussen[0]) * (aussen[3] - aussen[1]) > w * h * 0.6 ? null : { innen, aussen, k };
+    return (aussen[2] - aussen[0]) * (aussen[3] - aussen[1]) > w * h * (this.matt ? 2 : 0.6) ? null : { innen, aussen, k };
+  }
+  /** Handgriffe bis bis nur dort in den Zwischenstand übernehmen, wo sie wirken. Der Rest bleibt unberührt scharf. Spalte laufen erst in der Anzeige zu, sonst fräße sich das mit jedem Mal weiter */
+  #nachtrag(ops, bis) {
+    const { g } = G;
+    while (this.ab < bis) {
+      const e = Math.min(bis, this.ab + STUECK), neu = [this.S, this.U].filter(Boolean).map((S) => { const { innen, aussen: [x, y, X, Y] } = this.#umkreis(ops.slice(this.ab, e), S.b, S.k), [u, v, U, V] = innen; return U > u && V > v ? [S, innen, x, y, this.#zieh(ops, this.ab, e, [S.x + x / S.k, S.y + y / S.k, S.x + X / S.k, S.y + Y / S.k], S.k, true)] : null; });
+      for (const q of neu) { if (!q) continue; const [S, [u, v, U, V], x, y, t] = q; g.bindFramebuffer(g.FRAMEBUFFER, G.fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t.t, 0); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT1, g.TEXTURE_2D, null, 0); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, S.t); g.copyTexSubImage2D(g.TEXTURE_2D, 0, u, v, u - x, v - y, U - u, V - v); weg(t); }
+      this.ab = e;
+    }
   }
   /** Bild im Ausschnitt b. voll: Ausschnitt des ganzen Gusses, K: Gerätepixel je Einheit */
   bild(ops, b, voll, K) {
-    const zeit = performance.now(), n = ops.length, vor = Math.max(this.fest, n - 1), w = b[2] - b[0], h = b[3] - b[1], kv = Math.min(K, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(6e6 / (w * h))), schnell = !this.S && dauerGL(b, kv, ops, n) < 20, k = schnell ? kv : Math.min(kv, Math.sqrt(pixel / (w * h))), ku = this.ku(voll, k), neu = !this.S || n - this.ab > STUECK || (n - this.ab > 12 && dauerGL(b, k, ops, vor) < 25); let t;
+    const zeit = performance.now(), n = ops.length, vor = Math.max(this.fest, n - 1), w = b[2] - b[0], h = b[3] - b[1], kv = Math.min(K, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(6e6 / (w * h))), schnell = !this.S && !this.matt && dauerGL(b, kv, ops, n) < 20, k = schnell ? kv : Math.min(kv, Math.sqrt(pixel / (w * h))), ku = this.ku(voll, k), nah = this.matt && ops.slice(this.S ? this.ab : this.fest, n).every((o) => wirkung(o)); let t;
+    // Das fertige Bild bleibt stehen, ersetzt wird nur, was das Stäbchen bewegt: So ist auch auf langsamen Geräten alles scharf
+    if (nah && !this.S) { this.#stand(ops, this.fest, b, kv, kv, voll, ku); this.cv = this.vorlage(b, kv).cv; this.letzt = { ops: ops.slice(0, this.fest), n: this.fest, b, k: kv, S: this.S }; }
+    if (nah && n - this.ab > 20 && enthaelt(this.S.b, b)) this.#nachtrag(ops, vor);
+    const neu = !this.S || n - this.ab > STUECK || (!this.matt && n - this.ab > 12 && dauerGL(b, k, ops, vor) < 25);
     const T = schnell || neu ? null : this.#teil(ops, n, b);
     if (T) {
       const [x, y, X, Y] = T.aussen, [u, v, U, V] = T.innen; this.letzt = { ...this.letzt, ops: ops.slice(), n }; if (U > u && V > v) { t = this.#zieh(ops, this.ab, n, [b[0] + x / T.k, b[1] + y / T.k, b[0] + X / T.k, b[1] + Y / T.k], T.k); zeige(t, T.k, this.glanz, this.cv, [u - x, v - y, U - u, V - v, u, v]); weg(t); warte(); }
@@ -200,7 +219,7 @@ export class Zug {
   }
   ku(voll, k) { const w = voll[2] - voll[0], h = voll[3] - voll[1]; return Math.min(k, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(GANZ / (w * h))); }
   /** Übersicht über den ganzen Guss, auch außerhalb des Sichtbaren */
-  ganz(ops, voll, K) { const k = this.ku(voll, K); if (n(ops) - this.ab > STUECK) return null; const t = dauerGL(voll, k, ops) < 60 || !this.S ? this.#genau(ops, ops.length, voll, k) : this.#zieh(ops, this.ab, ops.length, voll, k), cv = zeige(t, k, this.glanz); weg(t); return { cv, x: voll[0], y: voll[1], k, b: voll }; }
+  ganz(ops, voll, K) { const k = this.ku(voll, K); if (n(ops) - this.ab > STUECK) return null; const t = (!this.matt && dauerGL(voll, k, ops) < 60) || !this.S ? this.#genau(ops, ops.length, voll, k) : this.#zieh(ops, this.ab, ops.length, voll, k), cv = zeige(t, k, this.glanz); weg(t); return { cv, x: voll[0], y: voll[1], k, b: voll }; }
   ende() { if (this.gilt) weg(this.S, this.U); this.S = this.U = null; }
 }
 const n = (l) => l.length;

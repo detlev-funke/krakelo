@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { acrylBox, acrylFarbe, acrylRoh, proben, zurueck, Handgriff, HOECHSTENS } from '../js/acryl.js';
 import { acrylstoff, schicht, kodiert, hexToRgb } from '../js/color.js';
 import { hitEl, eraseAt, localBox, sichtBox } from '../js/scene.js';
+import { rundet } from '../js/rund.js';
 import { baue, Sieb, kacheln, grobBox } from '../js/spur.js';
 import { BRUSHES } from '../js/brushes.js';
 import { parse, stringify } from '../js/format.js';
@@ -49,6 +50,7 @@ test('Deckende Farben behalten ihren Ton, Blau und Gelb mischen sich zu Grün', 
 test('Datei: Handgriffe überstehen Speichern und Laden, Kaputtes fällt weg', () => {
   const doc = (items) => ({ id: 'd', name: 'x', layers: [{ id: 'l', n: 'E', v: true, o: 1, b: 'normal', items }], paper: { k: 'blank', c: '#ffffff' }, assets: {}, cam: { x: 0, y: 0, z: 1 } }), lade = (e) => parse(stringify([doc([e])]))[0].layers[0].items[0];
   const a = { ...el([...GUSS, [1, 0, 0, 4, 0, 9], [2, 1, 2, 30, -2], [3, 5, 5, 0, 0, 80], [4, 1, 1, 6]]), weg: [1, 2, 3] }, n = lade(a); assert.deepEqual([n.t, n.ops, n.weg, n.mi], ['a', a.ops, a.weg, 0.1]);
+  assert.deepEqual([n.kr, lade({ ...a, kr: 0 }).kr, lade({ ...a, kr: 2.5 }).kr, lade({ ...a, kr: -3 }).kr], [0.6, 0, 2.5, 0], 'ältere Dateien bekommen die Voreinstellung');
   assert.deepEqual(lade(el([...GUSS, [0, 1, 1, -5, R], [0, 1, 1, 5, 'rot'], [7, 1], [1, 0, 0, 1], null, [2, null, 0, 3, 1]])).ops, GUSS); assert.equal(lade(el([[1, 0, 0, 1, 1, 5]])), undefined);
 });
 
@@ -84,4 +86,30 @@ test('Aus Kacheln zusammengesetzt sieht der Guss aus wie am Stück', () => {
   const lauf = (g) => { let r; do r = g.next(); while (!r.done); return r.value; }, k = 1.5, n = 240, ganz = lauf(acrylRoh(el(ops), [0, 0, 160, 160], k, 24)); assert.deepEqual([ganz.w, ganz.h], [n, n]); let anders = 0;
   for (let Y = 0; Y < n; Y += 80) for (let X = 0; X < n; X += 80) { const t = lauf(acrylRoh(el(ops), [X / k, Y / k, (X + 80) / k, (Y + 80) / k], k, 24)); for (let y = 0; y < 80; y++) for (let x = 0; x < 80; x++) { const a = (y * 80 + x) * 4, b = ((Y + y) * n + X + x) * 4; if ([0, 1, 2, 3].some((c) => Math.abs(t.o[a + c] - ganz.o[b + c]) > 12)) anders++; } }
   assert.ok(anders < n * n * 0.002, `${anders} Bildpunkte`);
+});
+
+// ---------- Kleinster Krümmungsradius ----------
+const lauf = (g) => { let r; do r = g.next(); while (!r.done); return r.value; }, rund = (ops, kr, b, k) => lauf(acrylRoh({ ...el(ops), mi: 0, kr }, b, k)), gelb = (t, x, y) => t.o[(y * t.w + x) * 4] > 150;
+test('Krümmungsradius: Kleinere Flecken verschwinden, größere bleiben, gerade Kanten bleiben stehen', () => {
+  const k = 4, b = [-60, -60, 60, 60], zahl = (r, kr) => { const t = rund([[0, 0, 0, 50, B], [0, 0, 0, r, G]], kr, b, k); let n = 0; for (let j = 0; j < t.w * t.h; j++) if (t.o[j * 4] > 150 && t.o[j * 4 + 3] > 200 && t.o[j * 4 + 2] < 150) n++; return n / k / k; };
+  for (const kr of [1.5, 3]) { assert.ok(rundet({ kr }, k)); assert.equal(zahl(kr * 0.9, kr), 0, `Fleck kleiner als ${kr}`); const n = zahl(kr * 1.5, kr); assert.ok(n > Math.PI * kr * kr, `Fleck größer als ${kr}: ${n}`); fast(zahl(kr * 5, kr), Math.PI * 25 * kr * kr, 0.06, 'große Fläche'); }
+  assert.ok(zahl(1.2, 0) > 3, 'Mit 0 bleibt auch Kleines stehen');
+});
+test('Krümmungsradius: Ein dünner Faden zerfällt nicht in Striche', () => {
+  // Ein flacher Spalt aus Gelb zwischen zwei blauen Kreisen, zur Mitte hin immer dünner
+  const ops = [[0, 0, 0, 90, G], [0, -34, 0, 30, B], [0, 34, 0, 30, B], ...Array.from({ length: 14 }, (_, i) => [1, 0, -26 + i * 4, 0, 5, 9])], t = rund(ops, 0.6, [-40, -60, 40, 60], 5); let teile = 0; const da = new Uint8Array(t.w * t.h), geh = [];
+  for (let j = 0; j < da.length; j++) { if (da[j] || !gelb(t, j % t.w, (j / t.w) | 0)) continue; let n = 0; geh.push(j); da[j] = 1; while (geh.length) { const q = geh.pop(), x = q % t.w, y = (q / t.w) | 0; n++; for (let v = y - 1; v <= y + 1; v++) for (let u = x - 1; u <= x + 1; u++) if (u >= 0 && v >= 0 && u < t.w && v < t.h && !da[v * t.w + u] && gelb(t, u, v)) { da[v * t.w + u] = 1; geh.push(v * t.w + u); } } if (n < 60) teile++; }
+  assert.equal(teile, 0, `${teile} Krümel`);
+});
+test('Krümmungsradius: Kacheln ergeben dasselbe Bild wie am Stück, zwischen den Farben steht kein Papier', () => {
+  const z = rng(3), ops = [[0, 80, 80, 140, R]]; for (let i = 0; i < 12; i++) ops.push([0, z() * 160, z() * 160, 15 + z() * 25, [R, G, B][i % 3]]); for (let i = 0; i < 60; i++) ops.push([1, 20 + i * 2, 60 + 20 * Math.sin(i / 9), 4, 1, 12]);
+  for (const [k, kr] of [[1.5, 1.2], [6, 0.6]]) {
+    const n = 240, s = n / k, ganz = rund(ops, kr, [0, 0, s, s], k); let anders = 0, leer = 0; for (let j = 3; j < ganz.o.length; j += 4) if (ganz.o[j] < 250) leer++; assert.equal(leer, 0);
+    for (let Y = 0; Y < n; Y += 80) for (let X = 0; X < n; X += 80) { const t = rund(ops, kr, [X / k, Y / k, (X + 80) / k, (Y + 80) / k], k); for (let y = 0; y < 80; y++) for (let x = 0; x < 80; x++) { const a = (y * 80 + x) * 4, b = ((Y + y) * n + X + x) * 4; if ([0, 1, 2, 3].some((c) => Math.abs(t.o[a + c] - ganz.o[b + c]) > 12)) anders++; } }
+    assert.ok(anders < n * n * 0.002, `${anders} Bildpunkte bei ${k}`);
+  }
+});
+test('Krümmungsradius: Stark vergrößert bleibt die Rechenzeit klein', () => {
+  const z = rng(9), ops = []; for (let i = 0; i < 24; i++) ops.push([0, z() * 300, z() * 300, 20 + z() * 35, [R, G, B][i % 3]]); for (let i = 0; i < 700; i++) ops.push([1, z() * 300, z() * 300, z() * 12 - 6, z() * 12 - 6, 12]);
+  const zeit = (k) => { const t = performance.now(), s = 300 / k; rund(ops, 0.6, [150, 150, 150 + s, 150 + s], k); return performance.now() - t; }; zeit(3); const nah = zeit(3), tief = zeit(200); assert.ok(tief < nah * 1.5 + 100, `${tief} statt ${nah} ms`);
 });

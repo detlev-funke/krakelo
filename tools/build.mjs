@@ -7,7 +7,7 @@ const out = process.argv[2] || 'dist', git = (c) => { try { return execSync('git
 const pkg = JSON.parse(await readFile('package.json', 'utf8')), sha = process.env.KRAKELO_SHA || (process.env.GITHUB_SHA || git('rev-parse HEAD') || Date.now().toString(36)).slice(0, 7), version = `${pkg.version}+${sha}`;
 if (!relative(out, '.').startsWith('..')) throw new Error('Der Zielordner darf das Projekt nicht enthalten: ' + out);
 await rm(out, { recursive: true, force: true }); await mkdir(out, { recursive: true });
-for (const p of ['index.html', 'manifest.webmanifest', 'css', 'js', 'icons', 'LICENSE']) await cp(p, join(out, p), { recursive: true });
+for (const p of ['index.html', 'theorie.html', 'manifest.webmanifest', 'css', 'js', 'icons', 'LICENSE']) await cp(p, join(out, p), { recursive: true });
 const v = await readFile('js/version.js', 'utf8'); await writeFile(join(out, 'js/version.js'), v.replace("VERSION = 'dev'", `VERSION = '${version}'`).replace("BUILT = ''", `BUILT = '${new Date().toISOString()}'`));
 const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((f) => f.isFile() && f.name !== 'LICENSE').map((f) => relative(out, join(f.parentPath ?? f.path, f.name)).replace(/\\/g, '/')).sort(), assets = {};
 for (const f of files) assets[f === 'index.html' ? './' : './' + f] = createHash('sha256').update(await readFile(join(out, f))).digest('hex');
