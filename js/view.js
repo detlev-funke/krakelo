@@ -1,6 +1,7 @@
 // Kamera, Ebenen-Zusammensetzung und Bildaufbau.
 import { mul, inv, clamp, boxOf, grow, isEmpty, hits, union } from './geom.js';
-import { drawEl, boxOfAll, worldBox } from './scene.js';
+import { drawEl, boxOfAll, worldBox, zuSehen } from './scene.js';
+import { bildAnfang, bildEnde } from './werk.js';
 import { brushOf } from './brushes.js';
 import { leaves } from './model.js';
 import { lum, rgba } from './color.js';
@@ -70,7 +71,7 @@ const clear = (c, q) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(q[0], q[
 const copy = (ctx, src, q) => { const w = q[2] - q[0], h = q[3] - q[1]; if (w > 0 && h > 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(src, q[0], q[1], w, h, q[0], q[1], w, h); } };
 /** Elemente einer Ebene. xf: {ids, M, dup} verschiebt Ausgewähltes an Ort und Stelle (beim Ziehen) */
 function drawItems(c, l, S, env, skip, xf) {
-  const put = (el, T) => { if (!env.clip || hits(boxOf(T, worldBox(el)), env.clip)) drawEl(c, el, T, env); }, X = xf && mul(S, xf.M);
+  const r = env.clip || [0, 0, env.w, env.h], put = (el, T) => { if (zuSehen(el, T, r) && (!env.clip || hits(boxOf(T, worldBox(el)), r))) drawEl(c, el, T, env); }, X = xf && mul(S, xf.M);
   for (const el of l.items) { if (skip?.has(el.id)) continue; put(el, xf && !xf.dup && xf.ids.has(el.id) ? X : S); }
   if (xf?.dup) for (const el of l.items) if (xf.ids.has(el.id)) put(el, X);
 }
@@ -132,7 +133,7 @@ export class View extends EventTarget {
   /** Nur ein Rechteck in Gerätepixeln neu zeichnen (laufende nasse Farbe) */
   redrawRect(r) { const M = inv(this.matrix(this.dpr)); this.redrawBox(boxOf(M, r)); }
   /** Bald ganz neu zeichnen, mehrere Anlässe zusammengefasst */
-  redrawSoon() { this.bald ||= setTimeout(() => { this.bald = 0; this.redraw(); }, 180); }
+  redrawSoon() { this.bald ||= setTimeout(() => { this.bald = 0; this.redraw(); }, clamp(this.cost * 6, 180, 1500)); }
   drawnKey() { const c = this.cam; return `${c.x},${c.y},${c.z},${this.W},${this.H}`; }
   request() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.frame(); }); }
   setCam(c, moving = true) {
@@ -158,7 +159,8 @@ export class View extends EventTarget {
    * Zwischenbilder: below = Papier und alles bis zur aktiven Ebene. own = aktive Ebene, falls sie Deckkraft oder Mischmodus hat.
    * above = Ebenen darüber, sofern sie sich nicht mit dem Untergrund mischen. whole = fertiges Bild ohne Live-Strich, falls nötig.
    */
-  renderScene() {
+  renderScene() { if (this.clip) { this.male(); return; } bildAnfang(); try { this.male(); } finally { bildEnde(); } }
+  male() {
     const t = performance.now(), { store } = this.app, S = this.matrix(this.dpr), env = this.env({ clip: this.clip, grob: !!this.moving, fein: { ms: this.moving ? 14 : 70, zahl: 1.2e7 } }), full = [0, 0, env.w, env.h], q = this.clip || full;
     const i = store.layers.indexOf(store.layer), act = store.layer, top = store.layers.slice(i + 1).filter(visible), skip = this.hidden, xf = this.xf?.lift ? null : this.xf;
     const hide = this.xf?.lift && !this.xf.dup ? new Set([...(skip || []), ...this.xf.ids]) : skip;

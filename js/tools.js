@@ -2,11 +2,12 @@
 import { mul, inv, apply, boxOf, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
-import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox } from './scene.js';
+import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox, zuSehen } from './scene.js';
 import { drawLayers } from './view.js';
 import { symmetry } from './generators.js';
 import { mixPigments, rgbToHex } from './color.js';
-import { Handgriff, verbindeAcryl, HOECHSTENS } from './acryl.js';
+import { Handgriff, HOECHSTENS } from './acryl.js';
+import { verbindeWerk } from './werk.js';
 import { Pinselzug, pfuetze, verbinde } from './aquarell.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
@@ -16,7 +17,7 @@ export class Tools {
   constructor(app) {
     this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9; this.penDown = null;
     verbinde(this.view, () => !!this.mode?.zug); // während eines Strichs steht die Uhr der nassen Farbe
-    verbindeAcryl(this.view); const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
+    verbindeWerk(this.view); const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
     on('pointerdown', (e) => this.down(e)); on('pointermove', (e) => this.move(e));
     on('pointerup', (e) => this.up(e)); on('pointercancel', (e) => this.up(e, true));
     on('pointerleave', (e) => { if (e.pointerType !== 'touch') { this.cursor = null; this.view.request(); } });
@@ -364,7 +365,7 @@ export class Tools {
       const w = []; const b = [Infinity, Infinity, -Infinity, -Infinity];
       for (let i = 0; i < poly.length; i += 2) { const [a, c] = view.toWorld(poly[i], poly[i + 1]); w.push(a, c); b[0] = Math.min(b[0], a); b[1] = Math.min(b[1], c); b[2] = Math.max(b[2], a); b[3] = Math.max(b[3], c); }
       for (const l of S.layers) if (l.v && !l.lock) for (const el of l.items) {
-        if (!hits(worldBox(el), b)) continue;
+        if (!zuSehen(el, I, b) || !hits(worldBox(el), b)) continue;
         const q = probe(el); let n = 0; for (const [a, c] of q) if (inPoly(w, a, c)) n++;
         if (n >= q.length * 0.5) cur.add(el.id);
       }

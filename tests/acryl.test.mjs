@@ -1,9 +1,11 @@
 // Acrylguss: Die Verformungen müssen Flächen erhalten und sich genau umkehren lassen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acrylBox, acrylFarbe, Handgriff, HOECHSTENS } from '../js/acryl.js';
+import { acrylBox, acrylFarbe, zurueck, Handgriff, HOECHSTENS } from '../js/acryl.js';
 import { acrylstoff, schicht, kodiert, hexToRgb } from '../js/color.js';
-import { hitEl, eraseAt, localBox } from '../js/scene.js';
+import { hitEl, eraseAt, localBox, sichtBox } from '../js/scene.js';
+import { baue, Sieb, kacheln, grobBox } from '../js/spur.js';
+import { BRUSHES } from '../js/brushes.js';
 import { parse, stringify } from '../js/format.js';
 import { rng } from '../js/geom.js';
 
@@ -48,4 +50,27 @@ test('Datei: Handgriffe überstehen Speichern und Laden, Kaputtes fällt weg', (
   const doc = (items) => ({ id: 'd', name: 'x', layers: [{ id: 'l', n: 'E', v: true, o: 1, b: 'normal', items }], paper: { k: 'blank', c: '#ffffff' }, assets: {}, cam: { x: 0, y: 0, z: 1 } }), lade = (e) => parse(stringify([doc([e])]))[0].layers[0].items[0];
   const a = { ...el([...GUSS, [1, 0, 0, 4, 0, 9], [2, 1, 2, 30, -2], [3, 5, 5, 0, 0, 80], [4, 1, 1, 6]]), weg: [1, 2, 3] }, n = lade(a); assert.deepEqual([n.t, n.ops, n.weg, n.mi], ['a', a.ops, a.weg, 0.1]);
   assert.deepEqual(lade(el([...GUSS, [0, 1, 1, -5, R], [0, 1, 1, 5, 'rot'], [7, 1], [1, 0, 0, 1], null, [2, null, 0, 3, 1]])).ops, GUSS); assert.equal(lade(el([[1, 0, 0, 1, 1, 5]])), undefined);
+});
+
+/** Zufälliger Guss aus allen Arten von Handgriffen */
+const wild = (z, n) => Array.from({ length: n }, (_, i) => { const a = z(), x = z() * 300, y = z() * 300; return !i || a < 0.25 ? [0, x, y, 5 + z() * 50, [R, G, B][i % 3]] : a < 0.8 ? [1, x, y, z() * 30 - 15, z() * 30 - 15, 4 + z() * 20] : a < 0.92 ? [2, x, y, 10 + z() * 40, z() * 8 - 4] : a < 0.96 ? [4, x, y, 3 + z() * 20] : [3, z() * 60 - 30, z() * 60 - 30, 150, 150, 150]; });
+test('Je Kachel genügen die Handgriffe, die dort wirken: gleiche Farbe an jedem Punkt, viel weniger Arbeit', () => {
+  const z = rng(11);
+  for (let t = 0; t < 40; t++) {
+    const ops = wild(z, 5 + Math.floor(z() * 200)), n = ops.length, l = baue(ops).z, k = 0.7 + z() * 2, w = Math.floor(400 * k), S = new Sieb(l, n, -50, -50, k, w, w), K = kacheln(l, n, -50, -50, k, [0, 0, w, w], 2e5).teile, g = grobBox(ops), a = acrylBox({ ops });
+    assert.ok(a[0] >= g[0] - 0.01 && a[1] >= g[1] - 0.01 && a[2] <= g[2] + 0.01 && a[3] <= g[3] + 0.01, 'der grobe Rahmen enthält den Guss');
+    for (let i = 0; i < 400; i++) {
+      const x = z() * w, y = z() * w, X = x / k - 50, Y = y / k - 50, soll = zurueck(l, n, X, Y), s = S.bei(x, y); assert.equal(zurueck(s.z, s.n, X, Y), soll);
+      const c = K.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), m = c.l.length, o = new Float64Array(m * 6); for (let e = 0; e < m; e++) o.set(l.subarray(c.l[m - 1 - e] * 6, c.l[m - 1 - e] * 6 + 6), e * 6); assert.equal(zurueck(o, m, X, Y), soll);
+      if (soll >= 0) assert.ok(X > g[0] && X < g[2] && Y > g[1] && Y < g[3]);
+    }
+  }
+  const viele = Array.from({ length: 800 }, (_, k) => (k % 4 ? [1, z() * 500 - 250, z() * 400 - 200, z() * 20 - 10, z() * 20 - 10, 14] : [0, z() * 300 - 150, z() * 300 - 150, 20, R])); assert.ok(kacheln(baue(viele).z, 800, -600, -400, 2, [0, 0, 2400, 1600]).arbeit < 2400 * 1600 * 800 * 0.55);
+});
+test('Der Rahmen zum Aussortieren enthält jedes Element ganz', () => {
+  const z = rng(5);
+  for (let t = 0; t < 400; t++) {
+    const p = []; let x = 0, y = 0, a = z() * 6; for (let i = 0; i < 2 + z() * 60; i++) { a += (z() - 0.5) * 2.5; x += Math.cos(a) * z() * 20; y += Math.sin(a) * z() * 20; p.push(x, y, z()); }
+    const b = BRUSHES[t % BRUSHES.length].id, e = { id: 's', t: 's', b, s: 1 + z() * 40, l: t % 5, g: z(), c: R, m: I, p, ...(b === 'aqua' && t % 2 ? { n: 1, w: z() } : {}) }, g = sichtBox(t % 3 ? e : { id: 'g', t: 'g', m: I, c: [e] }), l = localBox(e); assert.ok(l[0] >= g[0] && l[1] >= g[1] && l[2] <= g[2] && l[3] <= g[3], JSON.stringify([b, e.l, e.s, l, g]));
+  }
 });

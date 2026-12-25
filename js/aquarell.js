@@ -7,6 +7,7 @@ import { sample } from './vectorize.js';
 import { strokeGeo } from './scene.js';
 import { Nass, relief } from './nass.js';
 import { stoff, schicht, kodiert } from './color.js';
+import { bestelle, streiche, offen, jetzt, kannThreads } from './werk.js';
 import { felder, packe, kannGL, schnell, langsam } from './nassbild.js';
 
 const ZELLEN = 6e5, STOFFE = 8;
@@ -73,8 +74,8 @@ const farbenVon = (list, alt = []) => {
 };
 const gitter = (b, Z) => [Math.floor(b[0] / Z) - 3, Math.floor(b[1] / Z) - 3, Math.ceil(b[2] / Z) + 3, Math.ceil(b[3] / Z) + 3];
 /** Rechnet eine Pfütze bis zu ihrem letzten Strich (oder bis Schritt bis) */
-function* ablauf(el, bis = 0) {
-  const l = teile(el), Z = zelleVon(el), [x0, y0, x1, y1] = gitter(nassBox(el), Z), sim = new Nass(x0, y0, x1 - x0, y1 - y0, farbenVon(l), undefined, Z);
+function* ablauf(el, bis = 0, grob = 1) {
+  const l = teile(el), Z = zelleVon(el) * grob, [x0, y0, x1, y1] = gitter(nassBox(el), Z), sim = new Nass(x0, y0, x1 - x0, y1 - y0, farbenVon(l), undefined, Z);
   for (const e of l) { while (sim.takt < e.n - 1) { if (!sim.schritt()) sim.takt = e.n - 1; yield; } auftragen(sim, e); yield; }
   while (sim.takt < bis) { if (!sim.schritt()) break; yield; } return sim;
 }
@@ -89,11 +90,10 @@ function kurve(f) {
   if (kurven.size > 60) kurven.clear(); kurven.set(f.hex, t); return t;
 }
 const flaeche = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
-/** Malt den Zustand. cv: Wirkung auf hellem Grund, licht: zusätzliches Streulicht deckender Farbe auf dunklem Grund */
-function malen(sim, e) {
-  const { nx, ny, q, d, w, stoffe, liste, zahl } = sim, K = q.length, deckt = stoffe.some((f) => f.deck > 0.3), bild = (n) => { const c = (e[n] ||= flaeche(nx, ny)); if (c.width !== nx || c.height !== ny) { c.width = nx; c.height = ny; } return c.getContext('2d'); };
-  const A = bild('cv'), id = A.createImageData(nx, ny), o = id.data, B = deckt && bild('mal'), ib = deckt && A.createImageData(nx, ny), C = deckt && bild('licht'), ic = deckt && A.createImageData(nx, ny); if (!deckt) e.mal = e.licht = null;
-  const x = new Float32Array(K), W = [0, 0, 0], R = [0, 0, 0], T = stoffe.map(kurve); if (!e.f || e.f.nx !== nx || e.f.ny !== ny || e.f.klein) e.f = felder(nx, ny); const { A: fA, M: fM, B: fB } = e.f; e.f.v++; e.nr ||= ++zaehler;
+/** Bildpunkte und Pigmentfelder des Zustands. cv: Wirkung auf hellem Grund, licht: zusätzliches Streulicht deckender Farbe auf dunklem Grund */
+function punkte(sim, alt) {
+  const { nx, ny, q, d, w, stoffe, liste, zahl } = sim, K = q.length, deckt = stoffe.some((f) => f.deck > 0.3), leer = () => new Uint8ClampedArray(nx * ny * 4), o = leer(), ib = deckt ? leer() : null, ic = deckt ? leer() : null;
+  const x = new Float32Array(K), W = [0, 0, 0], R = [0, 0, 0], T = stoffe.map(kurve), f = alt && alt.nx === nx && alt.ny === ny && !alt.klein ? alt : felder(nx, ny), { A: fA, M: fM, B: fB } = f; f.v++;
   for (let z = 0; z < zahl; z++) {
     const i = liste[z]; let sum = 0, nur = 0, viele = 0; const glanz = 1 + 0.22 * Math.min(1, w[i] * 2); // nasse Farbe wirkt satter
     for (let k = 0; k < K; k++) { const v = (q[k][i] + d[k][i]) * glanz; x[k] = v; if (v > 0.002) { viele++; nur = k; } sum += v; }
@@ -103,17 +103,36 @@ function malen(sim, e) {
     else { let S = 0; for (let k = 0; k < K; k++) S += stoffe[k].S * x[k]; for (let c = 0; c < 3; c++) { let a = 0; for (let k = 0; k < K; k++) a += stoffe[k].K[c] * x[k]; const v = schicht(a, S); W[c] = kodiert(v[0]); R[c] = kodiert(v[1]); } }
     const j = i * 4, tupf = (o, r, g, b) => { const m = Math.min(r, g, b), a = 1 - m; if (a <= 0) return; o[j] = (255 * (r - m)) / a; o[j + 1] = (255 * (g - m)) / a; o[j + 2] = (255 * (b - m)) / a; o[j + 3] = 255 * a; };
     tupf(o, W[0], W[1], W[2]);
-    if (deckt) { tupf(ib.data, W[0] - R[0], W[1] - R[1], W[2] - R[2]); const m = Math.max(R[0], R[1], R[2]); if (m > 0) { const l = ic.data; l[j] = (255 * R[0]) / m; l[j + 1] = (255 * R[1]) / m; l[j + 2] = (255 * R[2]) / m; l[j + 3] = 255 * m; } }
+    if (deckt) { tupf(ib, W[0] - R[0], W[1] - R[1], W[2] - R[2]); const m = Math.max(R[0], R[1], R[2]); if (m > 0) { const l = ic; l[j] = (255 * R[0]) / m; l[j + 1] = (255 * R[1]) / m; l[j + 2] = (255 * R[2]) / m; l[j + 3] = 255 * m; } }
   }
-  A.putImageData(id, 0, 0); if (deckt) { B.putImageData(ib, 0, 0); C.putImageData(ic, 0, 0); } e.weg = null;
-  e.x = sim.x0 * sim.zelle; e.y = sim.y0 * sim.zelle; e.z = sim.zelle; return e;
+  return { nx, ny, cv: o, mal: ib, licht: ic, f, x: sim.x0 * sim.zelle, y: sim.y0 * sim.zelle, z: sim.zelle, q: 1 };
 }
+/** Legt die Bildpunkte p in den Eintrag e */
+function lege(p, e) {
+  for (const n of ['cv', 'mal', 'licht']) { if (!p[n]) { e[n] = null; continue; } const c = (e[n] ||= flaeche(p.nx, p.ny)); if (c.width !== p.nx || c.height !== p.ny) { c.width = p.nx; c.height = p.ny; } c.getContext('2d').putImageData(new ImageData(p[n], p.nx, p.ny), 0, 0); }
+  e.weg = null; e.nr ||= ++zaehler; e.f = p.f; e.x = p.x; e.y = p.y; e.z = p.z; e.q = p.q; return e;
+}
+const malen = (sim, e) => lege(punkte(sim, e.f), e);
+/** Für weit herausgezoomte Ansichten genügt ein verkleinertes Bild ohne Pigmentfelder: braucht nur einen Bruchteil des Speichers */
+function kleiner(p, f, q) {
+  const s = Math.round(1 / f), w = Math.ceil(p.nx / s), h = Math.ceil(p.ny / s), o = { ...p, nx: w, ny: h, z: p.z * s, q, f: null };
+  for (const n of ['cv', 'mal', 'licht']) if (p[n]) {
+    const a = p[n], S = new Float32Array(w * h * 4), d = (o[n] = new Uint8ClampedArray(w * h * 4));
+    for (let y = 0; y < p.ny; y++) for (let x = 0; x < p.nx; x++) { const i = (y * p.nx + x) * 4, t = a[i + 3]; if (!t) continue; const j = (((y / s) | 0) * w + ((x / s) | 0)) * 4; S[j] += a[i] * t; S[j + 1] += a[i + 1] * t; S[j + 2] += a[i + 2] * t; S[j + 3] += t; }
+    for (let j = 0; j < S.length; j += 4) { const t = S[j + 3]; if (t) { d[j] = S[j] / t; d[j + 1] = S[j + 1] / t; d[j + 2] = S[j + 2] / t; d[j + 3] = t / s / s; } }
+  } return o;
+}
+/** Getrocknete Pfütze als Bildpunkte, auch in werker.js. q < 1: verkleinert */
+export function* nassRoh(el, q = 1) { const g = q > 1 / 8 ? 1 : 2, p = punkte(yield* ganz(el, g)); if (q < 1) return kleiner(p, q * g, q); packe(p.f); return p; }
 
 // ---------- Zwischenspeicher und Uhr ----------
-const speicher = new Map(), laufend = new Set(), warte = new Map(); let flaechen = 0, fenster = 0, verbraucht = 0, uhr = 0, haupt = null, arbeit = 0;
+const speicher = new Map(), laufend = new Set(); let flaechen = 0, fenster = 0, verbraucht = 0, uhr = 0, haupt = null, eng = { z: 0, f: 1 };
+const zellen = (e) => e.cv.width * e.cv.height, entferne = (k) => { const e = speicher.get(k); if (e) { speicher.delete(k); flaechen -= zellen(e); } };
 function ablegen(k, e) {
-  speicher.set(k, e); e.k = k; flaechen += e.cv.width * e.cv.height;
-  for (const [n, a] of speicher) { if (flaechen < FLAECHE || speicher.size < 3) break; if (laufend.has(a) || a === e) continue; speicher.delete(n); flaechen -= a.cv.width * a.cv.height; }
+  entferne(k); speicher.set(k, e); e.k = k; e.bild = jetzt(); flaechen += zellen(e);
+  for (const [n, a] of speicher) { if (flaechen < FLAECHE || speicher.size < 3) break; if (!laufend.has(a) && a !== e && a.bild < jetzt() - 1) entferne(n); }
+  // Ist allein das Sichtbare zu viel, genügt es gröber. Sonst würde ständig verworfen, was gleich wieder gebraucht wird
+  if (flaechen > 2 * FLAECHE) { const z = haupt?.view.cam?.z; eng = { z, f: eng.z === z ? Math.max(1 / 8, eng.f / 2) : 1 / 2 }; for (const [n, a] of speicher) { if (flaechen < FLAECHE) break; if (!laufend.has(a) && a !== e) entferne(n); } }
   return e;
 }
 const holen = (k) => { const e = speicher.get(k); if (e) { speicher.delete(k); speicher.set(k, e); } return e; };
@@ -133,39 +152,31 @@ function ticken() {
   }, TAKT);
 }
 const starte = (e) => { if (e.fertig || !e.sim || e.halt) return; if (!laufend.has(e)) { laufend.add(e); e.ende ??= e.sim.takt + 420; } ticken(); };
-/** Große Zeichnungen rechnen im Hintergrund in kurzen Happen, damit die Bedienung flüssig bleibt */
-function hintergrund() {
-  if (arbeit || !warte.size) return;
-  arbeit = setTimeout(() => {
-    arbeit = 0; const t = performance.now();
-    while (performance.now() - t < 14 && warte.size) { const [k, { g, nach }] = warte.entries().next().value, r = g.next(); if (!r.done) continue; warte.delete(k); nach(r.value); haupt?.view.redrawSoon(); }
-    hintergrund();
-  }, 4);
-}
-function* ganz(el) { const sim = yield* ablauf(el); let i = 0; while (i++ < 420 && sim.schritt()) yield; sim.absetzen(); return sim; }
-const trocken = (k, sim) => ablegen(k, fertig(malen(sim, {})));
-/** Bild einer Pfütze. spaet: Ansicht am Bildschirm, darf später kommen (null) und zeigt nasse Farbe; sonst immer fertig getrocknet */
-function bildVon(el, spaet) {
-  const k = schluessel(el), e = holen(k);
-  if (e) {
-    if (spaet) { starte(e); return e; } if (e.fertig || !e.sim) return e;
-    return (e.trocken ||= malen(e.sim.kopie().trocknen(), {}));
+function* ganz(el, grob = 1) { const sim = yield* ablauf(el, 0, grob); let i = 0; while (i++ < 420 && sim.schritt()) yield; sim.absetzen(); return sim; }
+const trocken = (k, p) => { const da = speicher.get(k); if (da && (da.sim || da.q >= p.q)) return da; const e = lege(p, {}); e.fertig = true; return ablegen(k, e); };
+/** In kleinen Zeichnungen darf eine Pfütze einen Augenblick aufhalten, dafür ist sie sofort ganz da */
+const viele = () => kannThreads() && (haupt?.view.app?.store.layers.reduce((n, l) => n + l.items.length, 0) || 0) > 40;
+/** Bild einer Pfütze. spaet: Ansicht am Bildschirm, darf später kommen (null) und zeigt nasse Farbe; sonst immer fertig getrocknet. s: Gerätepixel je lokaler Einheit */
+function bildVon(el, spaet, s = Infinity, nurDa = false) {
+  const k = schluessel(el), e = holen(k); if (e) e.bild = jetzt();
+  if (!spaet) { if (e?.sim && !e.fertig) return (e.trocken ||= malen(e.sim.kopie().trocknen(), {})); return e?.q >= 1 ? e : trocken(k, durch(nassRoh(el))); }
+  if (e && !e.fertig) { starte(e); return e; }
+  const Z = zelleVon(el), g = s * Z * (eng.z === haupt?.view.cam?.z ? eng.f : 1), q = g > 0.5 ? 1 : Math.max(1 / 32, 2 ** Math.ceil(Math.log2(g))); if ((e && e.q >= q) || nurDa) return e || null;
+  if (!e) { // Weniges sofort rechnen, damit nichts aufblitzt
+    const t = performance.now(), b = nassBox(el); if (t - fenster > 250) { fenster = t; verbraucht = 0; }
+    if (!offen('nass') && verbraucht < 60 && (b[2] - b[0]) * (b[3] - b[1]) < (viele() ? 2.5e4 : 9e4) * Z * Z) { const n = trocken(k, durch(nassRoh(el, q))); fenster = performance.now(); verbraucht += fenster - t; return n; }
   }
-  if (spaet) {
-    if (warte.has(k)) return null; const t = performance.now(); if (t - fenster > 250) { fenster = t; verbraucht = 0; }
-    const b = nassBox(el), Z = zelleVon(el); if (warte.size || verbraucht > 60 || (b[2] - b[0]) * (b[3] - b[1]) > 9e4 * Z * Z) { warte.set(k, { g: ganz(el), nach: (sim) => trocken(k, sim) }); hintergrund(); return null; }
-    const n = trocken(k, durch(ganz(el))); fenster = performance.now(); verbraucht += fenster - t; return n;
-  }
-  return trocken(k, durch(ganz(el)));
+  const rein = ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }) => ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }), nackt = el.t === 'g' ? { t: 'g', n: el.n, c: el.c.map(rein) } : rein(el);
+  bestelle('n' + q + k, 'nass', { art: 'nass', el: nackt, q }, () => nassRoh(el, q), (p) => trocken(k, p)); return e || null;
 }
 /** Zeichnet eine Pfütze; false, wenn ihr Bild noch nicht fertig ist. S: lokal -> Gerätepixel */
 export function zeichneNass(ctx, el, S, env, a) {
-  const e = bildVon(el, env.spaet); if (!e) return false;
+  const e = bildVon(el, env.spaet, scaleOf(S), env.probe); if (!e) return false;
   if (env.spaet && !env.probe) { const r = boxOf(S, nassBox(el)), c = haupt?.view.drawnKey?.(); e.wo = e.cam === c && e.wo ? union(e.wo, r) : r; e.cam = c; }
   const { cv } = e, G = mul(S, [e.z, 0, 0, e.z, e.x, e.y]), v = boxOf(inv(G), [0, 0, env.w, env.h]), x0 = clamp(Math.floor(v[0]) - 1, 0, cv.width), y0 = clamp(Math.floor(v[1]) - 1, 0, cv.height), x1 = clamp(Math.ceil(v[2]) + 1, 0, cv.width), y1 = clamp(Math.ceil(v[3]) + 1, 0, cv.height);
   if (x1 <= x0 || y1 <= y0) return true;
   const arten = env.dark || !e.licht || env.leer ? ['cv'] : ['mal', 'licht'], misch = env.dark ? ['source-over'] : arten.length > 1 ? ['multiply', 'lighter'] : ['multiply'];
-  if (scaleOf(G) > 1.15 && !env.probe && scharf(ctx, e, el, G, env, a, arten, misch)) return true;
+  if (e.f && scaleOf(G) > 1.15 && !env.probe && scharf(ctx, e, el, G, env, a, arten, misch)) return true;
   const bild = (n) => (el.weg ? radiert(e, n, el.weg) : e[n]), put = (c, art) => { const M = mul(G, [x1 - x0, 0, 0, y1 - y0, x0, y0]); ctx.setTransform(...M); ctx.globalCompositeOperation = art; ctx.globalAlpha = a; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(c, x0, y0, x1 - x0, y1 - y0, 0, 0, 1, 1); };
   // Deckende Farbe: erst schluckt sie Licht des Untergrunds, dann gibt sie eigenes Streulicht dazu
   arten.forEach((n, i) => put(bild(n), misch[i]));
@@ -196,7 +207,7 @@ function scharf(ctx, e, el, G, env, a, arten, misch) {
   let b = seh(rand); if (Math.max(b[2] - b[0], b[3] - b[1]) > 4000) b = da; const w = b[2] - b[0], h = b[3] - b[1], q = Math.min(1, 4096 / Math.max(w, h), nass ? Math.sqrt(liveMass / (w * h)) : voll);
   const merke = (s) => { vergissFein(k); const n = w * h * q * q * arten.length; feine.set(k, { s, b, q: nass ? q : voll, v, zahl: n }); feinSumme += n; for (const o of feine.keys()) { if (feinSumme < FEIN || feine.size < 2) break; if (o !== k) vergissFein(o); } return s; };
   if (!gl) { // Ohne Grafikeinheit im Hintergrund, nur für die Ansicht, die gerade zu sehen ist
-    const c = haupt?.view.drawnKey?.(), n = 'fein' + k; for (const [o, j] of warte) if (j.sicht && j.sicht !== c) warte.delete(o); if (!env.grob && !warte.has(n)) { warte.set(n, { sicht: c, g: rechne(b, q), nach: (s) => merke(fertigen(s, b, q)) }); hintergrund(); } return false;
+    if (!env.grob) bestelle('fein' + k, 'nass', null, () => rechne(b, q), (s) => merke(fertigen(s, b, q))); return false;
   }
   const t = performance.now(), s = merke(fertigen(rechne(b, q, alt?.s), b, q)), ms = performance.now() - t; rest.ms -= ms; if (nass) liveMass = clamp(liveMass * clamp(16 / Math.max(1, ms), 0.6, 1.25), 1.2e5, 6e6); lege(s, b); return true;
 }
@@ -241,16 +252,16 @@ export class Pinselzug {
       } else this.dabei = []; // zu groß oder zu bunt: als eigene Lasur darüber
     }
     if (!sim) { const Z = zelleVon(z), [x0, y0, x1, y1] = gitter(strichBox(z), Z); sim = auftragen(new Nass(x0, y0, x1 - x0, y1 - y0, farbenVon([z]), undefined, Z), { ...z, m: I }); }
-    if (this.live) { speicher.delete(this.live.k); flaechen -= this.live.cv.width * this.live.cv.height; }
+    if (this.live) entferne(this.live.k);
     this.live = ablegen(schluessel(el), malen(sim, { sim, halt: true })); return el;
   }
   get ersetzt() { return new Set(this.dabei.map((o) => o.el.id)); }
   /** Strich ist fertig: ab jetzt läuft die Farbe */
   los() { if (!this.live) return; const e = this.live; for (const o of this.dabei) laufend.delete(o.e); this.live = null; e.halt = false; starte(e); }
-  weg() { if (this.live) { speicher.delete(this.live.k); flaechen -= this.live.cv.width * this.live.cv.height; this.live = null; } }
+  weg() { if (this.live) { entferne(this.live.k); this.live = null; } }
 }
 /** Fasst gleichzeitig entstandene Striche (Symmetrie) zu einer Pfütze zusammen */
 export const pfuetze = (list) => { const M = list[0].m, J = inv(M); return { id: uid(), t: 'g', n: 1, m: M, c: list.map((e) => ({ ...e, n: 1, m: mul(J, e.m) })) }; };
 /** Nur für Tests: läuft noch etwas? Zwischenspeicher leeren */
-export const laeuft = () => laufend.size + warte.size + (performance.now() - nachholen < 400 ? 1 : 0);
-export const vergiss = () => { speicher.clear(); laufend.clear(); warte.clear(); feine.clear(); flaechen = feinSumme = 0; };
+export const laeuft = () => laufend.size + offen('nass') + (performance.now() - nachholen < 400 ? 1 : 0);
+export const vergiss = () => { speicher.clear(); laufend.clear(); streiche('nass'); eng = { z: 0, f: 1 }; feine.clear(); flaechen = feinSumme = 0; };

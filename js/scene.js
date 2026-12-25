@@ -4,6 +4,7 @@ import { vectorize, sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, washBand, bandOf, stampStations, ribbon } from './brushes.js';
 import { generate } from './generators.js';
 import { hexToRgb, rgba } from './color.js';
+import { grobBox } from './spur.js';
 import { acrylBox, acrylFarbe, zeichneAcryl } from './acryl.js';
 import { istNass, rechenbar, nassBox, zeichneNass } from './aquarell.js';
 
@@ -68,6 +69,19 @@ export function localBox(el) {
   else if (el.t === 'g') for (const c of el.c) b = union(b, boxOf(c.m, localBox(c)));
   boxCache.set(el, b); return b;
 }
+const grobe = new WeakMap();
+/**
+ * Rahmen, der sicher groß genug ist, ohne das Element auszurechnen. So kostet von vielen Elementen nur das etwas, was zu sehen ist.
+ */
+export function sichtBox(el) {
+  if (el.t !== 's' && el.t !== 'a' && el.t !== 'g') return localBox(el);
+  let b = boxCache.get(el) || grobe.get(el); if (b) return b;
+  if (el.t === 'a') b = grobBox(el.ops);
+  else if (el.t === 'g') { b = emptyBox(); for (const c of el.c) b = union(b, boxOf(c.m, sichtBox(c))); }
+  else { b = emptyBox(); for (let i = 0; i < el.p.length; i += 3) addPt(b, el.p[i], el.p[i + 1]); b = grow(b, el.s * Math.max(1.6, brushOf(el.b).max * 0.7) + 4 + Math.max(b[2] - b[0], b[3] - b[1]) * 0.1); if (el.nei) b[3] += el.s * 1.2 * el.nei; }
+  grobe.set(el, b); return b;
+}
+export const zuSehen = (el, S, r) => hits(boxOf(mul(S, el.m), sichtBox(el)), r);
 export const worldBox = (el, m) => boxOf(m ? mul(m, el.m) : el.m, localBox(el));
 export const boxOfAll = (els) => els.reduce((b, e) => union(b, worldBox(e)), emptyBox());
 
@@ -139,8 +153,8 @@ function drawGroup(ctx, el, S, env, a, sb) {
 export function drawEl(ctx, el, S0, env, alpha = 1) {
   const S = mul(S0, el.m), k = scaleOf(S);
   if (!(k > 0) || !Number.isFinite(k)) return;
-  const lb = localBox(el); if (isEmpty(lb)) return;
-  const sb = boxOf(S, lb), view = [0, 0, env.w, env.h];
+  const view = [0, 0, env.w, env.h]; if (!hits(boxOf(S, sichtBox(el)), view)) return;
+  const lb = localBox(el); if (isEmpty(lb)) return; const sb = boxOf(S, lb);
   if (!hits(sb, view) || Math.max(sb[2] - sb[0], sb[3] - sb[1]) < 0.25) return;
   const a = alpha * (el.o ?? 1);
   // Nasse Farbe wird gerechnet. Bis ihr Bild fertig ist, steht der einfache Strich da. Die Deckkraft eines Strichs ist dort seine Pigmentmenge.
@@ -188,7 +202,11 @@ function drawStroke(ctx, el, S, k, env, deep, sb, a) {
   const places = () => cached('st', () => stampStations(br, el.s, sample(geo, Math.min(0.2, el.s * 0.02), null, el.s * 0.8)), 0);
   const mult = br.comp === 'multiply' && !env.dark;
   if (br.kind === 'spray') { drawSpray(ctx, el, S, K, env, a, br, places()); return; }
-  if (br.kind === 'wash') { drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult, deep ? rect : null, K); return; }
+  if (br.kind === 'wash' && el.n && env.spaet && (env.wasch ??= 40) <= 0) { // Sehr viele auf einmal: bis die Farbe gerechnet ist, genügt die Fläche
+    if (mult) ctx.globalCompositeOperation = 'multiply'; ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); ctx.globalAlpha = a * 0.6; ctx.lineWidth = el.s * br.w(0.5); ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = el.c;
+    ctx.stroke(keep(pathCache, el.p, 'mitte', () => { const P = new Path2D(), p = el.p, d = Math.max(3, 3 * Math.floor(p.length / 90)); P.moveTo(p[0], p[1]); for (let i = d; i < p.length; i += d) P.lineTo(p[i], p[i + 1]); P.lineTo(p[p.length - 3] + 0.01, p[p.length - 2]); return P; }, 8)); return;
+  }
+  if (br.kind === 'wash') { const t = performance.now(); drawWash(ctx, el, S, env, sb, a, br, runs, tol, cached, mult, deep ? rect : null, K); if (env.wasch) env.wasch -= Math.max(performance.now() - t, ((Math.min(env.w, sb[2]) - Math.max(0, sb[0])) * (Math.min(env.h, sb[3]) - Math.max(0, sb[1]))) / 3e3); return; }
   if (mult) ctx.globalCompositeOperation = 'multiply';
   const st = br.kind === 'stamp' ? places() : null; let path;
   if (deep) { path = toPath(tf(strokePolys(br, el.s, br.id === 'perlen' ? [] : runs(), tol, rect, st), S, SCREEN(env))); ctx.setTransform(1, 0, 0, 1, 0, 0); }
@@ -324,7 +342,7 @@ export function hitEl(el, x, y, r, m, wide = 0.7) {
   const M = m ? mul(m, el.m) : el.m;
   if (!scaleOf(M)) return false;
   // Der Kreis der Welt ist im Element bei freier Skalierung eine Ellipse: ihr Rahmen genügt zum Aussortieren
-  const c = boxOf(inv(M), [x - r, y - r, x + r, y + r]), b = localBox(el);
+  const c = boxOf(inv(M), [x - r, y - r, x + r, y + r]); if (!hits(sichtBox(el), c)) return false; const b = localBox(el);
   if (!hits(b, c) || (el.t !== 'a' && wegRadiert(el, ...apply(inv(M), x, y)))) return false;
   if (el.t === 'g') return el.c.some((q) => hitEl(q, x, y, r, M));
   const [lx, ly] = apply(inv(M), x, y);
@@ -373,7 +391,7 @@ export function eraseAt(el, x, y, r, m) {
   if (el.t === 'a' || (el.n && rechenbar(el))) { const q = radiereNass(el, x, y, r, m); return q === el ? el : q; }
   const M = m ? mul(m, el.m) : el.m;
   if (el.t === 'g') {
-    if (!hits(boxOf(M, localBox(el)), [x - r, y - r, x + r, y + r])) return el;
+    if (!hits(boxOf(M, sichtBox(el)), [x - r, y - r, x + r, y + r]) || !hits(boxOf(M, localBox(el)), [x - r, y - r, x + r, y + r])) return el;
     let ch = false; const c = [];
     for (const e of el.c) { const q = eraseAt(e, x, y, r, M); if (q === e) c.push(e); else { ch = true; c.push(...q); } }
     return ch ? (c.length ? [{ ...el, c }] : []) : el;

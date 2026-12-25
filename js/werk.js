@@ -1,0 +1,36 @@
+// Rechnet Farbbilder (Aquarell, Acryl) neben der Bedienung her: in eigenen Threads, sonst in kurzen Happen dazwischen.
+// Gerechnet wird nur, was gerade zu sehen ist. Aufträge, die im letzten vollständigen Bild niemand mehr wollte, entfallen.
+const liste = new Map(), zahl = {}, fort = (k) => { zahl[liste.get(k).von]--; liste.delete(k); }; let threads, tot = false, nr = 0, bild = 1, uhr = 0, haupt = null, imBild = false;
+export const verbindeWerk = (view) => { haupt = view; };
+/** Die Ansicht beginnt ein vollständiges Bild: Wer jetzt nicht noch einmal gefragt wird, ist nicht mehr zu sehen */
+export const bildAnfang = () => { bild++; imBild = true; }, bildEnde = () => { imBild = false; };
+export const jetzt = () => bild;
+const starten = () => {
+  if (threads || tot) return threads || []; threads = [];
+  try {
+    const zahl = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+    for (let i = 0; i < zahl; i++) { const w = new Worker(new URL('./werker.js', import.meta.url), { type: 'module' }), t = { w, offen: 0 }; w.onmessage = ({ data }) => { t.offen--; ende(data); }; w.onerror = (e) => { e.preventDefault?.(); aus(); }; threads.push(t); }
+  } catch { aus(); } return threads || [];
+};
+/** Threads gehen hier nicht: alles Offene wird im Hauptthread gerechnet */
+function aus() { tot = true; for (const t of threads || []) t.w.terminate(); threads = null; for (const a of liste.values()) a.nr = 0; los(); }
+export const kannThreads = () => !tot && typeof Worker === 'function' && starten().length > 0;
+function ende({ nr: n, r, fehler }) {
+  for (const [k, a] of liste) if (a.nr === n) { if (fehler) { console.warn('Farbbild:', fehler); a.daten = null; a.nr = 0; break; } fort(k); a.nach(r); haupt?.redrawSoon(); break; } los();
+}
+/** daten: {art, …} für werker.js oder null, wenn nur der Hauptthread es kann. gen(): dieselbe Rechnung in Happen. nach(Ergebnis) */
+export function bestelle(k, von, daten, gen, nach) {
+  const a = liste.get(k); if (a) { if (imBild || a.bild === Infinity) a.bild = Math.max(a.bild, bild); return; } liste.set(k, { von, daten, gen, nach, bild: imBild ? bild : Infinity, nr: 0, g: null }); zahl[von] = (zahl[von] || 0) + 1; uhr ||= setTimeout(schritt, 0);
+}
+function los() { if (liste.size) uhr ||= setTimeout(schritt, 4); }
+function schritt() {
+  uhr = 0; for (const [k, a] of liste) if (a.bild < bild && !a.nr) fort(k); let hier = null; const frei = kannThreads();
+  for (const a of liste.values()) {
+    if (a.nr) continue; if (!frei || !a.daten) { hier ||= a; continue; }
+    const t = threads.reduce((m, w) => (w.offen < m.offen ? w : m)); if (t.offen > 1) { if (hier) break; continue; } a.nr = ++nr; t.offen++; t.w.postMessage({ nr: a.nr, ...a.daten });
+  }
+  if (!hier) return; const t = performance.now();
+  while (performance.now() - t < 12) { hier.g ||= hier.gen(); const r = hier.g.next(); if (!r.done) continue; for (const [k, a] of liste) if (a === hier) fort(k); hier.nach(r.value); haupt?.redrawSoon(); break; } los();
+}
+export const offen = (von) => zahl[von] || 0;
+export const streiche = (von) => { for (const [k, a] of liste) if (a.von === von) fort(k); };

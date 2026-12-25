@@ -288,4 +288,16 @@ describe('Leistung', () => {
     });
     console.log('Leistung (ms je Bild)', JSON.stringify(r)); assert.ok(r.ziehen < r.voll * 0.7, 'Ziehen darf nicht jedes Bild alles neu zeichnen'); assert.ok(r.zoomen < r.voll * 0.7, 'Zoomen');
   }));
+
+  test('2000 Aquarelle und Güsse: nur Sichtbares wird gerechnet, die Bedienung bleibt frei', () => mit(async ({ page, app }) => {
+    const r = await app(async () => {
+      const A = await import('/js/acryl.js'), Q = await import('/js/aquarell.js'), W = await import('/js/werk.js'), F = ['#b0123f', '#2746b8', '#f7e017', '#1488c4']; let s = 7; const z = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+      const it = Array.from({ length: 2000 }, (_, i) => { const m = [1, 0, 0, 1, z() * 12000 - 6000, z() * 8000 - 4000]; if (i % 2) return { id: 'g' + i, t: 'a', m, mi: 0.12, ops: Array.from({ length: 12 }, (_, k) => (k < 4 ? [0, z() * 30 - 15, z() * 30 - 15, 10 + z() * 20, F[(i + k) % 4]] : [1, z() * 60 - 30, z() * 60 - 30, z() * 12 - 6, z() * 12 - 6, 10])) }; const p = []; for (let j = 0; j < 20; j++) p.push(j * 6, Math.sin(j / 4 + i) * 20, 0.5); return strich('a' + i, p, { b: 'aqua', n: 1, w: 0.5, s: 20, m, c: F[i % 4] }); });
+      let gerechnet = 0; const echt = CanvasRenderingContext2D.prototype.putImageData; CanvasRenderingContext2D.prototype.putImageData = function (...a) { gerechnet++; return echt.apply(this, a); };
+      leer(...it); V.setCam({ x: 0, y: 0, z: 1 }, false); const t0 = performance.now(); V.frame(); const erstes = performance.now() - t0, b = V.toWorld(0, 0), e = V.toWorld(V.W, V.H), sichtbar = it.filter(({ m }) => m[4] > b[0] - 200 && m[5] > b[1] - 200 && m[4] < e[0] + 200 && m[5] < e[1] + 200).length;
+      const pausen = []; let l = performance.now(); while ((A.acrylLaeuft() || Q.laeuft()) && performance.now() - t0 < 20000) { await new Promise((o) => setTimeout(o)); pausen.push(performance.now() - l); l = performance.now(); } CanvasRenderingContext2D.prototype.putImageData = echt;
+      const schieben = []; for (let i = 0; i < 15; i++) { const t = performance.now(); V.pan(-10, 4); V.frame(); V.ctx.getImageData(0, 0, 1, 1); schieben.push(performance.now() - t); } return { threads: W.kannThreads(), offen: A.acrylLaeuft() + Q.laeuft(), sichtbar, gerechnet, erstes: Math.round(erstes), pause: Math.round(Math.max(...pausen, 0)), schieben: Math.round(schieben.sort((a, b) => a - b)[7]) };
+    });
+    console.log('2000 Farbflächen', JSON.stringify(r)); assert.equal(r.threads, true); assert.equal(r.offen === 0 || r.offen < r.sichtbar, true); assert.ok(r.sichtbar > 10 && r.gerechnet > 5 && r.gerechnet < r.sichtbar * 5, `gerechnet ${r.gerechnet} bei ${r.sichtbar} sichtbaren`); assert.ok(r.erstes < 1500 && r.pause < 700 && r.schieben < 60, 'flüssig');
+  }));
 });

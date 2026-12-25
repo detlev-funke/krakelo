@@ -1,5 +1,6 @@
 // Acryl auf der Grafikeinheit: dieselbe Rückverfolgung wie in acryl.js, für jeden Bildpunkt direkt aus den Handgriffen.
 // Kanten sind dadurch in jeder Vergrößerung scharf und geglättet. Ohne WebGL 2 rechnet acryl.js selbst.
+import { baue, kacheln, aufwand, wirkung } from './spur.js';
 const KACHEL = 1024, GANZ = 4e5; // Kacheln halten den Speicher klein. GANZ: Bildpunkte für die Übersicht über den ganzen Guss
 const KOPF = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;`;
@@ -80,16 +81,16 @@ function start() {
     cv.addEventListener('webglcontextlost', () => { G = undefined; }); g.bindVertexArray(g.createVertexArray()); g.disable(g.BLEND);
     G = { cv, g, prog, fb: g.createFramebuffer(), weit: !!g.getExtension('EXT_color_buffer_float'), max: Math.min(4096, g.getParameter(g.MAX_TEXTURE_SIZE)), frisch: null }; G.eck = tafel(1, 1);
     // Wie schnell ist das Gerät? Ein kleiner Probelauf, beim ersten Mal wird noch übersetzt
-    const ops = Array.from({ length: STUECK }, (_, i) => [2, i * 9, i * 7, 200, 0.1]), n = 384, A = tafel(n, n, null, G.weit), werte = { b: [0, 0, 1], j: [0.5, 0.5], t: [0, 0], erst: true, nur: false, s: [0, 0, 0, 0], u: [0, 0, 0, 0], ...stueck(ops, 0, STUECK, null, 0, 0) }; let t = 0;
+    const ops = Array.from({ length: STUECK }, (_, i) => [2, i * 9, i * 7, 200, 0.1]), n = 384, A = tafel(n, n, null, G.weit), werte = { b: [0, 0, 1], j: [0.5, 0.5], t: [0, 0], erst: true, nur: false, s: [0, 0, 0, 0], u: [0, 0, 0, 0], ...stueck(ops, reihe(0, STUECK), null, 0, 0) }; let t = 0;
     for (let i = 0; i < 3; i++) { t = performance.now(); gang(G.weit ? 'ort' : 'zug', [A], n, n, {}, werte); warte(); t = performance.now() - t; } weg(A); tempo = (n * n * STUECK) / Math.max(0.2, t); pixel = clamp(tempo, 1.2e5, 4e6);
   } catch (e) { G = null; console.warn('Acryl ohne Grafikeinheit:', e.message); }
   return G;
 }
 export const kannGL = () => !!start() && !G.g.isContextLost();
 /** Kann die Grafikeinheit den Ausschnitt genau rechnen (Speicher, Rechengenauigkeit)? Dann die geschätzte Dauer in ms, sonst Infinity */
-export function dauerGL(b, k, n) {
+export function dauerGL(b, k, ops, n = ops.length) {
   if (!kannGL() || !G.weit) return Infinity; const [w, h] = masse(b, k); if (w > G.max || h > G.max || w * h > 6e6 || Math.max(1000, ...b.map(Math.abs)) * k * 6e-8 * Math.sqrt(n + 1) > 0.15) return Infinity;
-  return (w * h * (n * 1.6 + 40)) / tempo;
+  return (w * h * (aufwand(ops, n, b) * 1.6 + 40)) / tempo;
 }
 function tafel(w, h, daten, weit = false) {
   const { g } = G, t = g.createTexture(); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, t); const F = weit ? g.NEAREST : g.LINEAR; for (const [k, v] of [[g.TEXTURE_MIN_FILTER, F], [g.TEXTURE_MAG_FILTER, F], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v);
@@ -104,10 +105,11 @@ function gang(name, ziele, w, h, tafeln, werte, x = 0, y = 0, dazu = false) {
   for (const [k, v] of Object.entries(werte)) { if (!u[k]) continue; if (k === 'n' || typeof v === 'boolean') g.uniform1i(u[k], +v); else if (k === 'o' || k === 'f') g.uniform3fv(u[k], v); else if (typeof v === 'number') g.uniform1f(u[k], v); else g[`uniform${v.length}f`](u[k], ...v); }
   if (dazu) { g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE); } g.drawArrays(g.TRIANGLES, 0, 3); if (dazu) g.disable(g.BLEND);
 }
-/** Handgriffe ab … bis als Zahlen, der letzte zuerst. mx, my: neue Mitte, damit die Zahlen klein bleiben */
-function stueck(ops, ab, bis, farbe, mx, my) {
+const reihe = (ab, bis) => { const l = []; for (let e = bis - 1; e >= ab; e--) l.push(e); return l; };
+/** Die Handgriffe aus der Liste l als Zahlen, der letzte zuerst. mx, my: neue Mitte, damit die Zahlen klein bleiben */
+function stueck(ops, l, farbe, mx, my) {
   const o = new Float32Array(STUECK * 6), f = new Float32Array(STUECK * 3); let i = 0;
-  for (let e = bis - 1; e >= ab; e--, i++) { const p = ops[e], q = i * 6; if (p[0] === 3) o.set([3, p[3] - mx, p[4] - my, p[1], p[2], p[5]], q); else o.set([p[0], p[1] - mx, p[2] - my, p[3], p[0] === 1 || p[0] === 2 ? p[4] : 0, p[5] || 0], q); if (p[0] === 0) f.set(farbe(p[4]), i * 3); }
+  for (; i < l.length; i++) { const p = ops[l[i]], q = i * 6; if (p[0] === 3) o.set([3, p[3] - mx, p[4] - my, p[1], p[2], p[5]], q); else o.set([p[0], p[1] - mx, p[2] - my, p[3], p[0] === 1 || p[0] === 2 ? p[4] : 0, p[5] || 0], q); if (p[0] === 0) f.set(farbe(p[4]), i * 3); }
   return { n: i, o, f };
 }
 /** Lässt enge Spalte in A zulaufen und legt das Ergebnis nach ziel */
@@ -116,23 +118,26 @@ function schliesse(A, ziel, w, h, k, spalt, fein = 3) {
   gang('platz', [p], W, H, { S: A }, { R, gr: [W, H] }); gang('abstand', [q], W, H, { S: p }, { R, gr: [W, H] }); gang('zu', [ziel], w, h, { S: A, P: q }, { R: (R * k) / kb, A: R + 1.4, g: Math.max(1, k / kb) }); weg(p, q);
 }
 /** Tafel als Bild, mit Wulst */
-function zeige(t, k, glanz = true, c = document.createElement('canvas')) {
+function zeige(t, k, glanz = true, c = document.createElement('canvas'), teil = null) {
   const { cv } = G, kb = Math.min(k, 1.3), W = Math.max(1, Math.round((t.w * kb) / k)), H = Math.max(1, Math.round((t.h * kb) / k)); let p = null, q = null; if (glanz) { p = tafel(W, H); q = tafel(W, H); gang('weich', [p], W, H, { S: t }, { r: [1, 0], um: false, gr: [W, H] }); gang('weich', [q], W, H, { S: p }, { r: [0, 1], um: true, gr: [W, H] }); }
-  if (cv.width < t.w || cv.height < t.h) { cv.width = Math.max(cv.width, t.w); cv.height = Math.max(cv.height, t.h); } if (c.width !== t.w || c.height !== t.h) { c.width = t.w; c.height = t.h; }
-  gang('bild', null, t.w, t.h, { S: t, H: q }, { g: glanz ? kb * 0.7 : 0 }); const x = c.getContext('2d'); x.globalCompositeOperation = 'copy'; x.drawImage(cv, 0, cv.height - t.h, t.w, t.h, 0, 0, t.w, t.h); x.globalCompositeOperation = 'source-over'; weg(p, q); return c;
+  if (cv.width < t.w || cv.height < t.h) { cv.width = Math.max(cv.width, t.w); cv.height = Math.max(cv.height, t.h); } if (!teil && (c.width !== t.w || c.height !== t.h)) { c.width = t.w; c.height = t.h; }
+  gang('bild', null, t.w, t.h, { S: t, H: q }, { g: glanz ? kb * 0.7 : 0 }); const x = c.getContext('2d'); if (teil) { const [a, b, w, h, X, Y] = teil; x.clearRect(X, Y, w, h); x.drawImage(cv, a, cv.height - t.h + b, w, h, X, Y, w, h); weg(p, q); return c; }
+  x.globalCompositeOperation = 'copy'; x.drawImage(cv, 0, cv.height - t.h, t.w, t.h, 0, 0, t.w, t.h); x.globalCompositeOperation = 'source-over'; weg(p, q); return c;
 }
 const masse = (b, k) => [Math.max(1, Math.ceil((b[2] - b[0]) * k - 1e-6)), Math.max(1, Math.ceil((b[3] - b[1]) * k - 1e-6))];
 const PROBEN = Array.from({ length: 8 }, (_, e) => [(e + 0.5) / 8, (((e * 3) & 7) + 0.5) / 8]);
 /** Rechnet die ersten n Handgriffe im Ausschnitt b genau, in Happen. Ergebnis: Tafel ohne Wulst, null nach einem Verlust der Grafikeinheit */
 function* tafelAus(ops, n, b, k, farbe, spalt, takt = false) {
-  const da = G, [w, h] = masse(b, k), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, kw = Math.min(w, KACHEL), kh = Math.min(h, KACHEL), teile = [], alle = [], neu = (...a) => { const t = tafel(...a); alle.push(t); return t; };
-  for (let e = n; e > 0 || !teile.length; e -= STUECK) teile.push(stueck(ops, Math.max(0, e - STUECK), Math.max(0, e), farbe, mx, my));
+  const da = G, [w, h] = masse(b, k), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, kw = Math.min(w, KACHEL), kh = Math.min(h, KACHEL), alle = [], neu = (...a) => { const t = tafel(...a); alle.push(t); return t; };
+  // Jede Kachel bekommt nur die Handgriffe, die dort etwas bewirken. Leere Kacheln kosten nichts
+  const teile = kacheln(baue(ops).z, n, b[0], b[1], k, [0, 0, w, h], 1.5e6, KACHEL).teile.filter((t) => t.l.length); for (const t of teile) { t.s = []; for (let e = 0; e < t.l.length; e += STUECK) t.s.push(stueck(ops, t.l.subarray(e, e + STUECK), farbe, mx, my)); }
   try {
-    let P = neu(kw, kh, null, true), Q = neu(kw, kh, null, true); const C = neu(w, h), A = neu(w, h), E = neu(w, h), Z = neu(w, h);
+    let P = neu(kw, kh, null, true), Q = neu(kw, kh, null, true), schuld = 0; const C = neu(w, h), A = neu(w, h), E = neu(w, h), Z = neu(w, h);
     const lauf = function* (ziel, j, nur, g) {
-      for (let y = 0; y < h; y += kh) for (let x = 0; x < w; x += kw) {
-        for (let i = 0; i < teile.length; i++) { gang('ort', [Q], kw, kh, { S: P, E }, { b: [b[0] - mx, b[1] - my, k], j, t: [x, y], erst: !i, nur, ...teile[i] }); [P, Q] = [Q, P]; if (takt) { warte(); yield; if (G !== da) return; } }
-        gang('summe', [ziel], Math.min(kw, w - x), Math.min(kh, h - y), { S: P }, { t: [x, y], g }, x, y, nur);
+      for (const t of teile) {
+        if (nur && t.eins) continue;
+        for (let i = 0; i < t.s.length; i++) { gang('ort', [Q], t.w, t.h, { S: P, E }, { b: [b[0] - mx, b[1] - my, k], j, t: [t.x, t.y], erst: !i, nur, ...t.s[i] }); [P, Q] = [Q, P]; schuld += t.w * t.h * (t.s[i].n + 10); if (takt && schuld > tempo * 8) { schuld = 0; warte(); yield; if (G !== da) return; } }
+        gang('summe', [ziel], t.w, t.h, { S: P }, { t: [t.x, t.y], g }, t.x, t.y, nur);
       }
     };
     yield* lauf(C, [0.5, 0.5], false, 1); if (G !== da) return null; gang('kante', [A, E], w, h, { S: C }, {}); for (const j of PROBEN) { yield* lauf(A, j, true, 1 / 8); if (G !== da) return null; }
@@ -153,28 +158,44 @@ export class Zug {
   get gilt() { return this.da === G; }
   #zieh(ops, ab, bis, b, k) {
     const [w, h] = masse(b, k), { S, U } = this, A = tafel(w, h), Z = tafel(w, h), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, lage = (t) => (t ? [t.x - mx, t.y - my, t.k, 0] : [0, 0, 0, 0]);
-    gang('zug', [A], w, h, { S, U }, { b: [b[0] - mx, b[1] - my, k], s: lage(S), u: lage(U), ...stueck(ops, ab, bis, this.farbe, mx, my) }); schliesse(A, Z, w, h, k, this.spalt); weg(A); return { ...Z, x: b[0], y: b[1], k, b };
+    gang('zug', [A], w, h, { S, U }, { b: [b[0] - mx, b[1] - my, k], s: lage(S), u: lage(U), ...stueck(ops, reihe(ab, bis), this.farbe, mx, my) }); schliesse(A, Z, w, h, k, this.spalt); weg(A); return { ...Z, x: b[0], y: b[1], k, b };
   }
   #genau(ops, n, b, k) { return durch(tafelAus(ops, n, b, k, this.farbe, this.spalt)); }
   /** Neuer Zwischenstand nach bis Handgriffen, möglichst genau gerechnet statt aus dem vorigen verzerrt */
   #stand(ops, bis, b, K, k, voll, ku) {
-    const F = G.frisch, anfang = !this.S; let S = null, U = null; if (dauerGL(b, K, bis) < (anfang ? 150 : 40) || (F && F.ops === this.alt && F.k > K * 0.99)) k = K; // so scharf wie der Bildschirm
-    if (anfang && F && bis === this.fest && F.ops === this.alt && F.k > k * 0.99 && enthaelt(F.b, b)) { S = F; G.frisch = null; } else if (dauerGL(b, k, bis) < (anfang ? 150 : 40)) S = this.#genau(ops, bis, b, k);
-    if (dauerGL(voll, ku, bis) < (anfang ? 150 : 40)) U = this.#genau(ops, bis, voll, ku);
+    const F = G.frisch, anfang = !this.S; let S = null, U = null; if (dauerGL(b, K, ops, bis) < (anfang ? 150 : 40) || (F && F.ops === this.alt && F.k > K * 0.99)) k = K; // so scharf wie der Bildschirm
+    if (anfang && F && bis === this.fest && F.ops === this.alt && F.k > k * 0.99 && enthaelt(F.b, b)) { S = F; G.frisch = null; } else if (dauerGL(b, k, ops, bis) < (anfang ? 150 : 40)) S = this.#genau(ops, bis, b, k);
+    if (dauerGL(voll, ku, ops, bis) < (anfang ? 150 : 40)) U = this.#genau(ops, bis, voll, ku);
     if (S && U) { weg(this.S, this.U); this.S = S; this.U = U; this.ab = bis; return; } weg(S, U);
     if (anfang) { this.ab = this.fest; if (this.fest) { this.glanz = false; const lade = (b, k) => { const e = this.vorlage(b, k); return { ...tafel(e.cv.width, e.cv.height, e.cv), x: b[0], y: b[1], k: e.k, b }; }; const alt = this.vorlage.voll; this.S = lade(alt.enge, alt.k); this.U = lade(alt.b, Math.min(alt.k, Math.sqrt(GANZ / ((alt.b[2] - alt.b[0]) * (alt.b[3] - alt.b[1]))))); } }
     while (this.ab < bis) { const e = Math.min(bis, this.ab + STUECK), s = this.#zieh(ops, this.ab, e, b, k), u = this.#zieh(ops, this.ab, e, voll, ku); weg(this.S, this.U); this.S = s; this.U = u; this.ab = e; }
   }
+  /**
+   * Was sich seit dem letzten Bild geändert hat, in Bildpunkten: Ein Stäbchen bewegt nur Farbe in seiner Nähe.
+   * Ergebnis: {innen, aussen} mit dem Rand, den Zulaufen und Wulst brauchen, oder null, wenn alles neu muss
+   */
+  #teil(ops, n, b) {
+    const L = this.letzt; if (!L || L.S !== this.S || L.b.some((v, i) => v !== b[i])) return null; let i = Math.min(n, L.n); while (i > this.ab && ops[i - 1] !== L.ops[i - 1]) i--;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const o of [...L.ops.slice(i, L.n), ...ops.slice(i, n)]) { const w = wirkung(o); if (!w) return null; x0 = Math.min(x0, w[0] - w[2]); y0 = Math.min(y0, w[1] - w[2]); x1 = Math.max(x1, w[0] + w[2]); y1 = Math.max(y1, w[1] + w[2]); }
+    const { k } = L, [w, h] = masse(b, k), m = Math.ceil(18 * Math.max(k, 1)), r = (d) => [clamp(Math.floor((x0 - b[0]) * k) - d, 0, w), clamp(Math.floor((y0 - b[1]) * k) - d, 0, h), clamp(Math.ceil((x1 - b[0]) * k) + d, 0, w), clamp(Math.ceil((y1 - b[1]) * k) + d, 0, h)], innen = x1 > x0 ? r(m) : [0, 0, 0, 0], aussen = x1 > x0 ? r(2 * m) : innen, c = Math.max(1, (k * this.spalt) / 3);
+    // Auf das Raster gelegt, in dem enge Spalte gesucht werden: So läuft im Teilbild dasselbe zu wie im ganzen
+    if (x1 > x0) [w, h, w, h].forEach((v, i) => { const e = aussen[i], q = i < 2 ? Math.round(Math.floor(e / c) * c) : Math.round(Math.ceil(e / c) * c); aussen[i] = clamp(q, 0, v); });
+    return (aussen[2] - aussen[0]) * (aussen[3] - aussen[1]) > w * h * 0.6 ? null : { innen, aussen, k };
+  }
   /** Bild im Ausschnitt b. voll: Ausschnitt des ganzen Gusses, K: Gerätepixel je Einheit */
   bild(ops, b, voll, K) {
-    const zeit = performance.now(), n = ops.length, vor = Math.max(this.fest, n - 1), w = b[2] - b[0], h = b[3] - b[1], kv = Math.min(K, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(6e6 / (w * h))), schnell = !this.S && dauerGL(b, kv, n) < 20, k = schnell ? kv : Math.min(kv, Math.sqrt(pixel / (w * h))), ku = this.ku(voll, k); let t;
-    if (schnell) t = this.#genau(ops, n, b, k);
-    else { if (!this.S || n - this.ab > STUECK || (n - this.ab > 12 && dauerGL(b, k, vor) < 25)) this.#stand(ops, vor, b, kv, k, voll, ku); t = this.#zieh(ops, this.ab, n, b, k); }
-    this.cv = zeige(t, k, this.glanz, this.cv); weg(t); warte(); if (!schnell && n > this.ab) pixel = clamp(pixel * clamp(28 / Math.max(1, performance.now() - zeit), 0.75, 1.6), 1.2e5, 6e6); return { cv: this.cv, x: b[0], y: b[1], k, b };
+    const zeit = performance.now(), n = ops.length, vor = Math.max(this.fest, n - 1), w = b[2] - b[0], h = b[3] - b[1], kv = Math.min(K, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(6e6 / (w * h))), schnell = !this.S && dauerGL(b, kv, ops, n) < 20, k = schnell ? kv : Math.min(kv, Math.sqrt(pixel / (w * h))), ku = this.ku(voll, k), neu = !this.S || n - this.ab > STUECK || (n - this.ab > 12 && dauerGL(b, k, ops, vor) < 25); let t;
+    const T = schnell || neu ? null : this.#teil(ops, n, b);
+    if (T) {
+      const [x, y, X, Y] = T.aussen, [u, v, U, V] = T.innen; this.letzt = { ...this.letzt, ops: ops.slice(), n }; if (U > u && V > v) { t = this.#zieh(ops, this.ab, n, [b[0] + x / T.k, b[1] + y / T.k, b[0] + X / T.k, b[1] + Y / T.k], T.k); zeige(t, T.k, this.glanz, this.cv, [u - x, v - y, U - u, V - v, u, v]); weg(t); warte(); }
+      return { cv: this.cv, x: b[0], y: b[1], k: T.k, b };
+    }
+    if (schnell) t = this.#genau(ops, n, b, k); else { if (neu) this.#stand(ops, vor, b, kv, k, voll, ku); t = this.#zieh(ops, this.ab, n, b, k); }
+    this.cv = zeige(t, k, this.glanz, this.cv); weg(t); warte(); if (!schnell && n > this.ab) pixel = clamp(pixel * clamp(28 / Math.max(1, performance.now() - zeit), 0.75, 1.6), 1.2e5, 6e6); this.letzt = schnell ? null : { ops: ops.slice(), n, b, k, S: this.S }; return { cv: this.cv, x: b[0], y: b[1], k, b };
   }
   ku(voll, k) { const w = voll[2] - voll[0], h = voll[3] - voll[1]; return Math.min(k, (G.max / Math.max(w, h)) * 0.999, Math.sqrt(GANZ / (w * h))); }
   /** Übersicht über den ganzen Guss, auch außerhalb des Sichtbaren */
-  ganz(ops, voll, K) { const k = this.ku(voll, K); if (n(ops) - this.ab > STUECK) return null; const t = dauerGL(voll, k, ops.length) < 60 || !this.S ? this.#genau(ops, ops.length, voll, k) : this.#zieh(ops, this.ab, ops.length, voll, k), cv = zeige(t, k, this.glanz); weg(t); return { cv, x: voll[0], y: voll[1], k, b: voll }; }
+  ganz(ops, voll, K) { const k = this.ku(voll, K); if (n(ops) - this.ab > STUECK) return null; const t = dauerGL(voll, k, ops) < 60 || !this.S ? this.#genau(ops, ops.length, voll, k) : this.#zieh(ops, this.ab, ops.length, voll, k), cv = zeige(t, k, this.glanz); weg(t); return { cv, x: voll[0], y: voll[1], k, b: voll }; }
   ende() { if (this.gilt) weg(this.S, this.U); this.S = this.U = null; }
 }
 const n = (l) => l.length;
