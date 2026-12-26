@@ -240,7 +240,7 @@ export function flickbar(el, s, d = null) {
   if (!(beckenEl(el) || rechenbar(el)) || el.live || (el.fl?.length || 0) >= FLICKEN) return false; if (!s) return true;
   if (!s.length || (el.fl || []).reduce((n, f) => n + zahlen(f.s), zahlen(s)) > FLICKZAHLEN) return false; if (beckenEl(el)) return true; const f = { s, d }; return flickenVon({ ...el, fl: [...(el.fl || []), f] }).l.includes(f);
 }
-/** Neues Element, in dem der Umriss s (Maße von el) mit der Farbe von x + d gefüllt ist; d null: glatt vom Umriss her. Geht es nicht, bleibt el, wie es ist */
+/** Neues Element, in dem der Umriss s (Maße von el) mit der Farbe von x + d gefüllt ist; d null: vom Umriss her, mit der Körnung des Papiers. Geht es nicht, bleibt el, wie es ist */
 export function flicke(el, s, d) { if (!flickbar(el, s, d)) return el; const fl = [...(el.fl || []), { s, d: d ? [d[0], d[1]] : null }]; vorher.set(fl, el); return { ...el, fl }; }
 /** Flicken der Gruppe el für ihr Mitglied c, wenn sie aufgelöst wird. Der Ausgleich addiert sich über alle Striche zu demselben Bild */
 export function flickenFuer(el, c) {

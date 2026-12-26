@@ -60,8 +60,30 @@ function kern(on, nx, ny, n) {
 }
 /** Nimmt aus Z, was mit nichts Bekanntem zusammenhängt: Dort gäbe es nichts fortzusetzen */
 function ohneInseln(Z, w) { const da = new Uint8Array(Z.length), l = []; for (let i = 0; i < Z.length; i++) if (Z[i] === 2) l.push(i); while (l.length) { const i = l.pop(); for (const j of [i - 1, i + 1, i - w, i + w]) if (Z[j] === 1 && !da[j]) { da[j] = 1; l.push(j); } } for (let i = 0; i < Z.length; i++) if (Z[i] === 1 && !da[i]) Z[i] = 0; }
+/** Summe über 2r + 1 Zellen im Quadrat, erst längs, dann zeilenweise quer */
+function weichzeichnen(a, w, h, r) {
+  const o = F(a.length), z = F(a.length), s = new Float64Array(w); for (let y = 0; y < h; y++) { let q = 0; const k = y * w; for (let x = -r; x < w; x++) { if (x + r < w) q += a[k + x + r]; if (x > r) q -= a[k + x - r - 1]; if (x >= 0) z[k + x] = q; } }
+  for (let y = -r; y < h; y++) { const p = (y + r) * w, q = (y - r - 1) * w, k = y * w; if (y + r < h) for (let x = 0; x < w; x++) s[x] += z[p + x]; if (y > r) for (let x = 0; x < w; x++) s[x] -= z[q + x]; if (y >= 0) for (let x = 0; x < w; x++) o[k + x] = s[x]; } return o;
+}
 /**
- * Setzt Flicken [{s, d}, …] der Reihe nach in die getrocknete Farbe sim. s: Umriss, d: woher die Farbe kommt (null: nur vom Umriss her glatt füllen).
+ * Papierkörnung für Flicken ohne Quelle. Pigment setzt sich in den Tälern des Papiers ab (nass.js): T ist dieser Anteil je Zelle. Wie stark er die
+ * Farbe ringsum schwanken lässt, sagt der Vergleich mit den Mengen in einem Streifen um den Flicken. Das Ergebnis gehört zum Papier an dieser Stelle,
+ * deshalb läuft das Muster über den Umriss hinweg weiter. Liefert je Farbstoff die Schwankung im Flicken und an seinem Rand oder null
+ */
+function koernung({ nx, ny, h: relief }, frei, Z, X, Y, w, h, G, grenze, ort) {
+  const R = 6, a = Math.max(0, X - 2 * R), b = Math.max(0, Y - 2 * R), W = Math.min(nx, X + w + 2 * R) - a, H = Math.min(ny, Y + h + 2 * R) - b, n = W * H, T = F(n), m = F(n), wo = new Int32Array(n); let mitte = 0;
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) { const j = (wo[i] = (b + y) * nx + a + x), u = a + x - X, v = b + y - Y; T[i] = Math.max(0, 0.1 + 1.5 * (1 - 2 * relief[j])); mitte += T[i]; m[i] = (!frei || frei[j]) && !(u >= 0 && v >= 0 && u < w && v < h && Z[v * w + u] === 1) ? 1 : 0; }
+  mitte /= n; const mal = (f, ort) => { const o = F(n); for (let i = 0; i < n; i++) if (m[i]) o[i] = f[ort ? ort[i] : i]; return weichzeichnen(o, W, H, R); }, zahl = mal(m), Tm = mal(T);
+  return function* (f) {
+    const fm = mal(f, wo); yield; let xy = 0, xx = 0, yy = 0, k = 0; for (let i = 0; i < n; i++) { if (!m[i] || !(zahl[i] > 20)) continue; const q = fm[i] / zahl[i], v = f[wo[i]] - q; if (!(q > 1e-3) || Math.abs(v) > 0.6 * q) continue; const u = q * (T[i] - Tm[i] / zahl[i]); xy += u * v; xx += u * u; yy += v * v; k++; }
+    // Hängt die Schwankung kaum vom Papier ab, ist es keine Körnung
+    const S = k > 40 && xy > 0 ? clamp(xy / xx, 0, 1.2) * clamp((xy / Math.sqrt(xx * yy) - 0.15) / 0.2, 0, 1) : 0; if (!S) return null;
+    const c = F(w * h), g = F(w * h); for (const [i, j] of grenze) c[i] += f[ort(j)]; const u = yield* loese(G, c, 1), an = (i) => ((i / w) | 0) * W + (Y - b) * W + (i % w) + X - a;
+    for (let i = w; i < g.length - w; i++) if (Z[i] === 1) g[i] = u[i] * S * (T[an(i)] - mitte); for (const [, j] of grenze) { const i = an(j); g[j] = (zahl[i] ? fm[i] / zahl[i] : 0) * S * (T[i] - mitte); } return g;
+  };
+}
+/**
+ * Setzt Flicken [{s, d}, …] der Reihe nach in die getrocknete Farbe sim. s: Umriss, d: woher die Farbe kommt (null: vom Umriss her glatt füllen und die Körnung des Papiers fortsetzen).
  * becken: Außerhalb der Fläche ist gesperrt. Dort holt sich kein Flicken Farbe, und ihr dunkler Saum behält seine Form.
  */
 export function* setzeFlicken(sim, flicken, becken) {
@@ -70,7 +92,7 @@ export function* setzeFlicken(sim, flicken, becken) {
     const { r, b } = ringe(s), X = Math.max(0, Math.floor(b[0] / zelle) - x0 - 1), Y = Math.max(0, Math.floor(b[1] / zelle) - y0 - 1), w = Math.min(nx - 1, Math.ceil(b[2] / zelle) - x0 + 1) - X + 1, h = Math.min(ny - 1, Math.ceil(b[3] / zelle) - y0 + 1) - Y + 1; if (!(w > 2 && h > 2)) continue;
     const M = raster(r, X + x0, Y + y0, w, h, zelle), Z = new Uint8Array(w * h), ort = (i) => (Y + ((i / w) | 0)) * nx + X + (i % w); let zahl = 0;
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { if (!y || !x || y === h - 1 || x === w - 1) M[i] = 0; if (!frei || frei[(Y + y) * nx + X + x]) { Z[i] = M[i] ? 1 : 2; zahl += M[i]; } } if (!zahl) continue;
-    if (becken && !d) ohneInseln(Z, w); const G = gleichung(Z, w, h), saum = becken && saumVon(sim, Z, M, w, h, ort), [ix, tx] = d ? teile(d[0] / zelle) : [0, 0], [iy, ty] = d ? teile(d[1] / zelle) : [0, 0], B = w + 7, H = h + 7; let E = null; yield;
+    if (becken && !d) ohneInseln(Z, w); const G = gleichung(Z, w, h), saum = becken && (yield* saumVon(sim, frei, M, w, h, ort)), [ix, tx] = d ? teile(d[0] / zelle) : [0, 0], [iy, ty] = d ? teile(d[1] / zelle) : [0, 0], B = w + 7, H = h + 7, grenze = []; for (let i = w; i < Z.length - w; i++) if (Z[i] === 1 && G[0].D[i]) for (const j of [i - 1, i + 1, i - w, i + w]) if (Z[j] === 2) grenze.push([i, j]); const korn = d ? null : koernung(sim, frei, Z, X, Y, w, h, G, grenze, ort); let E = null; yield;
     // Quelle samt Rand ausschneiden. In einer gefüllten Fläche wird sie über Saum und Umriss hinaus fortgesetzt
     const quelle = function* (f) {
       const a = F(B * H), von = Math.max(0, 3 - X - ix), bis = Math.min(B, nx + 3 - X - ix); if (bis > von) for (let y = 0; y < H; y++) { const j = Y + iy + y - 3; if (j >= 0 && j < ny) a.set(f.subarray(j * nx + X + ix + von - 3, j * nx + X + ix + bis - 3), y * B + von); }
@@ -79,15 +101,20 @@ export function* setzeFlicken(sim, flicken, becken) {
       return schiebe(a, B, w, h, tx, ty);
     };
     for (const f of felder) {
-      const g = d ? yield* quelle(f) : null, c = F(w * h), weg = (j) => (Z[j] === 2 ? f[ort(j)] - (g ? g[j] : 0) : 0); let gleich = true; for (let i = w; i < Z.length - w; i++) if (Z[i] === 1 && (Z[i - 1] === 2 || Z[i + 1] === 2 || Z[i - w] === 2 || Z[i + w] === 2)) { c[i] = weg(i - 1) + weg(i + 1) + weg(i - w) + weg(i + w); if (c[i]) gleich = false; }
-      const u = gleich ? null : yield* loese(G, c), D = saum && F(w * h); for (let i = w; i < Z.length - w; i++) if (Z[i] === 1) { const j = ort(i), v = Math.max(0, (g ? g[i] : 0) + (u ? u[i] : 0)); if (D) D[i] = v - f[j]; f[j] = v; } if (saum) saum(f, D); yield;
+      const g = yield* d ? quelle(f) : korn(f), c = F(w * h); let gleich = true; for (const [i, j] of grenze) { const v = f[ort(j)] - (g ? g[j] : 0); if (v) { c[i] += v; gleich = false; } }
+      const u = gleich ? null : yield* loese(G, c), D = saum && F(w * h); for (let y = 1; y < h - 1; y++) for (let i = y * w + 1, e = i + w - 2, j = (Y + y) * nx + X + 1; i < e; i++, j++) if (Z[i] === 1) { const v = Math.max(0, (g ? g[i] : 0) + (u ? u[i] : 0)); if (D) D[i] = v - f[j]; f[j] = v; } if (saum) yield* saum(f, D); yield;
     }
     for (let i = 0; i < Z.length; i++) if (M[i]) { const j = ort(i); if (!on[j]) { on[j] = 1; liste[sim.zahl++] = j; } }
   } return sim;
 }
-/** Der Saum einer gefüllten Fläche: Er wird mit der Farbe daneben kräftiger oder blasser, behält aber seine Form */
-function saumVon({ d: felder, on, nx }, Z, M, w, h, ort) {
-  const lage = new Uint8Array(w * h), alle = F(w * h), innen = F(w * h), l = []; for (let i = 0; i < Z.length; i++) { const j = ort(i); for (const f of felder) alle[i] += f[j]; if (Z[i]) { lage[i] = 1; innen[i] = alle[i]; } }
-  for (let n = 2; n < RAND + 4; n++) { const neu = []; for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) { if (lage[i] || on[ort(i)] === 255) continue; const v = [i - 1, i + 1, i - w, i + w, i - w - 1, i - w + 1, i + w - 1, i + w + 1].filter((j) => lage[j] && lage[j] < n); if (v.length) neu.push([i, v]); } for (const [i, v] of neu) { lage[i] = n; innen[i] = v.reduce((s, j) => s + innen[j], 0) / v.length; l.push([i, v]); } }
-  return (f, D) => { for (const [i, v] of l) { D[i] = v.reduce((s, j) => s + D[j], 0) / v.length; if (M[i]) { const j = ort(i); f[j] = Math.max(0, f[j] + D[i] * clamp(alle[i] / Math.max(innen[i], 1e-3), 0, 4)); } } };
+/**
+ * Der Saum einer gefüllten Fläche: Er wird mit der Farbe daneben kräftiger oder blasser, behält aber seine Form. Die Änderung D neben ihm
+ * setzt sich glatt in ihn fort und endet dort, wo der Flicken ihn verlässt.
+ */
+function* saumVon({ d: felder, on }, frei, M, w, h, ort) {
+  const n = w * h, alle = F(n), Q = new Uint8Array(n), P = new Uint8Array(n), innen = (i) => frei[ort(i)], rand = (i) => i % w === 0 || i % w === w - 1 || i < w || i >= n - w; let da = false;
+  for (let i = 0; i < n; i++) { const j = ort(i); if (on[j] === 255) continue; for (const f of felder) alle[i] += f[j]; P[i] = innen(i) ? 2 : rand(i) ? 0 : 1; Q[i] = P[i] !== 1 || !M[i] ? 2 : 1; da ||= Q[i] === 1; } if (!da) return null;
+  const setzeFort = function* (l, Z, v) { const c = F(n); for (let i = w; i < n - w; i++) if (Z[i] === 1) for (const j of [i - 1, i + 1, i - w, i + w]) if (Z[j] === 2) c[i] += v[j]; return yield* loese(l, c); };
+  const menge = (yield* setzeFort(gleichung(P, w, h), P, alle)).slice(), l = gleichung(Q, w, h);
+  return function* (f, D) { const u = yield* setzeFort(l, Q, D); for (let i = w; i < n - w; i++) if (Q[i] === 1) { const j = ort(i); f[j] = Math.max(0, f[j] + u[i] * clamp(alle[i] / Math.max(menge[i], 1e-3), 0, 4)); } };
 }

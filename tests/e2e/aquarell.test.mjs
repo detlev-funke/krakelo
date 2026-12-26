@@ -117,4 +117,41 @@ describe('Aquarell', { concurrency: 4 }, () => {
     });
     console.log('60 Lasuren (ms)', JSON.stringify(r)); assert.ok(r.erst < 900, `erstes Bild ${r.erst}`); assert.ok(r.max < 500, `längste Pause ${r.max}`); assert.equal(r.rest, 0);
   }));
+
+  // Zwei übereinanderliegende Züge, ein Umriss und Hilfen zum Ausmessen
+  const flicken = (app) => app(async () => {
+    const rund = (x, y, r) => { const p = Array.from({ length: 25 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 12), y + r * Math.sin((i * Math.PI) / 12)]); return [{ c: p.flatMap((q, i) => (i ? [...p[i - 1], ...q, ...q] : q)), z: true }]; };
+    const zug = (i, c = '#2456a6') => ({ id: 'z' + i, t: 's', m: [1, 0, 0, 1, 0, 0], b: 'aqua', c, s: 34, l: 'auto', g: 0.35, w: 0.7, n: 1 + i * 14, p: [-120, -60 + i * 22, 0.5, 0, -56 + i * 22, 0.5, 120, -60 + i * 22, 0.5] });
+    const male = (el, z, mx, my, W = 800, H = 800, extra = {}) => { const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); A.zeichneNass(x, el, [z, 0, 0, z, W / 2 - mx * z, H / 2 - my * z], { w: W, h: H, spaet: false, ...extra }, 1); return x.getImageData(0, 0, W, H).data; };
+    window.F = { rund, zug, male, lache: (farbe) => ({ id: 'g', t: 'g', n: 1, m: [1, 0, 0, 1, 0, 0], c: Array.from({ length: 6 }, (_, i) => zug(i, farbe?.(i))) }) };
+  });
+
+  it('Flicken: keine Naht bei achtfacher Vergrößerung, ohne Grafikeinheit dasselbe, Threads und Hauptthread rechnen gleich', mit(async ({ app }) => {
+    await flicken(app); const r = await app(async () => {
+      const B = await import('/js/nassbild.js'), W = 800, z = 8, R = 40, aus = [], g = F.lache((i) => (i < 3 ? '#c8322b' : '#e0a020')), blau = F.lache(), grau = (d, i) => d[i] + d[i + 1] + d[i + 2];
+      // Sprung quer über den Umriss gegen denselben Sprung etwas weiter innen und außen
+      const sprung = (d, cx, cy, r) => { let s = 0, n = 0; for (let w = 0; w < 6.28; w += 0.004) { const at = (q) => { const x = Math.round(400 + (cx + q * Math.cos(w)) * z), y = Math.round(400 + (cy + q * Math.sin(w)) * z); return x > 0 && y > 0 && x < W && y < W ? (y * W + x) * 4 : -1; }, a = at(r - 0.4), b = at(r + 0.4); if (a < 0 || b < 0) continue; s += Math.abs(grau(d, a) - grau(d, b)); n++; } return s / n; };
+      for (const [n, el, s, d] of [['Quelle', blau, F.rund(0, 0, R), [-60, 9.7]], ['glatt', blau, F.rund(0, 0, R), null], ['bunt', g, F.rund(0, 0, R), [-55.5, 0]], ['bunt glatt', g, F.rund(0, 0, R), null]]) { const q = A.flicke(el, s, d), D = F.male(q, z, 0, 0, W, W), roh = F.male(el, z, 0, 0, W, W); aus.push([n, sprung(D, 0, 0, R), (sprung(D, 0, 0, R - 6) + sprung(D, 0, 0, R + 5)) / 2, sprung(roh, 0, 0, R)]); }
+      const q = A.flicke(blau, F.rund(100, 20, 40), [-60, 4]), gl = F.male(q, 6, 100, 20); B.ohneGL(true); const js = F.male(q, 6, 100, 20); B.ohneGL(false); let anders = 0; for (let i = 0; i < gl.length; i += 4) if (Math.max(...[0, 1, 2].map((c) => Math.abs(gl[i + c] - js[i + c]))) > 24) anders++;
+      const { rechneAus, kannThreads } = await import('/js/werk.js'), ende = (g) => { let r; do r = g.next(); while (!r.done); return r.value; }, hier = ende(A.nassRoh(q)), dort = await rechneAus({ art: 'nass', el: q, q: 1 }, () => A.nassRoh(q), 60); return { aus, anders: anders / 640000, threads: kannThreads(), gleich: hier.cv.length === dort.cv.length && hier.cv.every((v, i) => Math.abs(v - dort.cv[i]) < 2) };
+    });
+    console.log('Sprung am Umriss, daneben, ohne Flicken', JSON.stringify(r.aus)); for (const [n, an, neben, roh] of r.aus) assert.ok(an < 1.35 * Math.max(neben, roh), `${n}: ${an} / ${neben} / ${roh}`); assert.ok(r.anders < 0.01, `${r.anders}`); assert.ok(r.threads && r.gleich);
+  }));
+
+  it('Flicken: neue Farbe auf leerem Papier in Ansicht, PNG und SVG, bis zur Rechnung bleibt das alte Bild stehen', mit(async ({ app, page, trocken, px }) => {
+    await flicken(app); await app(() => { const V = window.krakelo.view; V.cam = { x: 0, y: 0, z: 2 }; S.add([F.lache()]); V.frame(); }); await trocken(); const mitte = await page.evaluate(() => window.krakelo.view.toScreen(0, 0)), rechts = await page.evaluate(() => window.krakelo.view.toScreen(152, 0)); const vor = await px(...rechts, 4), innen = await px(...mitte, 8); assert.ok(Math.min(...vor) > 250, `${vor}`);
+    // Direkt nach dem Setzen: noch das alte Bild, kein weißes Loch
+    const gleich = await app(([x, y]) => { S.edit('Füllen', (e) => A.flicke(e, F.rund(140, 0, 40), [-70, 0])); const V = window.krakelo.view; V.redraw(); V.frame(); const d = V.ctx.getImageData(x * V.dpr, y * V.dpr, 1, 1).data; return [d[0], d[1], d[2]]; }, mitte); assert.ok(gleich.every((v, i) => Math.abs(v - innen[i]) < 60), `${gleich} / ${innen}`);
+    await trocken(); const nach = await px(...rechts, 4); assert.ok(nach[0] < 235, `Ansicht ${nach}`);
+    const r = await app(async () => {
+      const { toPNG, toSVG } = await import('/js/export.js'), lade = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = 600; c.height = Math.round((600 * im.height) / im.width); const x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height); return x.getImageData(0, 0, c.width, c.height); };
+      const a = await lade(URL.createObjectURL(await toPNG(window.krakelo, S.layers, { px: 1200 }))), b = await lade('data:image/svg+xml,' + encodeURIComponent(toSVG(S.doc))); let s = 0; for (let i = 0; i < a.data.length; i += 4) s += Math.abs(a.data[i] - b.data[i]); return { gross: [a.width, a.height, b.width, b.height], ab: s / (a.data.length / 4) };
+    }); assert.ok(Math.abs(r.gross[1] - r.gross[3]) <= 1, `${r.gross}`); assert.ok(r.ab < 6, `PNG gegen SVG ${r.ab}`);
+    await app(() => { S.undo(); }); await trocken(); assert.ok(Math.min(...(await px(...rechts, 4))) > 250);
+  }));
+
+  it('Flicken: Neues läuft nicht mehr mit geflickter Farbe zusammen, mit ungeflickter schon', mit(async ({ app, draw, farbe }) => {
+    await flicken(app); await app(() => A.stelleUhr(400)); await farbe('#b0123f'); await draw(waagrecht(300)); await draw(waagrecht(315)); assert.deepEqual(await app(() => S.layer.items.map((e) => e.t)), ['g']);
+    await app(() => { S.edit('Füllen', (e) => { const b = A.nassBox(e); return A.flicke(e, F.rund((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 9), null); }); }); assert.ok(await app(() => S.layer.items[0].fl.length === 1)); await draw(waagrecht(308)); assert.deepEqual(await app(() => S.layer.items.map((e) => [e.t, !!e.fl])), [['g', true], ['s', false]]);
+  }));
 });
