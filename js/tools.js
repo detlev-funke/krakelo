@@ -2,7 +2,7 @@
 import { mul, inv, apply, boxOf, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
-import { hitEl, eraseAt, eraseWhole, probe, boxOfAll, worldBox, zuSehen, kennt, feinheit } from './scene.js';
+import { hitEl, eraseAt, eraseWhole, eraseSpur, ohneReste, probe, boxOfAll, worldBox, zuSehen, kennt, feinheit } from './scene.js';
 import { drawLayers } from './view.js';
 import { LiveStrich } from './livestrich.js';
 import { symmetry, achse, mitAchse } from './generators.js';
@@ -12,6 +12,8 @@ import { verbindeWerk } from './werk.js';
 import { Pinselzug, pfuetze, verbinde } from './aquarell.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
+/** Ist am Stift ein Knopf gedrückt oder sein Radierende unten? Browser melden den Knopf verschieden, als rechte, mittlere oder eigene Taste */
+const stiftknopf = (e) => e.pointerType === 'pen' && ((e.buttons & ~1) !== 0 || e.button > 0);
 const RUHE = 8; // so weit (px) darf ein ruhender Finger zittern
 
 export class Tools {
@@ -51,14 +53,14 @@ export class Tools {
       this.mode = { t: 'pinch', t0: was?.t0 ?? e.timeStamp, n: Math.max(touches, was?.n || 0), moved: was?.moved || false }; this.pinchBase(); return;
     }
     if (this.mode) return;
-    const pan = this.space || e.button === 1 || this.tool === 'hand' || (e.pointerType === 'touch' && !this.fingerDraws() && !['auswahl', 'text', 'pipette'].includes(this.tool) && !this.app.preview);
+    const knopf = stiftknopf(e), tool = knopf ? 'radierer' : this.tool;
+    const pan = this.space || (!knopf && (e.button === 1 || this.tool === 'hand')) || (e.pointerType === 'touch' && !this.fingerDraws() && !['auswahl', 'text', 'pipette'].includes(this.tool) && !this.app.preview);
     if (pan) { this.mode = { t: 'pan', id: e.pointerId }; view.canvas.style.cursor = 'grabbing'; return; }
     if (e.button === 2 && e.pointerType !== 'pen') { app.dispatchEvent(new CustomEvent('menu', { detail: { x: e.clientX, y: e.clientY, world: view.toWorld(x, y) } })); return; }
-    const tool = e.buttons & 32 || e.button === 5 ? 'radierer' : this.tool;
     if (app.preview?.crank) { this.mode = { t: 'crank', id: e.pointerId, a: this.crankAngle(x, y) }; return; }
     if (app.preview) { this.mode = { t: 'movegen', id: e.pointerId, x, y }; return; }
     if (tool === 'stift') this.startStroke(e, x, y); else if (tool === 'acryl') this.startAcryl(e, x, y);
-    else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, key: 'e' + uid(), at: e.timeStamp }; this.erase(x, y, x, y); }
+    else if (tool === 'radierer') this.startErase(e, x, y);
     else if (tool === 'auswahl') { this.startSelect(e, x, y); if (e.pointerType === 'touch') this.startPress(e, x, y); }
     else if (tool === 'pipette') { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); }
     else if (tool === 'symmetrie') { this.mode = { t: 'symc', id: e.pointerId, x, y, alt: { ...app.prefs.sym } }; this.zugSym(x, y); }
@@ -66,7 +68,7 @@ export class Tools {
   }
   move(e) {
     const [x, y] = this.pos(e), p = this.ptr.get(e.pointerId), m = this.mode, { view } = this;
-    if (e.pointerType !== 'touch') { this.cursor = [x, y]; if (['radierer', 'acryl'].includes(this.tool)) view.request(); }
+    if (e.pointerType !== 'touch') { const war = this.knopf; this.knopf = stiftknopf(e); if (this.radiert() || war) this.ring(this.cursor); this.cursor = [x, y]; if (this.tool === 'acryl') view.request(); else if (this.radiert()) this.ring([x, y]); }
     if (e.pointerType === 'pen') this.lastPen = e.timeStamp;
     if (!p) { if (this.tool === 'auswahl' && !m) this.hoverCursor(x, y); return; }
     const ox = p.x, oy = p.y; p.x = x; p.y = y;
@@ -74,6 +76,11 @@ export class Tools {
     if (!m) return;
     if (m.t === 'pinch') { this.pinch(); return; }
     if (m.id !== e.pointerId) return;
+    // Knopf am Stift mitten im Strich gedrückt oder losgelassen: dort endet das eine und beginnt das andere
+    if (e.pointerType === 'pen' && (this.knopf ? m.t === 'draw' || m.t === 'acryl' : m.t === 'erase' && m.knopf)) {
+      this.mode = null; if (m.t === 'draw') this.endStroke(m); else if (m.t === 'acryl') this.endAcryl(m); else this.endErase(m); view.request();
+      if (this.knopf) this.startErase(e, x, y); else if (this.tool === 'stift') this.startStroke(e, x, y); else if (this.tool === 'acryl') this.startAcryl(e, x, y); return;
+    }
     if (m.t === 'pan') view.pan(x - ox, y - oy);
     else if (m.t === 'draw') this.extend(e); else if (m.t === 'acryl') this.zugAcryl(e);
     else if (m.t === 'erase') { this.erase(ox, oy, x, y); }
@@ -104,7 +111,7 @@ export class Tools {
     this.mode = null;
     if (m.t === 'pan') this.updateCursor();
     else if (m.t === 'draw') this.endStroke(m); else if (m.t === 'acryl') this.endAcryl(m);
-    else if (m.t === 'erase') app.store.key = null;
+    else if (m.t === 'erase') this.endErase(m);
     else if (m.t === 'lasso' || m.t === 'rect') this.endSelect(m, x, y, e);
     else if (m.t === 'xf') this.endTransform(m);
     else if (m.t === 'pick') { app.set('tool', this.prevTool || 'stift'); }
@@ -116,14 +123,14 @@ export class Tools {
   interrupt(e) {
     const m = this.mode, long = e.timeStamp - m.at > 400;
     if ((m.t === 'draw' || m.t === 'acryl') && long) { this.mode = null; if (m.t === 'draw') this.endStroke(m); else this.endAcryl(m); return; }
-    if (m.t === 'erase' && !long && m.did) { this.app.store.undo(); this.app.store.redoStack.pop(); }
+    if (m.t === 'erase' && !long && m.did) { this.app.store.undo(); this.app.store.redoStack.pop(); m.did = false; }
     this.cancel();
   }
   cancel() {
     const m = this.mode; this.mode = null; if (!m) return;
     clearTimeout(this.hold); clearTimeout(this.press);
     if (m.t === 'xf') this.view.drag(null);
-    if (m.t === 'erase') this.app.store.key = null; if (m.t === 'symc') Object.assign(this.app.prefs.sym, m.alt);
+    if (m.t === 'erase') this.endErase(m); if (m.t === 'symc') Object.assign(this.app.prefs.sym, m.alt);
     if (m.g) { cancelAnimationFrame(m.raf); m.g.ende?.(); if (m.g.alt) { this.view.hidden = null; this.view.redraw(); } }
     if (m.zug) { m.zug.weg(); if (this.view.hidden) { this.view.hidden = null; this.view.redraw(); } }
     this.view.live = null; this.app.dispatchEvent(new Event('live')); this.view.request();
@@ -300,23 +307,33 @@ export class Tools {
   }
 
   // ---------- Radieren ----------
+  /** Ist der Radierer gerade in der Hand, als Werkzeug oder über den Knopf am Stift? */
+  radiert() { return this.tool === 'radierer' || !!this.knopf || this.mode?.t === 'erase'; }
+  /** Der Ring um den Radierer steht oder stand bei q */
+  ring(q) { if (q?.[0] != null) { const r = this.app.prefs.eraserSize / 2 + 4; this.view.erneuere([q[0] - r, q[1] - r, q[0] + r, q[1] + r]); } }
+  startErase(e, x, y) { this.mode = { t: 'erase', id: e.pointerId, key: 'e' + uid(), at: e.timeStamp, knopf: this.tool !== 'radierer', offen: Object.assign(new Set(), { alle: new Set() }) }; this.erase(x, y, x, y); }
+  endErase(m) {
+    const { app } = this; if (m.did && m.offen.alle.size) { app.quiet = true; app.store.edit('Radieren', (el) => { const q = ohneReste(el, (id) => app.image(id), m.offen.alle); return q.length === 1 && q[0] === el ? el : q; }, m.key); app.quiet = false; }
+    app.store.key = null; this.ring(this.cursor);
+  }
   erase(x0, y0, x1, y1) {
-    const { app, view } = this, r = app.prefs.eraserSize / 2 / view.cam.z, whole = app.prefs.eraser === 'objekt';
+    const { app, view } = this, r = app.prefs.eraserSize / 2 / view.cam.z, art = app.prefs.eraser, spur = art === 'spur', zeiger = this.ptr.get(this.mode.id);
     const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (app.prefs.eraserSize / 3))); let box = null;
-    const pts = []; for (let i = n === 1 ? 1 : 0; i <= n; i++) pts.push(view.toWorld(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n));
+    const pts = []; for (let i = n === 1 && !(spur && (x0 !== x1 || y0 !== y1)) ? 1 : 0; i <= n; i++) pts.push(view.toWorld(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n));
     app.quiet = true;
     app.store.edit('Radieren', (el) => {
+      if (spur) { const q = eraseSpur(el, pts, r, this.mode.offen); if (q !== el) box = pts.reduce((b, [x, y]) => union(b, [x - r, y - r, x + r, y + r]), box || [Infinity, Infinity, -Infinity, -Infinity]); return q; }
       let list = [el];
       for (const [x, y] of pts) list = list.flatMap((q) => {
-        const s = (whole ? eraseWhole : eraseAt)(q, x, y, r); return s === q ? [q] : s;
+        const s = (art === 'objekt' ? eraseWhole : eraseAt)(q, x, y, r); return s === q ? [q] : s;
       });
       if (list.length === 1 && list[0] === el) return el;
       const b = worldBox(el); box = box ? union(box, b) : b;
       return list;
     }, this.mode.key);
     app.quiet = false;
-    if (box) { this.mode.did = true; view.redrawBox(box); }
-    view.request();
+    if (box) { this.mode.did = true; view.redrawBox(box, !app.store.sel.size); }
+    this.ring([x0, y0]); this.ring(zeiger ? [zeiger.x, zeiger.y] : [x1, y1]);
   }
 
   // ---------- Auswahl ----------
@@ -445,9 +462,9 @@ export class Tools {
         x.restore();
       }
     }
-    const c = m?.t === 'erase' ? [this.ptr.get(m.id)?.x, this.ptr.get(m.id)?.y] : this.cursor;
+    const c = m?.t === 'erase' && this.ptr.get(m.id) ? [this.ptr.get(m.id)?.x, this.ptr.get(m.id)?.y] : this.cursor;
     if (this.tool === 'acryl' && this.cursor && !this.space && P.acryl.art !== 'kippen' && this.mode?.t !== 'pan') { const A = P.acryl, r = A.art === 'giessen' ? A.menge * 0.3 : A.breite * (A.art === 'ruehren' ? 2.5 : 1); both(() => { x.beginPath(); x.arc(...this.cursor, r, 0, 7); }, '#444'); }
-    if (this.tool === 'radierer' && c && c[0] != null && !this.space) both(() => { x.beginPath(); x.arc(c[0], c[1], P.eraserSize / 2, 0, 7); }, '#444');
+    if (this.radiert() && c && c[0] != null && !this.space) both(() => { x.beginPath(); x.arc(c[0], c[1], P.eraserSize / 2, 0, 7); }, '#444');
   }
   tag(x, t) {
     const p = this.ptr.get(this.mode.id); if (!p) return; x.font = '600 13px system-ui,sans-serif'; const w = x.measureText(t).width + 16;

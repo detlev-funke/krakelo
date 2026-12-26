@@ -140,6 +140,8 @@ export class View extends EventTarget {
   /** Bald ganz neu zeichnen, mehrere Anlässe zusammengefasst */
   redrawSoon() { this.bald ||= setTimeout(() => { this.bald = 0; this.redraw(); }, clamp(this.cost * 6, 180, 1500)); }
   drawnKey() { const c = this.cam; return `${c.x},${c.y},${c.z},${this.W},${this.H}`; }
+  /** Ein Rechteck in Bildschirmpunkten neu zusammensetzen, ohne Elemente neu zu zeichnen (etwa für den Ring des Radierers) */
+  erneuere(b) { (this.auch ||= []).push(b.map((v) => v * this.dpr)); this.request(true); }
   /** teil: Es ändert sich nur, was der Live-Strich oder this.clip meldet. Alles andere braucht ein volles Bild */
   request(teil = false) { if (!teil) this.voll = true; if (!this.raf && !this.vorher) this.raf = requestAnimationFrame(() => { this.raf = 0; this.frame(); }); }
   setCam(c, moving = true) {
@@ -221,7 +223,7 @@ export class View extends EventTarget {
     this.vorher = true; this.vor?.(); this.vorher = false; const { ctx } = this, now = performance.now(), d = this.dpr, teil = !this.voll && !this.steht && !this.xf && (!this.dirty || (this.clip && !this.moving)) && !(this.live?.offen && !this.live.anders), stelle = this.dirty ? this.clip : null; this.voll = false;
     if (this.dirty && !(this.moving && this.cost > 5 && now - this.at < Math.min(600, this.cost * 20))) { this.renderScene(); if (this.xf && !this.xf.lift) this.xf.slow = performance.now() - now > 12 ? this.xf.slow + 1 : 0; }
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-    if (teil && !this.dirty) { this.stueck(stelle); this.dispatchEvent(new Event('frame')); return; }
+    if (!teil) this.auch = null; if (teil && !this.dirty) { this.stueck(stelle); this.dispatchEvent(new Event('frame')); return; }
     const D = this.drawn, c = this.cam, same = !this.dirty || (D && D.x === c.x && D.y === c.y && D.z === c.z), full = [0, 0, this.below.width, this.below.height];
     const put = (cv) => {
       if (same) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cv, 0, 0); return; }
@@ -239,7 +241,7 @@ export class View extends EventTarget {
   }
   /** Erneuert nur die Stellen, an denen sich etwas geändert hat; alles andere steht noch vom vorigen Bild da */
   stueck(stelle) {
-    const { ctx, live, dpr: d } = this, w = this.below.width, h = this.below.height, S = this.matrix(d), rs = stelle ? [stelle] : [];
+    const { ctx, live, dpr: d } = this, w = this.below.width, h = this.below.height, S = this.matrix(d), rs = [...(this.auch || []), ...(stelle ? [stelle] : [])]; this.auch = null;
     if (live?.offen && !isEmpty(live.anders)) for (const [el, M] of live.items) rs.push(boxOf(mul(M ? mul(S, M) : S, el.m), live.anders));
     if (live) live.offen = false;
     const nur = trenne(rs.map((r) => [Math.max(0, Math.floor(r[0]) - 2), Math.max(0, Math.floor(r[1]) - 2), Math.min(w, Math.ceil(r[2]) + 2), Math.min(h, Math.ceil(r[3]) + 2)])); if (!nur.length) return;

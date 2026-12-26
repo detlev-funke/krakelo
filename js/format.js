@@ -44,10 +44,12 @@ export function unpack(d) {
   const mat = (m) => (Array.isArray(m) && m.length === 6 && m.every((v, i) => Number.isFinite(v) && Math.abs(v) <= (i < 4 ? 1e12 : 1e20)) ? m.slice() : [1, 0, 0, 1, 0, 0]);
   // Gerechnetes Aquarell: Zeitpunkt des Strichs, Neigung und radierte Stellen als Kreise x, y, Radius
   const weg = (o, e) => { if (Array.isArray(e.weg) && e.weg.length && e.weg.length % 3 === 0 && e.weg.length < 6e4 && e.weg.every(ok)) o.weg = e.weg.map((v, i) => (i % 3 === 2 ? Math.abs(v) : v)); };
+  // Radierspuren {r, p, m}, siehe scene.js
+  const spuren = (o, e) => { if (!Array.isArray(e.rad)) return; let n = 0; const l = e.rad.filter((s) => s && s.r > 0 && ok(s.r) && Array.isArray(s.p) && s.p.length >= 2 && s.p.length % 2 === 0 && s.p.every(ok) && (n += s.p.length) < 4e5 && (s.m == null || (Array.isArray(s.m) && s.m.length === 6 && s.m.every(ok) && Math.abs(s.m[0] * s.m[3] - s.m[1] * s.m[2]) > 0))).map((s) => ({ r: s.r, p: s.p.slice(), ...(s.m && { m: s.m.slice() }) })); if (l.length) o.rad = l; };
   const nass = (o, e) => { o.n = Math.round(num(e.n, 1, 1, 1e5)); if (e.nei > 0) o.nei = num(e.nei, 0, 0, 1); weg(o, e); };
   const el = (e, depth = 0) => {
     if (!e || typeof e !== 'object' || depth > DEEP) return null;
-    const o = { id: uid(), t: e.t, m: mat(e.m) }; if (Number.isFinite(e.o) && e.o < 1) o.o = Math.max(0, e.o);
+    const o = { id: uid(), t: e.t, m: mat(e.m) }; if (Number.isFinite(e.o) && e.o < 1) o.o = Math.max(0, e.o); if (e.t !== 'g') spuren(o, e);
     switch (e.t) {
       case 's': { const p = geo(e.p, pts); if (!p) return null; Object.assign(o, { p, b: brushOf(e.b).id, c: col(e.c, '#1f2a6b'), s: thick(p, num(e.s, 3, 0.01, 1e5)), l: e.l === 'auto' || [0, 1, 2, 3, 4, 5].includes(e.l) ? e.l : 'auto', g: num(e.g, 0.35, 0, 1) }); if (Number.isFinite(e.w)) o.w = num(e.w, 0.5, 0, 1); if (isHex(e.c2)) o.c2 = col(e.c2); if (o.b === 'aqua' && e.n > 0) nass(o, e); return o; }
       case 'p': { const q = geo(e.subs, subs); if (!q) return null; return Object.assign(o, { subs: q, f: col(e.f, null), k: col(e.k, null), s: num(e.s, 1, 0, 1e5) }); }

@@ -96,3 +96,11 @@ export const rng = (seed) => {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 };
+/** Radierte Kreise (x, y, Radius …) als Pfad. Aufeinanderfolgende gehören zu einer Bewegung und werden verbunden, sonst wäre der Rand gewellt */
+export function wegPfad(x, weg) {
+  for (let i = 0; i < weg.length; i += 3) {
+    const a = weg[i], b = weg[i + 1], r = weg[i + 2]; x.moveTo(a + r, b); x.arc(a, b, r, 0, 2 * Math.PI); if (i + 5 >= weg.length || Math.abs(weg[i + 5] - r) > r * 0.01) continue;
+    const c = weg[i + 3], d = weg[i + 4], l = Math.hypot(c - a, d - b); if (!l || l > r * 1.2) continue; const u = (-(d - b) / l) * r, v = ((c - a) / l) * r;
+    x.moveTo(a - u, b - v); x.lineTo(c - u, d - v); x.lineTo(c + u, d + v); x.lineTo(a + u, b + v); x.closePath(); // gleicher Umlaufsinn wie die Kreise
+  }
+}

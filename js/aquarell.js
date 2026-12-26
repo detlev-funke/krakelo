@@ -1,7 +1,7 @@
 // Aquarell auf dem Blatt: aus gespeicherten Strichen entsteht durch die Rechnung in nass.js jedes Mal dasselbe Bild.
 // Ein nasser Strich trägt n = 1 + Schritte seit dem ersten Strich seiner Pfütze. Striche, die ineinander gelaufen
 // sind, liegen als Gruppe mit n: 1 im Dokument und werden gemeinsam gerechnet.
-import { mul, inv, apply, scaleOf, emptyBox, addPt, union, boxOf, grow, clamp, hits, uid, I } from './geom.js';
+import { mul, inv, apply, scaleOf, emptyBox, addPt, union, boxOf, grow, clamp, hits, uid, I, wegPfad } from './geom.js';
 import { brushOf } from './brushes.js';
 import { sample, Abtastung } from './vectorize.js';
 import { strokeGeo } from './scene.js';
@@ -210,7 +210,7 @@ export function zeichneNass(ctx, el, S, env, a) {
 const feine = new Map(); let feinSumme = 0, liveMass = 1.5e6, nachholen = 0;
 const vergissFein = (k) => { const s = feine.get(k); if (s) { feine.delete(k); feinSumme -= s.zahl; } };
 /** Radierte Stellen aus einem scharfen Ausschnitt nehmen. T: lokal -> Bildpunkt */
-const ausradieren = (c, weg, T) => { const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-out'; x.setTransform(...T); x.beginPath(); for (let i = 0; i < weg.length; i += 3) { x.moveTo(weg[i] + weg[i + 2], weg[i + 1]); x.arc(weg[i], weg[i + 1], weg[i + 2], 0, 7); } x.fill(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; };
+const ausradieren = (c, weg, T) => { const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-out'; x.setTransform(...T); x.beginPath(); wegPfad(x, weg); x.fill(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; };
 /**
  * Zeichnet die Pfütze in der Auflösung des Bildschirms statt der des Rechengitters. G: Zelle -> Gerätepixel.
  * false: Das scharfe Bild fehlt noch, bis dahin genügt das grobe.
@@ -243,7 +243,7 @@ function scharf(ctx, e, el, G, env, a, arten, misch) {
 function radiert(e, n, weg) {
   if (e.weg !== weg) { e.weg = weg; e.rest = {}; } if (e.rest[n]) return e.rest[n];
   const c = (e.rest[n] = flaeche(e[n].width, e[n].height)), x = c.getContext('2d'); x.drawImage(e[n], 0, 0); x.globalCompositeOperation = 'destination-out'; x.setTransform(1 / e.z, 0, 0, 1 / e.z, -e.x / e.z, -e.y / e.z);
-  x.beginPath(); for (let i = 0; i < weg.length; i += 3) { x.moveTo(weg[i] + weg[i + 2], weg[i + 1]); x.arc(weg[i], weg[i + 1], weg[i + 2], 0, 7); } x.fill(); return c;
+  x.beginPath(); wegPfad(x, weg); x.fill(); return c;
 }
 /** Bild für den SVG-Export: {href, x, y, w, h} (lokal) */
 export function alsBild(el) {

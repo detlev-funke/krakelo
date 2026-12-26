@@ -47,10 +47,11 @@ export class DebugRec {
     let p = this.ptr.get(e.pointerId);
     if (art === 'down') {
       this.add0(art, e); if (!this.on) return;
-      const k = e.target?.closest?.('button,label,a,li,summary,[role]'), a = this.aktion('zeiger', { typ: e.pointerType, taste: e.button, ...(e.shiftKey && { umschalt: true }), ...(e.altKey && { alt: true }), ziel: e.target?.id === 'blatt' ? 'blatt' : k?.id || k?.getAttribute('aria-label')?.replace(/„.*“/s, '„…“') || k?.className || e.target?.tagName?.toLowerCase() || '', punkte: [] });
-      p = { a, t0: e.timeStamp, punkte: a.punkte }; this.ptr.set(e.pointerId, p); punkt(p, e); return;
+      const k = e.target?.closest?.('button,label,a,li,summary,[role]'), a = this.aktion('zeiger', { typ: e.pointerType, taste: e.button, ...(e.buttons > 1 && { tasten: e.buttons }), ...(e.shiftKey && { umschalt: true }), ...(e.altKey && { alt: true }), ziel: e.target?.id === 'blatt' ? 'blatt' : k?.id || k?.getAttribute('aria-label')?.replace(/„.*“/s, '„…“') || k?.className || e.target?.tagName?.toLowerCase() || '', punkte: [] });
+      p = { a, t0: e.timeStamp, punkte: a.punkte, tasten: e.buttons }; this.ptr.set(e.pointerId, p); punkt(p, e); return;
     }
     if (art !== 'move') this.add0(art, e); if (!p) return;
+    if (e.buttons !== p.tasten && art === 'move') { p.tasten = e.buttons; (p.a.wechsel ||= []).push([rund(e.timeStamp - p.t0), e.buttons]); } // Knopf am Stift
     if (art === 'move') { const c = e.getCoalescedEvents?.(); if (p.punkte.length < MAXPUNKTE * 4) for (const q of c?.length ? c : [e]) punkt(p, q); else p.a.gekürzt = true; return; }
     punkt(p, e); p.a.ende = art; this.ptr.delete(e.pointerId); const l = this.teile.at(-1); if (l) l.n += p.punkte.length / 4;
   }

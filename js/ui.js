@@ -130,7 +130,7 @@ export const ui = {
       return;
     }
     if (P.tool === 'auswahl') { fill(D, seg('Auswahlart', [['lasso', 'Lasso'], ['rect', 'Rahmen']], P.selMode, (v) => app.set('selMode', v)), letzter(), cmd('alles', 'gruppe'), cmd('einfuegen', 'einf')); return; }
-    if (P.tool === 'radierer') { fill(D, seg('Radierer', [['teil', 'Teilweise'], ['objekt', 'Ganze Striche']], P.eraser, (v) => app.set('eraser', v)), slider('Größe', { min: 4, max: 200, value: P.eraserSize, log: true, fmt: Math.round, on: (v) => { P.eraserSize = v; app.save(); app.view.request(); } })); return; }
+    if (P.tool === 'radierer') { fill(D, seg('Radierer', [['spur', 'Spur'], ['teil', 'Trennen'], ['objekt', 'Ganz']], P.eraser, (v) => app.set('eraser', v)), slider('Größe', { min: 4, max: 200, value: P.eraserSize, log: true, fmt: Math.round, on: (v) => { P.eraserSize = v; app.save(); app.view.request(); } })); return; }
     if (P.tool === 'acryl') {
       const A = P.acryl, g = A.art === 'giessen';
       fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), this.acrylArt(),

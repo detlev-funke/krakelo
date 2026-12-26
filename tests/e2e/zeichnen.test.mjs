@@ -254,6 +254,41 @@ describe('Radieren', { concurrency: 4 }, () => {
   }));
 });
 
+describe('Radierspur', { concurrency: 3 }, () => {
+  test('Radiert genau die überfahrene Stelle, auch nur die halbe Breite: Striche, Flächen, Bilder, Text, Gruppen, Verzerrtes', () => mit(async ({ app }) => {
+    const r = await app(async () => {
+      const F = await import('/js/format.js'), X = await import('/js/export.js'), out = {}, bilder = {}; K.set('eraser', 'spur'); K.set('eraserSize', 40);
+      const c = document.createElement('canvas'); c.width = c.height = 8; const q = c.getContext('2d'); q.fillStyle = '#1f5ab0'; q.fillRect(0, 0, 8, 8); const im = new Image(); im.src = c.toDataURL(); await im.decode(); K.assets.set('b1', im);
+      const dick = strich('d', linie(-300, 0, 300, 0), { s: 60 }), flaeche = { id: 'p', t: 'p', m: [1, 0, 0, 1, 0, 0], subs: [{ c: [-300, -30, -300, -30, 300, -30, 300, -30, 300, -30, 300, 30, 300, 30, 300, 30, -300, 30, -300, 30], z: true }], f: '#1f5ab0', k: null, s: 1 };
+      const faelle = { fein: dick, marker: { ...dick, b: 'marker' }, flaeche, bild: { id: 'i', t: 'i', m: [1, 0, 0, 1, -300, -30], a: 'b1', w: 600, h: 60 }, gruppe: { id: 'g', t: 'g', m: [2, 0, 0, 2, 0, 0], c: [strich('k', linie(-150, 0, 150, 0), { s: 30 })] }, verzerrt: { ...dick, m: [4, 0, 0, 1, 0, 0], p: linie(-75, 0, 75, 0) } };
+      for (const [k, el] of Object.entries(faelle)) {
+        S.doc.assets.b1 = { src: c.toDataURL(), w: 8, h: 8 }; K.assets.set('b1', im); leer(el); voll(); K.set('tool', 'radierer'); zieh(weg(500, 385, 780, 385)); K.set('tool', 'stift'); const a = bild(), l = S.layer.items; // Radierer deckt y 365 … 405, der Strich 370 … 430
+        out[k] = { oben: blau(640, 390), unten: blau(640, 418), links: blau(460, 385), rund: [blau(484, 385), blau(476, 385)], eins: l.length === 1, neu: diff(a, voll()) };
+        // SVG und PNG zeigen dasselbe
+        const lies = async (href) => { const m = new Image(); m.src = href; await m.decode(); const t = document.createElement('canvas'); t.width = 330; t.height = 60; const u = t.getContext('2d'); u.fillStyle = '#fff'; u.fillRect(0, 0, 330, 60); u.drawImage(m, 0, 0, 330, (330 * m.height) / m.width); return u.getImageData(0, 0, 330, 60).data; }, png = await X.toPNG(K, S.layers, { px: 660 });
+        const x1 = await lies('data:image/svg+xml,' + encodeURIComponent(X.toSVG(S.doc))), x2 = await lies(URL.createObjectURL(png)); out[k].svg = diff(x1, x2, 90);
+        const d = F.parse(F.stringify([S.doc]))[0]; S.load(d); if (k === 'bild') await K.image('b1')?.decode?.(); V.setCam({ x: 0, y: 0, z: 1 }, false); await new Promise((o) => setTimeout(o, 80)); out[k].datei = diff(a, voll()); }
+      // Alles wegradiert: Das Element verschwindet, und ein Schritt zurück holt es ganz wieder
+      leer(strich('w', linie(-60, 0, 60, 0), { s: 10 })); const vor = voll(); K.set('tool', 'radierer'); zieh(weg(540, 400, 740, 400)); out.leer = S.layer.items.length; S.undo(); K.set('tool', 'stift'); out.zurueck = diff(vor, voll());
+      return out;
+    });
+    assert.equal(r.leer, 0); assert.equal(r.zurueck, 0); delete r.leer; delete r.zurueck;
+    for (const [k, v] of Object.entries(r)) { assert.ok(v.svg < 200, `${k}: SVG weicht um ${v.svg} ab`); delete v.svg; assert.deepEqual(v, { oben: false, unten: true, links: true, rund: [false, true], eins: true, neu: 0, datei: 0 }, k); }
+  }));
+
+  test('Knopf am Stift radiert, egal wie der Browser ihn meldet, auch mitten im Strich', () => mit(async ({ app }) => {
+    const r = await app(() => {
+      const out = {}, st = { pointerType: 'pen', pointerId: 3, pressure: 0.5 }; K.set('eraser', 'spur'); K.set('eraserSize', 40); K.set('brush', 'fine');
+      for (const [k, q] of Object.entries({ rechts: { button: 2, buttons: 2 }, rechtsMitSpitze: { button: 0, buttons: 3 }, mitte: { button: 1, buttons: 4 }, ende: { button: 5, buttons: 32 } })) for (const w of ['stift', 'hand', 'acryl']) {
+        leer(strich('d', linie(-300, 0, 300, 0), { s: 60 })); K.set('tool', w); zieh(weg(500, 385, 780, 385), { ...st, ...q }); K.set('tool', 'stift'); voll(); out[`${k} ${w}`] = [S.layer.items.length, blau(640, 390), blau(640, 418)]; }
+      leer(); K.setColor('#1f5ab0'); K.setSize(20); K.set('tool', 'stift'); zeig('down', 300, 300, st); for (const [x, y] of weg(300, 300, 500, 300)) zeig('move', x, y, st); // Strich, dann mit Knopf darüber zurück, dann weiter zeichnen
+      const mitKnopf = { ...st, buttons: 3, button: -1 }; for (const [x, y] of weg(500, 300, 400, 300)) zeig('move', x, y, mitKnopf); for (const [x, y] of weg(400, 300, 400, 500)) zeig('move', x, y, { ...st, button: -1 }); zeig('up', 400, 500, { ...st, buttons: 0 }); voll();
+      out.wechsel = [S.layer.items.length, blau(320, 300), blau(450, 300), blau(400, 450)]; return out;
+    });
+    assert.deepEqual(r.wechsel, [2, true, false, true]); delete r.wechsel; for (const [k, v] of Object.entries(r)) assert.deepEqual(v, [1, false, true], k);
+  }));
+});
+
 describe('Tiefer Zoom', { concurrency: 4 }, () => {
   test('Alle Pinsel von 1e-5 bis 1e10: schnell, deckend, gleiches Bild beim Zeichnen', () => mit(async ({ app }) => {
     const r = await app(async () => {

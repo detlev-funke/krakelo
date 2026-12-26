@@ -6,6 +6,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 
 ## Was drin ist
 
+- Radieren als Spur (auch nur ein Teil der Strichbreite), durchtrennen oder ganze Striche; der Knopf am Stift radiert mit jedem Werkzeug
 - **Vektorstriche** mit sieben Stufen (Auto, Roh bis Minimal, Form) und Glätteregler. Die Stufe gilt beim Zeichnen oder nachträglich, weil die Rohdaten erhalten bleiben.
 - **13 Stifte und Pinsel**, Aquarell mit Mischteller, physikalisch gerechnet: Strömung, Kapillarwirkung im Papier, Diffusion, Verdunstung mit dunklem Saum, Körnung, Ablagern und Anlösen, Mischung nach Kubelka-Munk. Acryl gießen und mischen: Farbe verdrängt Farbe, dazu Ziehen, Kämmen, Rühren, Kippen, Zellen und Schichtbecher
 - **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
@@ -37,6 +38,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | Datei | Aufgabe |
 | --- | --- |
 | `js/vectorize.js` | Glätten, Kurven einpassen, Formen erkennen |
+| `js/livestrich.js` | Der entstehende Strich: nur die Spitze rechnen und malen |
 | `js/brushes.js`, `js/scene.js` | Pinselgeometrie, Zeichnen, Treffertest, Radieren |
 | `js/model.js` | unveränderliches Dokumentmodell, Rückgängig |
 | `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |

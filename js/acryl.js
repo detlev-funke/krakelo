@@ -7,7 +7,7 @@
 //   [3, dx, dy, x, y, W]    Kippen: zähe Strömung, in der Mitte am schnellsten, am Rand (Abstand W) in Ruhe
 //   [4, x, y, r]           Auskratzen: Loch, das spätere Handgriffe mitnehmen und wieder zugießen können
 // mi: Diffusion, wie weit benachbarte Farben an ihren Grenzen ineinander übergehen. Bis MI bleiben Grenzen scharf, 1 = am weitesten
-import { mul, inv, boxOf, emptyBox, addPt, grow, clamp, rng, scaleOf } from './geom.js';
+import { mul, inv, boxOf, emptyBox, addPt, grow, clamp, rng, scaleOf, wegPfad } from './geom.js';
 import { acrylstoff, schicht, kodiert } from './color.js';
 import { baue, sieb, alle, wirkung, Sieb, aufwand } from './spur.js';
 import { bestelle, offen, jetzt, kannThreads, viele, rechneAus } from './werk.js';
@@ -388,7 +388,7 @@ export function zeichneAcryl(ctx, el, S, env, a) {
 }
 function ohne(e, weg) {
   if (e.weg === weg) return e.rest; const c = Object.assign(document.createElement('canvas'), { width: e.cv.width, height: e.cv.height }), x = c.getContext('2d'); x.drawImage(e.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.setTransform(e.k, 0, 0, e.k, -e.x * e.k, -e.y * e.k);
-  x.beginPath(); for (let i = 0; i < weg.length; i += 3) { x.moveTo(weg[i] + weg[i + 2], weg[i + 1]); x.arc(weg[i], weg[i + 1], weg[i + 2], 0, 7); } x.fill(); e.weg = weg; return (e.rest = c);
+  x.beginPath(); wegPfad(x, weg); x.fill(); e.weg = weg; return (e.rest = c);
 }
 /** Bild für den SVG-Export */
 export function acrylBild(el, K = 1) {

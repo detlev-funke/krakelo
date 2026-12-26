@@ -1,6 +1,6 @@
 // Export als SVG/PNG/.krakelo sowie Teilen und Herunterladen.
-import { mul, grow, scaleOf, clamp } from './geom.js';
-import { strokeGeo, subsOf, localBox, FONTS, textLayout } from './scene.js';
+import { mul, grow, scaleOf, clamp, boxOf } from './geom.js';
+import { strokeGeo, subsOf, localBox, FONTS, textLayout, nackt } from './scene.js';
 import { sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, stations } from './brushes.js';
 import { frame, planBild, planDruck, maleGanz, druckPNG } from './druck.js';
@@ -24,6 +24,12 @@ const baseline = (e) => { mctx ||= document.createElement('canvas').getContext('
 
 /** Ein Element als SVG. P: Lage der Eltern, env: {doc, dark, defs}. Rechnet wie drawEl in scene.js. */
 function elSvg(e, P, env) {
+  if (e.rad) {
+    const innen = elSvg(nackt(e), P, env); if (!innen) return ''; const id = 'radiert-' + env.defs.size, b = grow(boxOf(mul(P, e.m), localBox(e)), 4), g = fix(1), S = mul(P, e.m);
+    const zug = ({ r, p, m }) => { const G = m ? mul(S, m) : S, f = fix(scaleOf(G)); return p.length < 4 ? `<circle${M(G)} cx="${f(p[0])}" cy="${f(p[1])}" r="${f(r)}" fill="#000"/>` : `<path${M(G)} fill="none" stroke="#000" stroke-width="${f(2 * r)}" stroke-linecap="round" stroke-linejoin="round" d="M${p.map(f).join(' ')}"/>`; };
+    const wo = `x="${g(b[0])}" y="${g(b[1])}" width="${g(b[2] - b[0])}" height="${g(b[3] - b[1])}"`; env.defs.set(id, `<mask id="${id}" maskUnits="userSpaceOnUse" ${wo}><rect ${wo} fill="#fff"/>${e.rad.map(zug).join('')}</mask>`);
+    return `<g mask="url(#${id})"${e.t === 's' && brushOf(e.b).comp && !env.dark ? ' style="mix-blend-mode:multiply"' : ''}>${innen}</g>`;
+  }
   const S = mul(P, e.m), K = scaleOf(S), a = e.o ?? 1, f = fix(K), op = a < 1 ? ` opacity="${+a.toFixed(3)}"` : '';
   if (!(K > 0)) return '';
   // Nasse Farbe gibt es nur als gerechnetes Bild. Ohne Zeichenfläche (Tests) bleibt der einfache Strich.

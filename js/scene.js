@@ -1,5 +1,5 @@
 // Geometrie-Zwischenspeicher, Zeichnen, Treffertest und Begrenzungen aller Elementtypen.
-import { mul, inv, apply, scaleOf, emptyBox, addPt, union, grow, hits, boxOf, isEmpty, clipPoly, inPoly, clamp } from './geom.js';
+import { mul, inv, apply, scaleOf, emptyBox, addPt, union, grow, hits, boxOf, isEmpty, clipPoly, inPoly, clamp, segDist, I } from './geom.js';
 import { vectorize, sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, washBand, bandOf, stampStations, ribbon } from './brushes.js';
 import { generate } from './generators.js';
@@ -143,18 +143,55 @@ const scratch = (c, w, h) => { c ||= document.createElement('canvas'); if (c.wid
 
 const stock = []; let stage = 0;
 /** Halbdurchsichtige Gruppe: erst für sich zeichnen, dann als Ganzes auflegen, damit Überlappungen nicht durchscheinen */
-function drawGroup(ctx, el, S, env, a, sb) {
+function drawGroup(ctx, el, S, env, a, sb) { fuerSich(ctx, S, env, sb, 'source-over', a, (c, T, e) => { for (const k of el.c) drawEl(c, k, T, e); }); }
+/** Zeichnet mit male() auf eine eigene durchsichtige Fläche und legt sie mit Deckkraft a und Mischmodus art auf */
+function fuerSich(ctx, S, env, sb, art, a, male) {
   const q = env.clip || [0, 0, env.w, env.h], x = Math.max(q[0], Math.floor(sb[0] - 2)), y = Math.max(q[1], Math.floor(sb[1] - 2)), w = Math.min(q[2], Math.ceil(sb[2] + 2)) - x, h = Math.min(q[3], Math.ceil(sb[3] + 2)) - y;
   if (w <= 0 || h <= 0 || a <= 0) return;
-  // Nur so groß wie die Gruppe: Eine große Fläche bei jeder kleinen Gruppe zu kopieren wäre langsam
+  // Nur so groß wie nötig: Eine große Fläche bei jeder kleinen Gruppe zu kopieren wäre langsam
   const t = (stock[stage] ||= document.createElement('canvas')), fit = (n, m) => (n < m || n > 2 * m + 64 ? m : n), W = fit(t.width, w), H = fit(t.height, h); if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
   const c = t.getContext('2d'), T = [S[0], S[1], S[2], S[3], S[4] - x, S[5] - y]; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.rect(0, 0, w, h); c.clip(); c.clearRect(0, 0, w, h);
-  stage++; try { for (const e of el.c) drawEl(c, e, T, { ...env, w, h, clip: null, leer: true }); } finally { stage--; c.restore(); }
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.drawImage(t, 0, 0, w, h, x, y, w, h); ctx.globalAlpha = 1;
+  stage++; try { male(c, T, { ...env, w, h, clip: null, nur: null, leer: true }); } finally { stage--; c.restore(); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = art; ctx.globalAlpha = a; ctx.drawImage(t, 0, 0, w, h, x, y, w, h); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
 }
-/**
- * Zeichnet ein Element. S: lokale -> Gerätepixel. env: {w,h (Gerätepixel), assets, dark, grob (Kamera bewegt sich)}
- */
+
+// ---------- Radierspuren ----------
+// el.rad: Liste von Spuren {r, p, m}, die der Radierer durch das Element gezogen hat: Linienzug p mit runden Enden und Radius r in
+// Elementkoordinaten. m bildet dorthin ab, falls das Element verzerrt ist und der runde Radierer darin eine Ellipse wäre.
+const nackte = new WeakMap();
+/** Dasselbe Element ohne Radierspuren */
+export const nackt = (el) => { if (!el.rad) return el; let n = nackte.get(el); if (!n) { n = { ...el }; delete n.rad; nackte.set(el, n); } return n; };
+function drawRadiert(ctx, el, S0, env, alpha, sb) {
+  fuerSich(ctx, S0, env, sb, el.t === 's' && brushOf(el.b).comp && !env.dark ? 'multiply' : 'source-over', 1, (c, T, e) => {
+    drawEl(c, nackt(el), T, e, alpha); c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; c.strokeStyle = c.fillStyle = '#000'; c.lineCap = c.lineJoin = 'round';
+    for (const { r, p, m } of el.rad) {
+      const G = mul(T, m ? mul(el.m, m) : el.m), k = m ? 1 : scaleOf(G), at = (i) => (m ? [p[i], p[i + 1]] : apply(G, p[i], p[i + 1])); if (m) c.setTransform(...G); else c.setTransform(1, 0, 0, 1, 0, 0);
+      c.beginPath(); if (p.length < 4) { c.arc(...at(0), r * k, 0, 7); c.fill(); continue; }
+      c.moveTo(...at(0)); for (let i = 2; i < p.length; i += 2) c.lineTo(...at(i)); c.lineWidth = 2 * r * k; c.stroke();
+    }
+  });
+}
+const aufSpur = (rad, x, y) => rad.some(({ r, p, m }) => { const [u, v] = m ? apply(inv(m), x, y) : [x, y]; if (p.length < 4) return Math.hypot(u - p[0], v - p[1]) < r; for (let i = 2; i < p.length; i += 2) if (segDist(u, v, p[i - 2], p[i - 1], p[i], p[i + 1]) < r) return true; return false; });
+const genau = (v) => +v.toPrecision(8);
+/** Radiert genau dort, wo der Radierer entlangfährt, auch nur einen Teil der Breite. pts: Weltpunkte dieses Stücks, offen: Elemente, deren letzte Spur weitergeht */
+export function eraseSpur(el, pts, r, offen, m) {
+  if (el.t === 'a' || (el.n && rechenbar(el))) { let q = el; for (const [x, y] of pts) { const s = radiereNass(q, x, y, r, m); if (s === q) continue; if (!s.length) return []; q = s[0]; } return q === el ? el : [q]; }
+  const M = m ? mul(m, el.m) : el.m, box = pts.reduce((b, [x, y]) => { addPt(b, x - r, y - r); addPt(b, x + r, y + r); return b; }, emptyBox()); if (!hits(boxOf(M, sichtBox(el)), box)) { offen.delete(el.id); return el; }
+  if (el.t === 'g') { let ch = false; const c = []; for (const e of el.c) { const q = eraseSpur(e, pts, r, offen, M); if (q === e) c.push(e); else { ch = true; c.push(...q); } } return ch ? (c.length ? [{ ...el, c }] : []) : el; }
+  // Ohne die alten Spuren prüfen: Wer in einer Lücke steht, radiert daneben weiter
+  if (!pts.some(([x, y]) => hitEl(nackt(el), x, y, r, m, 1))) { offen.delete(el.id); return el; }
+  const a = Math.hypot(M[0], M[1]), b = Math.hypot(M[2], M[3]), rund = Math.abs(a - b) < 1e-3 * a && Math.abs(M[0] * M[2] + M[1] * M[3]) < 1e-3 * a * b, J = inv(M), L = [M[0], M[1], M[2], M[3], 0, 0];
+  const ort = ([x, y]) => (rund ? apply(J, x, y) : [x - M[4], y - M[5]]).map(genau), rad = el.rad || [], weiter = offen.has(el.id) && rad.length; offen.add(el.id); offen.alle?.add(el.id);
+  if (weiter) { const s = rad.at(-1); return [{ ...el, rad: [...rad.slice(0, -1), { ...s, p: [...s.p, ...ort(pts.at(-1))] }] }]; }
+  const von = ort(pts[0]), bis = ort(pts.at(-1)); return [{ ...el, rad: [...rad, { r: genau(rund ? r / a : r), p: von[0] === bis[0] && von[1] === bis[1] ? von : [...von, ...bis], ...(!rund && { m: inv(L).map(genau) }) }] }];
+}
+/** Räumt weg, wovon nach dem Radieren nichts mehr zu sehen ist. ids: Elemente, die der Radierer berührt hat */
+export function ohneReste(el, assets, ids) {
+  if (el.t === 'g') { const c = el.c.flatMap((e) => ohneReste(e, assets, ids)); return c.length === el.c.length && c.every((e, i) => e === el.c[i]) ? [el] : c.length ? [{ ...el, c }] : []; }
+  if (!el.rad || !ids.has(el.id) || (el.t === 'i' && !assets(el.a))) return [el]; const b = localBox(el), w = b[2] - b[0], h = b[3] - b[1], k = 320 / Math.max(w, h); if (!(k > 0 && k < Infinity)) return [el];
+  const c = Object.assign(document.createElement('canvas'), { width: Math.ceil(w * k) + 2, height: Math.ceil(h * k) + 2 }), x = c.getContext('2d', { willReadFrequently: true });
+  drawEl(x, { ...el, o: 1, m: I }, [k, 0, 0, k, 1 - b[0] * k, 1 - b[1] * k], { w: c.width, h: c.height, dpr: 1, assets, leer: true, spaet: true }); const d = x.getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 5) return [el]; return [];
+}
 export function drawEl(ctx, el, S0, env, alpha = 1) {
   const S = mul(S0, el.m), k = scaleOf(S);
   if (!(k > 0) || !Number.isFinite(k)) return;
@@ -162,6 +199,7 @@ export function drawEl(ctx, el, S0, env, alpha = 1) {
   const lb = localBox(el); if (isEmpty(lb)) return; const sb = boxOf(S, lb);
   if (!hits(sb, view) || Math.max(sb[2] - sb[0], sb[3] - sb[1]) < 0.25) return;
   const a = alpha * (el.o ?? 1);
+  if (el.rad) { drawRadiert(ctx, el, S0, env, alpha, sb); return; }
   // Nasse Farbe wird gerechnet. Bis ihr Bild fertig ist, steht der einfache Strich da. Die Deckkraft eines Strichs ist dort seine Pigmentmenge.
   if (el.n && rechenbar(el) && zeichneNass(ctx, el, S, env, el.t === 'g' ? a : alpha)) return;
   if (el.t === 'g') { if (a < 1) drawGroup(ctx, el, S, env, a, sb); else for (const c of el.c) drawEl(ctx, c, S, env); return; }
@@ -390,12 +428,14 @@ export function hitEl(el, x, y, r, m, wide = 0.7) {
 
 // ---------- Radieren ----------
 /** Liegt der Punkt (lokal) in einer Stelle, die aus getrockneter Wasserfarbe schon herausradiert ist? */
-const wegRadiert = (el, x, y) => { const w = el.weg; if (w) for (let i = 0; i < w.length; i += 3) if (Math.hypot(x - w[i], y - w[i + 1]) < w[i + 2]) return true; return false; };
+const wegRadiert = (el, x, y) => { const w = el.weg; if (w) for (let i = 0; i < w.length; i += 3) if (Math.hypot(x - w[i], y - w[i + 1]) < w[i + 2]) return true; return !!el.rad && aufSpur(el.rad, x, y); };
 /** Wasserfarbe und Acryl werden nicht zerschnitten, sonst liefe der Rest neu aus: Das Element merkt sich, wo radiert wurde */
+/** Ohne radierte Kreise: Wer in einer Lücke steht, radiert daneben weiter */
+const ganze = new WeakMap(), ohneWeg = (el) => { if (!el.weg) return el; let n = ganze.get(el); if (!n) { n = { ...el }; delete n.weg; ganze.set(el, n); } return n; };
 function radiereNass(el, x, y, r, m) {
   const M = m ? mul(m, el.m) : el.m;
-  if (!hitEl(el, x, y, r, m, 1)) return el;
-  const [X, Y] = apply(inv(M), x, y), R = r / scaleOf(M), w = el.weg || [], n = w.length; if (n && Math.hypot(X - w[n - 3], Y - w[n - 2]) < R * 0.2 && w[n - 1] >= R) return el;
+  if (!hitEl(ohneWeg(el), x, y, r, m, 1)) return el;
+  const [X, Y] = apply(inv(M), x, y), R = r / scaleOf(M), w = el.weg || [], n = w.length; if (n && Math.hypot(X - w[n - 3], Y - w[n - 2]) < R * 0.25 && w[n - 1] >= R) return el;
   const neu = { ...el, weg: [...w, X, Y, R].map((v) => Math.round(v * 100) / 100) }, b = localBox(el), g = (el.t === 'a' ? (Math.max(b[2] - b[0], b[3] - b[1]) / 40) * 5 : el.t === 's' ? el.s : Math.max(...el.c.map((e) => e.s * scaleOf(e.m)))) / 5;
   // Ist nichts mehr übrig, verschwindet das Element ganz
   for (let v = b[1]; v <= b[3]; v += g) for (let u = b[0]; u <= b[2]; u += g) if (!wegRadiert(neu, u, v) && hitEl({ ...el, m: [1, 0, 0, 1, 0, 0] }, u, v, 1e-6, null, 1)) return [neu];
