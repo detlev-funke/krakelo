@@ -8,7 +8,7 @@ import { stufe, kornMaske, maskeVor } from './korn.js';
 import { grobBox } from './spur.js';
 import { gussBox, acrylFarbe, zeichneAcryl } from './acryl.js';
 import { ringe, drin } from './flaeche.js';
-import { istNass, rechenbar, nassBox, zeichneNass } from './aquarell.js';
+import { istNass, rechenbar, nassBox, zeichneNass, herkunft } from './aquarell.js';
 import { fuelle } from './muster.js';
 
 const geoCache = new WeakMap(), pathCache = new WeakMap(), subCache = new WeakMap(), boxCache = new WeakMap();
@@ -89,7 +89,7 @@ export function sichtBox(el) {
   if (el.t === 'a') { b = grobBox(el.ops); if (el.form) { const f = ringe(el.form).b; b = [Math.max(b[0], f[0]), Math.max(b[1], f[1]), Math.min(b[2], f[2]), Math.min(b[3], f[3])]; } }
   else if (el.t === 'g') { b = emptyBox(); for (const c of el.c) b = union(b, boxOf(c.m, sichtBox(c))); }
   else { b = emptyBox(); for (let i = 0; i < el.p.length; i += 3) addPt(b, el.p[i], el.p[i + 1]); b = grow(b, el.s * Math.max(1.6, brushOf(el.b).max * 0.7) + 4 + Math.max(b[2] - b[0], b[3] - b[1]) * 0.1); if (el.nei) b[3] += el.s * 1.2 * el.nei; }
-  grobe.set(el, b); return b;
+  if (el.fl && el.n) for (const f of el.fl) b = union(b, grow(ringe(f.s).b, 3)); grobe.set(el, b); return b;
 }
 export const zuSehen = (el, S, r) => hits(boxOf(mul(S, el.m), sichtBox(el)), r);
 export const worldBox = (el, m) => boxOf(m ? mul(m, el.m) : el.m, localBox(el));
@@ -420,6 +420,7 @@ export function hitEl(el, x, y, r, m, wide = 0.7) {
   // Der Kreis der Welt ist im Element bei freier Skalierung eine Ellipse: ihr Rahmen genügt zum Aussortieren
   const c = boxOf(inv(M), [x - r, y - r, x + r, y + r]); if (!hits(sichtBox(el), c)) return false; const b = localBox(el);
   if (!hits(b, c) || (el.t !== 'a' && wegRadiert(el, ...apply(inv(M), x, y)))) return false;
+  if (el.fl && el.n && rechenbar(el)) { const { fl, weg, rad, ...e } = el; return herkunft(el, ...apply(inv(M), x, y)).some(([u, v]) => hitEl(e, ...apply(M, u, v), r, m, wide)); }
   if (el.t === 'g') return el.c.some((q) => hitEl(q, x, y, r, M));
   const [lx, ly] = apply(inv(M), x, y);
   if (el.t === 'i' || el.t === 't') return true;

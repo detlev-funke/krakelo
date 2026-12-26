@@ -6,6 +6,7 @@ import { brushOf } from './brushes.js';
 import { HOECHSTENS, KR } from './acryl.js';
 import { reinRad, loese, RADGRENZE } from './radwerk.js';
 import { reinGuss } from './gussfuell.js';
+import { FLICKEN, FLICKZAHLEN } from './flicken.js';
 import { istMuster, INHALTE, MOTIVTIEFE } from './muster.js';
 
 export const FORMAT = 1;
@@ -17,7 +18,7 @@ export const MOTIVTEILE = 2000;
 export function pack(doc) {
   const geo = [], idx = new Map(), ref = (a) => { let i = idx.get(a); if (i == null) { i = geo.length; idx.set(a, i); geo.push(a); } return i; }, used = new Set();
   const el = (e) => {
-    const { id, ...o } = e; if (e.fu?.c) o.fu = { ...e.fu, c: e.fu.c.map(el) }; if (e.t === 's') o.p = ref(e.p); else if (e.t === 'p') o.subs = ref(e.subs); else if (e.t === 'a' && (e.form || e.um)) o[e.form ? 'form' : 'um'] = ref(e.form || e.um); else if (e.t === 'g') o.c = e.c.map(el); else if (e.t === 'i') used.add(e.a);
+    const { id, ...o } = e; if (e.fu?.c) o.fu = { ...e.fu, c: e.fu.c.map(el) }; if (e.t === 's') o.p = ref(e.p); else if (e.t === 'p') o.subs = ref(e.subs); else if (e.t === 'a' && (e.form || e.um)) o[e.form ? 'form' : 'um'] = ref(e.form || e.um); else if (e.t === 'g') o.c = e.c.map(el); else if (e.t === 'i') used.add(e.a); if (e.fl) o.fl = e.fl.map(({ s, d }) => ({ s: ref(s), d }));
     return o;
   };
   const layers = doc.layers.map((l) => ({ ...l, items: l.items.map(el) }));
@@ -51,11 +52,13 @@ export function unpack(d) {
   const weg = (o, e) => { if (Array.isArray(e.weg) && e.weg.length && e.weg.length % 3 === 0 && e.weg.length < 6e4 && e.weg.every(ok)) o.weg = e.weg.map((v, i) => (i % 3 === 2 ? Math.abs(v) : v)); };
   // Radierspuren {r, p, m}, siehe scene.js
   const spuren = (o, e) => { if (!Array.isArray(e.rad)) return; let n = 0; const l = e.rad.filter((s) => s && s.r > 0 && ok(s.r) && Array.isArray(s.p) && s.p.length >= 2 && s.p.length % 2 === 0 && s.p.every(ok) && (n += s.p.length) < 4e5 && (s.m == null || (Array.isArray(s.m) && s.m.length === 6 && s.m.every(ok) && Math.abs(s.m[0] * s.m[3] - s.m[1] * s.m[2]) > 0))).map((s) => ({ r: s.r, p: s.p.slice(), ...(s.m && { m: s.m.slice() }) })); if (l.length) o.rad = l; };
+  // Flicken in nasser Farbe {s: Umriss, d: Verschiebung oder null}, siehe aquarell.js
+  const flicken = (o, e) => { if (!Array.isArray(e.fl)) return; let n = 0; const l = []; for (const f of e.fl.slice(0, FLICKEN)) { const s = f && geo(f.s, subs), d = f?.d ?? null; if (!s || (d && !(Array.isArray(d) && d.length === 2 && d.every(ok)))) continue; if ((n += s.reduce((a, { c }) => a + c.length, 0)) > FLICKZAHLEN) break; l.push({ s, d: d && d.slice() }); } if (l.length) o.fl = l; };
   const nass = (o, e) => { o.n = Math.round(num(e.n, 1, 1, 1e5)); if (e.nei > 0) o.nei = num(e.nei, 0, 0, 1); weg(o, e); };
   /** Inhalt einer Fläche (siehe muster.js). Unbekanntes und Kaputtes: einfarbig */
   const inhalt = (o, e, depth, tief) => {
     const u = e.fu, a = u?.a; if (!o.f || !u || typeof u !== 'object' || typeof a !== 'string' || !Object.hasOwn(INHALTE, a)) return o; const w = num(u.w, 0, -360, 360);
-    if (a === 'acryl') return o; if (a === 'aqua') { if (tief) return o; o.fu = { a, w: num(u.w, 0.6, 0, 1), o: num(u.o, 1, 0.05, 2), u: num(u.u, 0.5, 0, 1), c2: col(u.c2, null), wi: num(u.wi, 0, -360, 360), nr: Math.round(num(u.nr, 1, 0, 1e6)) }; } else if (a === 'voll') o.fu = { a }; else if (a === 'lin' || a === 'rad') o.fu = { a, c2: col(u.c2, '#ffffff'), w }; else if (istMuster(a)) o.fu = { a, h: col(u.h, null), g: num(u.g, 16, 1e-3, 1e6), w, d: num(u.d, INHALTE[a].d, 0.01, 1) };
+    if (a === 'acryl') return o; if (a === 'aqua') { if (tief) return o; o.fu = { a, w: num(u.w, 0.6, 0, 1), o: num(u.o, 1, 0.05, 2), u: num(u.u, 0.5, 0, 1), c2: col(u.c2, null), wi: num(u.wi, 0, -360, 360), nr: Math.round(num(u.nr, 1, 0, 1e6)) }; flicken(o, e); } else if (a === 'voll') o.fu = { a }; else if (a === 'lin' || a === 'rad') o.fu = { a, c2: col(u.c2, '#ffffff'), w }; else if (istMuster(a)) o.fu = { a, h: col(u.h, null), g: num(u.g, 16, 1e-3, 1e6), w, d: num(u.d, INHALTE[a].d, 0.01, 1) };
     else if (a === 'umgebung') { const c = tief < MOTIVTIEFE && Array.isArray(u.c) ? u.c.slice(0, MOTIVTEILE).map((x) => el(x, depth + 1, tief + 1)).filter(Boolean) : []; if (c.length) o.fu = { a, c }; }
     else { // Eigenes Motiv: Elemente wie überall, aber ohne das, was erst gerechnet werden müsste
       const c = tief < MOTIVTIEFE && Array.isArray(u.b) && u.b.length === 2 && u.b.every((v) => v >= 1e-3 && v <= 1e7) ? (Array.isArray(u.c) ? u.c.slice(0, MOTIVTEILE) : []).map((x) => el(x, depth + 1, tief + 1)).filter(Boolean) : []; if (c.length) o.fu = { a, h: col(u.h, null), c, b: u.b.slice(), g: num(u.g, u.b[0], 1e-3, 1e7), w, ab: num(u.ab, 0, 0, 4), p: ['kachel', 'versetzt', 'passt'].includes(u.p) ? u.p : 'kachel' };
@@ -65,7 +68,7 @@ export function unpack(d) {
     if (!e || typeof e !== 'object' || depth > DEEP) return null;
     const o = { id: uid(), t: e.t, m: mat(e.m) }; if (Number.isFinite(e.o) && e.o < 1) o.o = Math.max(0, e.o); if (e.t !== 'g') spuren(o, e);
     switch (e.t) {
-      case 's': { const p = geo(e.p, pts); if (!p) return null; Object.assign(o, { p, b: brushOf(e.b).id, c: col(e.c, '#1f2a6b'), s: thick(p, num(e.s, 3, 0.01, 1e5)), l: e.l === 'auto' || [0, 1, 2, 3, 4, 5].includes(e.l) ? e.l : 'auto', g: num(e.g, 0.35, 0, 1) }); if (Number.isFinite(e.w)) o.w = num(e.w, 0.5, 0, 1); if (isHex(e.c2)) o.c2 = col(e.c2); if (o.b === 'aqua' && e.n > 0 && !tief) nass(o, e); return o; }
+      case 's': { const p = geo(e.p, pts); if (!p) return null; Object.assign(o, { p, b: brushOf(e.b).id, c: col(e.c, '#1f2a6b'), s: thick(p, num(e.s, 3, 0.01, 1e5)), l: e.l === 'auto' || [0, 1, 2, 3, 4, 5].includes(e.l) ? e.l : 'auto', g: num(e.g, 0.35, 0, 1) }); if (Number.isFinite(e.w)) o.w = num(e.w, 0.5, 0, 1); if (isHex(e.c2)) o.c2 = col(e.c2); if (o.b === 'aqua' && e.n > 0 && !tief) { nass(o, e); flicken(o, e); } return o; }
       case 'p': { const q = geo(e.subs, subs); if (!q) return null; return inhalt(Object.assign(o, { subs: q, f: col(e.f, null), k: col(e.k, null), s: num(e.s, 1, 0, 1e5) }), e, depth, tief); }
       case 'f': { const g = cleanGen(e.gen); if (!g) return null; return inhalt(Object.assign(o, { gen: g, f: col(e.f, null), k: col(e.k, e.f ? null : '#1f2a6b'), s: num(e.s, 1, 0, 1e5) }), e, depth, tief); }
       case 'i': return Object.hasOwn(assets, e.a) ? Object.assign(o, { a: e.a, w: num(e.w, 100, 0.01, 1e6), h: num(e.h, 100, 0.01, 1e6) }) : null;
@@ -76,7 +79,7 @@ export function unpack(d) {
         if (!ops.some((q) => q[0] === 0 || q[0] === 7 || (q[0] === 6 && q[1].art !== 'ziehen'))) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1), kr: num(e.kr, KR, 0, 1e5) }); const form = e.form != null && geo(e.form, subs); if (form) o.form = form; else if (ops.some((q) => q[0] === 7) && e.um != null) { const um = geo(e.um, subs); if (um) o.um = um; } weg(o, e); return o;
       }
       case 't': return Object.assign(o, { tx: str(e.tx, '', 20000), c: col(e.c, '#1f2a6b'), s: num(e.s, 24, 0.01, 1e5), f: ['hand', 'sans', 'serif', 'mono'].includes(e.f) ? e.f : 'sans' });
-      case 'g': { const c = (Array.isArray(e.c) ? e.c : []).map((x) => el(x, depth + 1, tief)).filter(Boolean); if (!c.length) return null; o.c = c; if (e.n > 0 && !tief && c.every((x) => x.t === 's' && x.n)) nass(o, e); return o; }
+      case 'g': { const c = (Array.isArray(e.c) ? e.c : []).map((x) => el(x, depth + 1, tief)).filter(Boolean); if (!c.length) return null; o.c = c; if (e.n > 0 && !tief && c.every((x) => x.t === 's' && x.n)) { nass(o, e); flicken(o, e); for (const x of c) delete x.fl; } return o; }
       default: return null;
     }
   };

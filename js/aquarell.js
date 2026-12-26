@@ -9,10 +9,11 @@ import { Nass, relief } from './nass.js';
 import { auftragKern } from './kern.js';
 import { stoff, schicht, kodiert } from './color.js';
 import { bestelle, streiche, offen, jetzt, viele, rechneAus } from './werk.js';
-import { ringe, raster } from './flaeche.js';
+import { ringe, raster, drin } from './flaeche.js';
+import { setzeFlicken, FLICKEN, FLICKZAHLEN } from './flicken.js';
 import { felder, packe, kannGL, schnell, langsam } from './nassbild.js';
 
-const ZELLEN = 6e5, STOFFE = 8;
+const ZELLEN = 6e5, STOFFE = 8, GEFLICKT = 1.5e6; // Zellen: So weit dürfen Flicken das Gitter vergrößern
 let TAKT = 36; // ms je Rechenschritt
 /** Uhr schneller oder langsamer stellen (Tests) */
 export const stelleUhr = (ms) => { TAKT = ms; };
@@ -30,11 +31,24 @@ function strichBox(e) {
   for (let i = 0; i < c.length; i += 2) addPt(b, c[i], c[i + 1]); for (const v of g.press) if (v > p) p = v;
   b = grow(b, (e.s / 2) * brushOf('aqua').w(p) + e.s * (0.14 + 0.34 * (e.w ?? 0.5)) + 4); if (e.nei) b[3] += e.s * 1.2 * e.nei; rohBox.set(e, b); return b;
 }
-export const nassBox = (el) => (el.t === 'w' ? el.b : el.t === 's' ? strichBox(el) : el.c.reduce((b, e) => union(b, boxOf(e.m, strichBox(e))), emptyBox()));
+const grundBox = (el) => (el.t === 'w' ? el.b : el.t === 's' ? strichBox(el) : el.c.reduce((b, e) => union(b, boxOf(e.m, strichBox(e))), emptyBox()));
+const geprueft = new WeakMap(), breite = (b) => b[2] - b[0], hoehe = (b) => b[3] - b[1];
+/**
+ * el.fl: Flicken [{s: Umriss wie subs, d: [dx, dy] oder null}, …] in Maßen des Elements, der Reihe nach in die getrocknete Farbe gesetzt (flicken.js).
+ * l: die davon mitgerechneten, b: Rahmen samt ihnen. Was keine Farbe berührt oder das Gitter zu groß machte, entfällt.
+ */
+export function flickenVon(el) {
+  let o = geprueft.get(el); if (o) return o; let b = grundBox(el); const l = [], Z = el.fl ? zelleVon(el) : 0;
+  if (Z > 0) for (const f of el.fl) {
+    const q = ringe(f.s).b, { d } = f; if (!hits(q, b) && !(d && hits([q[0] + d[0], q[1] + d[1], q[2] + d[0], q[3] + d[1]], b))) continue; if (el.t === 'w') { l.push(f); continue; }
+    const n = union(b, grow(q, 2 * Z)); if (breite(n) * hoehe(n) > Math.max(GEFLICKT * Z * Z, breite(b) * hoehe(b)) || Math.max(breite(n), hoehe(n)) > Math.max(4000 * Z, breite(b), hoehe(b))) continue; b = n; l.push(f);
+  } geprueft.set(el, (o = { l, b })); return o;
+}
+export const nassBox = (el) => (el.fl ? flickenVon(el).b : grundBox(el));
 /** Zellgröße: fein genug für Säume und Fasern, bei sehr großen Flächen gröber. 0 = zu dünn oder zu groß zum Rechnen */
 function zelleVon(el) {
   if (el.t === 'w') { const [x, y, X, Y] = el.b; return Math.max(clamp(Math.min(X - x, Y - y) / 60, 0.7, 2.2), Math.sqrt(((X - x) * (Y - y)) / 1.5e5), Math.max(X - x, Y - y) / 2000); }
-  const e = teile(el)[0], s = e.s * scaleOf(e.m), b = nassBox(el), a = (b[2] - b[0]) * (b[3] - b[1]), z = Math.max(clamp(s / 22, 0.7, 2.4), s / 100);
+  const e = teile(el)[0], s = e.s * scaleOf(e.m), b = grundBox(el), a = (b[2] - b[0]) * (b[3] - b[1]), z = Math.max(clamp(s / 22, 0.7, 2.4), s / 100);
   if (el.t === 'g') return a / (z * z) < ZELLEN * 2 ? z : Math.sqrt(a / ZELLEN / 2);
   const Z = Math.max(z, Math.sqrt(a / ZELLEN)); return Z > s / 5 || !Number.isFinite(Z) ? 0 : Z;
 }
@@ -42,8 +56,8 @@ export const rechenbar = (el) => istNass(el) && zelleVon(el) > 0;
 
 const nummer = new WeakMap(); let zaehler = 0;
 const num = (p) => { let n = nummer.get(p); if (!n) nummer.set(p, (n = ++zaehler)); return n; };
-const merk = new WeakMap(), sig = (e) => [num(e.p), e.s, e.l, e.g, e.c, e.c2, e.w, e.o, e.n, e.nei].join();
-const schluessel = (el) => { let k = merk.get(el); if (!k) merk.set(el, (k = el.t === 'w' ? ['w', num(el.r), el.c, el.c2, el.w, el.o, el.u, el.wi, el.nr].join() : el.t === 'g' ? el.c.map((e) => sig(e) + '@' + e.m).join('|') : sig({ ...el, n: 1 }))); return k; };
+const merk = new WeakMap(), sig = (e) => [num(e.p), e.s, e.l, e.g, e.c, e.c2, e.w, e.o, e.n, e.nei].join(), flSig = (el) => (el.fl ? '#' + el.fl.map(({ s, d }) => num(s) + ':' + (d || '')).join(';') : '');
+const schluessel = (el) => { let k = merk.get(el); if (!k) merk.set(el, (k = (el.t === 'w' ? ['w', num(el.r), el.c, el.c2, el.w, el.o, el.u, el.wi, el.nr].join() : el.t === 'g' ? el.c.map((e) => sig(e) + '@' + e.m).join('|') : sig({ ...el, n: 1 })) + flSig(el))); return k; };
 
 // ---------- Auftragen ----------
 /** Je Zelle die größte Deckung aller Abdrücke und der Weg dort. Dasselbe wie auftrag() in wasm/src/nass.rs */
@@ -119,7 +133,7 @@ function ueberDenRand(sim) {
 /** Rechnet eine Pfütze bis zu ihrem letzten Strich (oder bis Schritt bis) */
 function* ablauf(el, bis = 0, grob = 1) {
   if (el.t === 'w') return yield* beckenLauf(el, grob);
-  const l = teile(el), Z = zelleVon(el) * grob, [x0, y0, x1, y1] = gitter(nassBox(el), Z), sim = new Nass(x0, y0, x1 - x0, y1 - y0, farbenVon(l), undefined, Z);
+  const l = teile(el), Z = zelleVon(el) * grob, [x0, y0, x1, y1] = gitter(grundBox(el), Z), sim = new Nass(x0, y0, x1 - x0, y1 - y0, farbenVon(l), undefined, Z);
   for (const e of l) { while (sim.takt < e.n - 1) { if (!sim.schritte(Math.min(sim.happen(), e.n - 1 - sim.takt))) sim.takt = e.n - 1; yield; } auftragen(sim, e); yield; }
   while (sim.takt < bis) { if (!sim.schritte(Math.min(sim.happen(), bis - sim.takt))) break; yield; } return sim;
 }
@@ -196,7 +210,10 @@ function ticken() {
   }, TAKT);
 }
 const starte = (e) => { if (e.fertig || !e.sim || e.halt) return; if (!laufend.has(e)) { laufend.add(e); e.ende ??= e.sim.takt + 420; } ticken(); };
-function* ganz(el, grob = 1) { const sim = yield* ablauf(el, 0, grob); for (let i = 0, n; i < 420; i += n) { n = Math.min(sim.happen(), 420 - i); if (!sim.schritte(n)) break; yield; } sim.absetzen(); return el.t === 'w' ? ueberDenRand(sim) : sim; }
+function* geflickt(sim, el) {
+  const { l, b } = flickenVon(el); if (!l.length) return sim; if (el.t !== 'w') { const [x0, y0, x1, y1] = gitter(b, sim.zelle); if (x0 < sim.x0 || y0 < sim.y0 || x1 > sim.x0 + sim.nx || y1 > sim.y0 + sim.ny) sim = sim.kopie(x0, y0, x1, y1); } return yield* setzeFlicken(sim, l, el.t === 'w');
+}
+function* ganz(el, grob = 1) { let sim = yield* ablauf(el, 0, grob); for (let i = 0, n; i < 420; i += n) { n = Math.min(sim.happen(), 420 - i); if (!sim.schritte(n)) break; yield; } sim.absetzen(); if (el.fl) sim = yield* geflickt(sim, el); return el.t === 'w' ? ueberDenRand(sim) : sim; }
 const trocken = (k, p) => { const da = speicher.get(k); if (da && (da.sim || da.q >= p.q)) return da; const e = lege(p, {}); e.fertig = true; return ablegen(k, e); };
 /** Bild einer Pfütze. spaet: Ansicht am Bildschirm, darf später kommen (null) und zeigt nasse Farbe; sonst immer fertig getrocknet. s: Gerätepixel je lokaler Einheit */
 function bildVon(el, spaet, s = Infinity, nurDa = false) {
@@ -208,7 +225,7 @@ function bildVon(el, spaet, s = Infinity, nurDa = false) {
     const t = performance.now(), b = nassBox(el); if (t - fenster > 250) { fenster = t; verbraucht = 0; }
     if (!offen('nass') && verbraucht < 60 && !viele() && (b[2] - b[0]) * (b[3] - b[1]) < 9e4 * Z * Z) { const n = trocken(k, durch(nassRoh(el, q))); fenster = performance.now(); verbraucht += fenster - t; return n; }
   }
-  const rein = ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }) => ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }), nackt = el.t === 'w' ? el : el.t === 'g' ? { t: 'g', n: el.n, c: el.c.map(rein) } : rein(el);
+  const rein = ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }) => ({ p, l, g, c, c2, w, o, n, nei, s, t, b, m }), nackt = el.t === 'w' ? el : { ...(el.t === 'g' ? { t: 'g', n: el.n, c: el.c.map(rein) } : rein(el)), ...(el.fl && { fl: el.fl }) };
   bestelle('n' + q + k, 'nass', { art: 'nass', el: nackt, q }, () => nassRoh(el, q), (p) => trocken(k, p)); return e || null;
 }
 /** Fertig getrocknete Pfütze für die Ausgabe, in Threads gerechnet. zeichneNass() findet sie in env.vorrat */
@@ -216,12 +233,31 @@ export async function nassDruck(el) {
   const e = speicher.get(schluessel(el)); if (e && ((e.sim && !e.fertig) || e.q >= 1)) return bildVon(el, false);
   return { ...lege(await rechneAus({ art: 'nass', el, q: 1 }, () => nassRoh(el), 60), {}), fertig: true };
 }
+// ---------- Flicken ----------
+const vorher = new WeakMap(), beckenEl = (el) => (el.t === 'p' || el.t === 'f') && !!el.f && el.fu?.a === 'aqua', zahlen = (s) => s.reduce((n, { c }) => n + c.length, 0);
+/** Lässt sich in die Farbe von el ein Flicken setzen? Mit s, d: genau dieser */
+export function flickbar(el, s, d = null) {
+  if (!(beckenEl(el) || rechenbar(el)) || el.live || (el.fl?.length || 0) >= FLICKEN) return false; if (!s) return true;
+  if (!s.length || (el.fl || []).reduce((n, f) => n + zahlen(f.s), zahlen(s)) > FLICKZAHLEN) return false; if (beckenEl(el)) return true; const f = { s, d }; return flickenVon({ ...el, fl: [...(el.fl || []), f] }).l.includes(f);
+}
+/** Neues Element, in dem der Umriss s (Maße von el) mit der Farbe von x + d gefüllt ist; d null: glatt vom Umriss her. Geht es nicht, bleibt el, wie es ist */
+export function flicke(el, s, d) { if (!flickbar(el, s, d)) return el; const fl = [...(el.fl || []), { s, d: d ? [d[0], d[1]] : null }]; vorher.set(fl, el); return { ...el, fl }; }
+/** Flicken der Gruppe el für ihr Mitglied c, wenn sie aufgelöst wird. Der Ausgleich addiert sich über alle Striche zu demselben Bild */
+export function flickenFuer(el, c) {
+  const J = inv(c.m), l = el.fl.map(({ s, d }) => ({ s: s.map(({ c: p, z }) => { const o = []; for (let i = 0; i < p.length; i += 2) o.push(...apply(J, p[i], p[i + 1])); return { c: o, z }; }), d: d && [J[0] * d[0] + J[2] * d[1], J[1] * d[0] + J[3] * d[1]] })), fl = flickenVon({ ...c, fl: l }).l; return fl.length ? fl : null;
+}
+/** Woher die Farbe eines geflickten Elements an der Stelle (x, y) kommt: Liste von Stellen, an denen es ohne Flicken gefärbt sein müsste */
+export function herkunft(el, x, y) {
+  const { l } = flickenVon(el); for (let k = l.length - 1; k >= 0; k--) { const { s, d } = l[k]; if (!drin(s, x, y)) continue; if (d) { x += d[0]; y += d[1]; continue; } return ringe(s).r.flatMap((p) => { const o = [], n = Math.max(2, 2 * Math.ceil(p.length / 32)); for (let i = 0; i < p.length; i += n) o.push([p[i], p[i + 1]]); return o; }); } return [[x, y]];
+}
 /** Zeichnet eine Pfütze; false, wenn ihr Bild noch nicht fertig ist. S: lokal -> Gerätepixel */
 /** Solange eine Pfütze aus gespiegelten Strichen noch gerechnet wird, bleibt das Bild stehen, das beim Malen zu sehen war */
 function vertritt(ctx, el, S, env, a) { const V = vertretung; if (V?.G !== el) return false; for (const c of el.c) V.v.zeichne(ctx, V.el, mul(S, c.m), env, a, V.blaetter); return true; }
+/** Bis der neue Flicken gerechnet ist, bleibt das Bild ohne ihn stehen */
+function ungeflickt(ctx, el, S, env, a) { let v = el.fl && vorher.get(el.fl); while (v && !speicher.has(schluessel(v))) v = v.fl && vorher.get(v.fl); return !!v && zeichneNass(ctx, { ...v, m: el.m, weg: el.weg }, S, env, a); }
 export function zeichneNass(ctx, el, S, env, a) {
   if (el.live) return el.live.zeichne(ctx, el, S, env, a);
-  const e = env.vorrat?.get(el) || bildVon(el, env.spaet, scaleOf(S), env.probe); if (!e) return !!env.spaet && !env.probe && vertritt(ctx, el, S, env, a); if (env.spaet && vertretung?.G === el) vertretung = null;
+  const e = env.vorrat?.get(el) || bildVon(el, env.spaet, scaleOf(S), env.probe); if (!e) return !!env.spaet && !env.probe && (vertritt(ctx, el, S, env, a) || ungeflickt(ctx, el, S, env, a)); if (env.spaet && vertretung?.G === el) vertretung = null;
   if (env.spaet && !env.probe) { const r = boxOf(S, nassBox(el)), c = haupt?.view.drawnKey?.(); e.wo = e.cam === c && e.wo ? union(e.wo, r) : r; e.cam = c; }
   const { cv } = e, G = mul(S, [e.z, 0, 0, e.z, e.x, e.y]), v = boxOf(inv(G), [0, 0, env.w, env.h]), r = env.spaet ? 1 : 2 + Math.ceil(4 / scaleOf(G)), x0 = clamp(Math.floor(v[0]) - r, 0, cv.width), y0 = clamp(Math.floor(v[1]) - r, 0, cv.height), x1 = clamp(Math.ceil(v[2]) + r, 0, cv.width), y1 = clamp(Math.ceil(v[3]) + r, 0, cv.height);
   if (x1 <= x0 || y1 <= y0) return true;
@@ -281,8 +317,8 @@ export function alsBild(el) {
 const becken = new WeakMap(), zuletzt = new WeakMap();
 /** Die nasse Farbe einer Fläche {t: 'p' oder 'f', f, fu: {a: 'aqua', w, o, u, c2, wi, nr}}. subs: ihre Umrisse */
 export function beckenVon(el, subs) {
-  let m = becken.get(subs); if (!m) becken.set(subs, (m = new Map())); const u = el.fu, k = [el.f, u.c2, u.w, u.o, u.u, u.wi, u.nr].join(); let B = m.get(k);
-  if (!B) { const { r, b } = ringe(subs); B = { t: 'w', n: 1, m: I, r, b, c: el.f, c2: u.c2, w: u.w, o: u.o, u: u.u, wi: u.wi, nr: u.nr }; if (m.size > 6) m.delete(m.keys().next().value); m.set(k, B); } return B;
+  let m = becken.get(subs); if (!m) becken.set(subs, (m = new Map())); const u = el.fu, k = [el.f, u.c2, u.w, u.o, u.u, u.wi, u.nr].join() + flSig(el); let B = m.get(k);
+  if (!B) { const { r, b } = ringe(subs); B = { t: 'w', n: 1, m: I, r, b, c: el.f, c2: u.c2, w: u.w, o: u.o, u: u.u, wi: u.wi, nr: u.nr, ...(el.fl && { fl: el.fl }) }; if (m.size > 6) m.delete(m.keys().next().value); m.set(k, B); } return B;
 }
 /** Zeichnet sie; beschneiden muss der Aufrufer. false: noch nichts zu sehen. Beim Verstellen bleibt das vorige Bild stehen, bis das neue fertig ist */
 export function zeichneBecken(ctx, B, subs, S, env, a) {
