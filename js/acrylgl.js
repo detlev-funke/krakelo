@@ -1,6 +1,7 @@
 // Acryl auf der Grafikeinheit: dieselbe Rückverfolgung wie in acryl.js, für jeden Bildpunkt direkt aus den Handgriffen.
 // Kanten sind dadurch in jeder Vergrößerung scharf und geglättet. Ohne WebGL 2 rechnet acryl.js selbst.
 import { baue, kacheln, aufwand, wirkung } from './spur.js';
+import { flach } from './radwerk.js';
 const KACHEL = 1024, GANZ = 4e5; // Kacheln halten den Speicher klein. GANZ: Bildpunkte für die Übersicht über den ganzen Guss
 const KOPF = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;`;
@@ -8,15 +9,16 @@ const ECKEN = `${KOPF}
 void main() { gl_Position = vec4(vec2((gl_VertexID & 1) * 4 - 1, (gl_VertexID & 2) * 2 - 1), 0., 1.); }`;
 // b: Ecke und Bildpunkte je Einheit, o/f: Handgriffe und Farben, der letzte zuerst
 const SPUR = `
-uniform vec3 b; uniform int n; uniform vec3 o[STUECK * 2]; uniform vec3 f[STUECK];
-/** -1: davor schon da, -2: Loch, sonst Nummer des Kleckses */
+uniform vec3 b; uniform int n; uniform vec4 o[STUECK * 2]; uniform vec3 f[STUECK];
+/** -1: davor schon da, -2: Loch, sonst Nummer des Kleckses oder Fadens */
 int zurueck(inout vec2 p) {
   for (int i = 0; i < n; i++) {
-    vec3 A = o[i * 2], B = o[i * 2 + 1]; int art = int(A.x); vec2 a = p - A.yz; float q;
+    vec4 A = o[i * 2], C = o[i * 2 + 1]; vec3 B = vec3(A.w, C.xy); int art = int(A.x); vec2 a = p - A.yz; float q;
     if (art == 0) { float d = dot(a, a), r = B.x * B.x; if (d < r) return i; p = A.yz + a * sqrt(1. - r / d); }
     else if (art == 1) { q = dot(a, a) / (B.z * B.z); if (q > 9.) continue; float c = 2. * (B.x * a.y - B.y * a.x) / (B.z * B.z); p -= exp(-q) * vec2(B.x - a.y * c, B.y + a.x * c); }
     else if (art == 2) { q = dot(a, a) / (B.x * B.x); if (q > 12.) continue; float w = -B.y * exp(-q), c = cos(w), s = sin(w); p = A.yz + vec2(a.x * c - a.y * s, a.x * s + a.y * c); }
     else if (art == 4) { if (dot(a, a) < B.x * B.x) return -2; }
+    else if (art == 5) { float l = max(length(B.xy), 1e-9), t = dot(a, B.xy) / (l * l), c = clamp(t, 0., 1.), r = mix(C.y, C.z, c), g = 4. * C.w, e = (t - c) * l, s = t == c ? g * (1. - 2. * c) / l : 0.; q = (a.y * B.x - a.x * B.y) / l - g * c * (1. - c); if (q * q + e * e < r * r * (1. + s * s)) return i; }
     else { float l = max(length(B.xy), 1e-9); q = (a.x * B.y - a.y * B.x) / l / B.z; if (abs(q) < 1.) p -= B.xy * (1. - q * q); }
   }
   return -1;
@@ -88,7 +90,7 @@ function start() {
 }
 export const kannGL = () => !!start() && !G.g.isContextLost();
 /** Kann die Grafikeinheit den Ausschnitt genau rechnen (Speicher, Rechengenauigkeit)? Dann die geschätzte Dauer in ms, sonst Infinity */
-export function dauerGL(b, k, ops, n = ops.length) {
+export function dauerGL(b, k, ops, n = flach(ops).length) {
   if (!kannGL() || !G.weit) return Infinity; const [w, h] = masse(b, k); if (w > G.max || h > G.max || w * h > 6e6 || Math.max(1000, ...b.map(Math.abs)) * k * 6e-8 * Math.sqrt(n + 1) > 0.15) return Infinity;
   return (w * h * (aufwand(ops, n, b) * 1.6 + 40)) / tempo * faktor;
 }
@@ -102,14 +104,14 @@ function gang(name, ziele, w, h, tafeln, werte, x = 0, y = 0, dazu = false) {
   const { g, prog, fb } = G, { p, u } = prog[name]; g.useProgram(p); g.bindFramebuffer(g.FRAMEBUFFER, ziele ? fb : null);
   if (ziele) { for (let i = 0; i < 2; i++) g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0 + i, g.TEXTURE_2D, ziele[i]?.t || null, 0); g.drawBuffers(ziele.map((_, i) => g.COLOR_ATTACHMENT0 + i)); }
   g.viewport(x, y, w, h); let i = 0; for (const k of ['S', 'E', 'U', 'P', 'H']) { if (!u[k]) continue; g.activeTexture(g.TEXTURE0 + i); g.bindTexture(g.TEXTURE_2D, (tafeln[k] || G.eck).t); g.uniform1i(u[k], i++); } g.activeTexture(g.TEXTURE0);
-  for (const [k, v] of Object.entries(werte)) { if (!u[k]) continue; if (k === 'n' || typeof v === 'boolean') g.uniform1i(u[k], +v); else if (k === 'o' || k === 'f') g.uniform3fv(u[k], v); else if (typeof v === 'number') g.uniform1f(u[k], v); else g[`uniform${v.length}f`](u[k], ...v); }
+  for (const [k, v] of Object.entries(werte)) { if (!u[k]) continue; if (k === 'n' || typeof v === 'boolean') g.uniform1i(u[k], +v); else if (k === 'o') g.uniform4fv(u[k], v); else if (k === 'f') g.uniform3fv(u[k], v); else if (typeof v === 'number') g.uniform1f(u[k], v); else g[`uniform${v.length}f`](u[k], ...v); }
   if (dazu) { g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE); } g.drawArrays(g.TRIANGLES, 0, 3); if (dazu) g.disable(g.BLEND);
 }
 const reihe = (ab, bis) => { const l = []; for (let e = bis - 1; e >= ab; e--) l.push(e); return l; };
 /** Die Handgriffe aus der Liste l als Zahlen, der letzte zuerst. mx, my: neue Mitte, damit die Zahlen klein bleiben */
 function stueck(ops, l, farbe, mx, my) {
-  const o = new Float32Array(STUECK * 6), f = new Float32Array(STUECK * 3); let i = 0;
-  for (; i < l.length; i++) { const p = ops[l[i]], q = i * 6; if (p[0] === 3) o.set([3, p[3] - mx, p[4] - my, p[1], p[2], p[5]], q); else o.set([p[0], p[1] - mx, p[2] - my, p[3], p[0] === 1 || p[0] === 2 ? p[4] : 0, p[5] || 0], q); if (p[0] === 0) f.set(farbe(p[4]), i * 3); }
+  const o = new Float32Array(STUECK * 8), f = new Float32Array(STUECK * 3); let i = 0;
+  for (; i < l.length; i++) { const p = ops[l[i]], q = i * 8; if (p[0] === 5) { o.set([5, p[1] - mx, p[2] - my, p[3] - p[1], p[4] - p[2], p[5], p[6], p[7]], q); f.set(farbe(p[8]), i * 3); } else if (p[0] === 3) o.set([3, p[3] - mx, p[4] - my, p[1], p[2], p[5]], q); else o.set([p[0], p[1] - mx, p[2] - my, p[3], p[0] === 1 || p[0] === 2 ? p[4] : 0, p[5] || 0], q); if (p[0] === 0) f.set(farbe(p[4]), i * 3); }
   return { n: i, o, f };
 }
 /** Lässt enge Spalte in A zulaufen und legt das Ergebnis nach ziel */
@@ -146,7 +148,7 @@ function* tafelAus(ops, n, b, k, farbe, spalt, takt = false) {
 }
 /** Fertiges Bild eines Gusses im Ausschnitt b, in Happen. Die Tafel dazu bleibt liegen, damit der nächste Handgriff sofort weitergeht */
 export function* genauGL(ops, b, k, farbe, spalt, takt, merken = true) {
-  const da = G, it = tafelAus(ops, ops.length, b, k, farbe, spalt, takt); let t, ms = 0; for (;;) { const a = performance.now(), r = it.next(); ms += performance.now() - a; if (r.done) { t = r.value; break; } yield; } if (!t || G !== da) return null;
+  ops = flach(ops); const da = G, it = tafelAus(ops, ops.length, b, k, farbe, spalt, takt); let t, ms = 0; for (;;) { const a = performance.now(), r = it.next(); ms += performance.now() - a; if (r.done) { t = r.value; break; } yield; } if (!t || G !== da) return null;
   // Schätzung an der Wirklichkeit nachführen: Danach entscheidet sich, ob Grafikeinheit oder Threads rechnen
   if (takt) { const soll = dauerGL(b, k, ops); if (soll > 20 && soll < Infinity) faktor = clamp(faktor * Math.sqrt(Math.max(ms, 1) / soll), 0.3, 12); }
   const cv = zeige(t, k); if (merken) { weg(G.frisch); G.frisch = { ...t, ops }; } else weg(t); return { cv, x: b[0], y: b[1], k, b };

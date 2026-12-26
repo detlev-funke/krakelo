@@ -27,7 +27,7 @@ const bereit = (p) => p.waitForSelector('html[data-bereit]');
 const gesteuert = (p) => p.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
 const caches_ = (p) => p.evaluate(async () => (await caches.keys()).filter((k) => k.startsWith('krakelo-')));
 const meldungen = (p) => p.locator('.toast').allTextContents();
-const befehl = async (p, name) => { await p.keyboard.press('Control+k'); await p.locator('.pal input').fill(name); await p.keyboard.press('Enter'); };
+const befehl = async (p, name) => { await p.keyboard.press('Control+k'); await p.locator('.pal[open] input').fill(name); await p.keyboard.press('Enter'); };
 /** „Nach Updates suchen“ über die Palette; liefert die Meldung */
 const suchen = async (p) => { await p.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove())); await befehl(p, 'Nach Updates suchen'); await p.locator('.toast').first().waitFor(); return (await meldungen(p)).at(-1); };
 const version = async (p) => { await befehl(p, 'Einstellungen'); const t = await p.locator('dialog[open] .note', { hasText: 'Version' }).first().textContent(); await p.keyboard.press('Escape'); return t; };

@@ -26,7 +26,7 @@ export const LSYS = {
 export const umlaeufe = (q) => (q.r | 0) / gcd(q.R | 0, q.r | 0);
 const stift = (q, l) => (q.r | 0) * Math.max(0.01, q.d - l * q.versatz);
 /** Radmitte (cx,cy), Raddrehung w und Stiftpunkt (x,y) einer Lage l beim Winkel t – noch ohne die Lagendrehung rot */
-function rad(q, l, t) {
+export function rad(q, l, t) {
   const b = q.r | 0, sg = q.art === 'aussen' ? 1 : -1, D = (q.R | 0) + sg * b, w = (t * D) / b, d = stift(q, l), cx = D * Math.cos(t), cy = D * Math.sin(t);
   return { cx, cy, x: cx - sg * d * Math.cos(w), y: cy - d * Math.sin(w), w: sg > 0 ? w : -w, rot: (l * q.versatz * 2 * Math.PI) / (q.R | 0) };
 }

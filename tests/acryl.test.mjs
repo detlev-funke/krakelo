@@ -5,7 +5,7 @@ import { acrylBox, acrylFarbe, acrylRoh, proben, zurueck, Handgriff, HOECHSTENS 
 import { acrylstoff, schicht, kodiert, hexToRgb } from '../js/color.js';
 import { hitEl, eraseAt, localBox, sichtBox } from '../js/scene.js';
 import { rundet } from '../js/rund.js';
-import { baue, Sieb, kacheln, grobBox } from '../js/spur.js';
+import { baue, Sieb, kacheln, grobBox, JE } from '../js/spur.js';
 import { BRUSHES } from '../js/brushes.js';
 import { parse, stringify } from '../js/format.js';
 import { rng } from '../js/geom.js';
@@ -57,7 +57,7 @@ test('Datei: Handgriffe überstehen Speichern und Laden, Kaputtes fällt weg', (
 });
 
 /** Zufälliger Guss aus allen Arten von Handgriffen */
-const wild = (z, n) => Array.from({ length: n }, (_, i) => { const a = z(), x = z() * 300, y = z() * 300; return !i || a < 0.25 ? [0, x, y, 5 + z() * 50, [R, G, B][i % 3]] : a < 0.8 ? [1, x, y, z() * 30 - 15, z() * 30 - 15, 4 + z() * 20] : a < 0.92 ? [2, x, y, 10 + z() * 40, z() * 8 - 4] : a < 0.96 ? [4, x, y, 3 + z() * 20] : [3, z() * 60 - 30, z() * 60 - 30, 150, 150, 150]; });
+const wild = (z, n) => Array.from({ length: n }, (_, i) => { const a = z(), x = z() * 300, y = z() * 300; return i % 9 === 4 ? (() => { const L = 1 + z() * 40, w = z() * 7; return [5, x, y, x + L * Math.cos(w), y + L * Math.sin(w), 0.5 + z() * 9, 0.5 + z() * 9, (z() - 0.5) * 0.6 * L, [R, G, B][i % 3]]; })() : !i || a < 0.25 ? [0, x, y, 5 + z() * 50, [R, G, B][i % 3]] : a < 0.8 ? [1, x, y, z() * 30 - 15, z() * 30 - 15, 4 + z() * 20] : a < 0.92 ? [2, x, y, 10 + z() * 40, z() * 8 - 4] : a < 0.96 ? [4, x, y, 3 + z() * 20] : [3, z() * 60 - 30, z() * 60 - 30, 150, 150, 150]; });
 test('Je Kachel genügen die Handgriffe, die dort wirken: gleiche Farbe an jedem Punkt, viel weniger Arbeit', () => {
   const z = rng(11);
   for (let t = 0; t < 40; t++) {
@@ -65,7 +65,7 @@ test('Je Kachel genügen die Handgriffe, die dort wirken: gleiche Farbe an jedem
     assert.ok(a[0] >= g[0] - 0.01 && a[1] >= g[1] - 0.01 && a[2] <= g[2] + 0.01 && a[3] <= g[3] + 0.01, 'der grobe Rahmen enthält den Guss');
     for (let i = 0; i < 400; i++) {
       const x = z() * w, y = z() * w, X = x / k - 50, Y = y / k - 50, soll = zurueck(l, n, X, Y), s = S.bei(x, y); assert.equal(zurueck(s.z, s.n, X, Y), soll);
-      const c = K.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), m = c.l.length, o = new Float64Array(m * 6); for (let e = 0; e < m; e++) o.set(l.subarray(c.l[m - 1 - e] * 6, c.l[m - 1 - e] * 6 + 6), e * 6); assert.equal(zurueck(o, m, X, Y), soll);
+      const c = K.find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), m = c.l.length, o = new Float64Array(m * JE); for (let e = 0; e < m; e++) o.set(l.subarray(c.l[m - 1 - e] * JE, c.l[m - 1 - e] * JE + JE), e * JE); assert.equal(zurueck(o, m, X, Y), soll);
       if (soll >= 0) assert.ok(X > g[0] && X < g[2] && Y > g[1] && Y < g[3]);
     }
   }

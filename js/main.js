@@ -21,6 +21,7 @@ import { rdp } from './vectorize.js';
 import { GENERATORS, defaults } from './generators.js';
 import { VERSION } from './version.js';
 import { faerbe } from './fuellen.js';
+import { radIn } from './radzeug.js';
 
 // ---------- Meldungen ----------
 app.toast = (text, action) => {
@@ -247,6 +248,9 @@ function commands() {
   const image = () => { for (const e of S.sel.size ? S.selected() : S.layers.flatMap((l) => (l.v && !l.lock ? l.items : []))) for (const [x, m] of leaves(e)) if (x.t === 'i') return [x, m]; return null; };
   C.add('vektorisieren', 'Bild vektorisieren', 'Transkribieren', 'Mod+Shift+V', async () => { const i = image(); if (i) return D.traceDialog(...i); const [f] = await pickFile('image/*'), el = f && (await app.insertImage(f)); if (el) await D.traceDialog(el); }, { words: 'trace nachzeichnen foto' });
   C.add('instriche', 'In Striche umwandeln', 'Transkribieren', null, () => S.editSel('In Striche umwandeln', toStrokes), has);
+  const mitRad = (art) => ui.startGen({ kind: 'spiro', ...defaults('spiro') }, null, art || (app.tools.letzterGuss() ? 'beides' : 'giessen'));
+  C.add('acrylspiro', 'Acryl mit dem Spirographen', 'Ornament', 'Shift+Y', () => mitRad(), { words: 'zahnrad giessen gießen ziehen becher ausflussrate' });
+  C.add('acrylspironach', 'Acryl-Spirograph verstellen', 'Ornament', null, () => { const sel = S.picked?.().find?.((e) => radIn(e) >= 0), g = sel || app.tools.letzterGuss(); if (radIn(g) < 0) { app.toast('Der letzte Guss enthält keinen Spirographen.'); return; } ui.startGen(null, g); }, { words: 'zahnrad nachträglich ändern' });
   for (const g of GENERATORS) C.add('gen-' + g.id, g.name + ' erzeugen', 'Ornament', g.id === 'spiro' ? 'Shift+S' : null, () => ui.startGen({ kind: g.id, ...defaults(g.id) }), { words: 'muster fraktal' });
   C.add('motiv', 'Auswahl als Fraktal-Motiv', 'Ornament', null, () => {
     let pts = null; for (const e of S.selected()) { for (const [l, m] of leaves(e)) if (l.t === 's' && l.p.length > 6) { pts = []; for (let i = 0; i < l.p.length; i += 3) pts.push(...apply(m, l.p[i], l.p[i + 1])); break; } if (pts) break; }
@@ -280,7 +284,7 @@ async function boot() {
   S.addEventListener('layers', () => app.view.redraw()); S.addEventListener('select', () => app.view.request()); app.view.addEventListener('cam', later);
   app.addEventListener('pref', ({ detail: k }) => { if (k === 'theme') { theme(); ui.dock(); } if (k === 'debug') app.prefs.debug ? app.debug.start() : app.debug.stop(); if (k === 'tool') { warm(); app.debug.add('werkzeug', app.prefs.tool); if (app.prefs.tool !== 'auswahl' && S.sel.size) S.select([]); } });
   app.addEventListener('text', (e) => D.textDialog(e.detail.world));
-  app.addEventListener('editel', (e) => { const el = e.detail; if (el.t === 't') D.textDialog(null, el); else if (el.t === 'f') ui.startGen(null, el); });
+  app.addEventListener('editel', (e) => { const el = e.detail; if (el.t === 't') D.textDialog(null, el); else if (el.t === 'f' || radIn(el) >= 0) ui.startGen(null, el); });
   app.addEventListener('menu', (e) => { const { x, y } = e.detail, t = app.tools, v = app.view; if (app.prefs.tool === 'auswahl' && !S.sel.size) { const q = t.topHit(x - v.left, y - v.top, 6); if (q) S.select([q.id]); } ui.contextMenu(x, y); });
   app.addEventListener('pen', () => { if (app.prefs.finger === 'auto') app.toast('Stift erkannt: Finger verschieben jetzt das Blatt.'); });
   addEventListener('keydown', (e) => { if (e.key === ' ' && !e.repeat && !document.querySelector('dialog[open]') && !e.target.closest?.('button,input,textarea')) { app.tools.space = true; app.tools.updateCursor(); } app.cmd.onKey(e); });

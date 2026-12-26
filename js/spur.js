@@ -1,15 +1,30 @@
 // Handgriffe eines Acrylgusses als Zahlen, und welche davon für einen Ausschnitt überhaupt zählen.
 // Ziehen, Rühren und Auskratzen wirken nur in ihrer Nähe, und unter einem frischen Klecks ist alles Ältere egal.
 // Je Kachel bleiben deshalb von Hunderten Handgriffen meist nur wenige übrig. Das Ergebnis ändert sich dadurch nicht.
+import { flach, radKreis } from './radwerk.js';
+/** Zahlen je Handgriff. Ein Fadenstück trägt seine Farbe in der Art: 5 + Nummer, x0, y0, x1, y1, r0, r1, h (Höhe des Bogens über der Sehne) */
+export const JE = 8;
 const listen = new WeakMap();
-/** Handgriffe als Zahlenfeld (6 je Handgriff), Farben als Nummern */
+/** Handgriffe als Zahlenfeld (JE Zahlen je Handgriff), Farben als Nummern */
 export function baue(ops) {
-  let o = listen.get(ops); if (o) return o; const f = [], nr = new Map(), n = ops.length, z = new Float64Array(n * 6);
-  for (let i = 0; i < n; i++) { const p = ops[i], j = i * 6; for (let k = 0; k < p.length; k++) if (k !== 4 || p[0]) z[j + k] = p[k]; if (p[0] === 0) { let c = nr.get(p[4]); if (c === undefined) { nr.set(p[4], (c = f.length)); f.push(p[4]); } z[j + 4] = c; } }
-  listen.set(ops, (o = { z, n, farben: f })); return o;
+  let o = listen.get(ops); if (o) return o; const roh = ops; ops = flach(ops); const f = [], nr = new Map(), n = ops.length, z = new Float64Array(n * JE), farbe = (h) => { let c = nr.get(h); if (c === undefined) { nr.set(h, (c = f.length)); f.push(h); } return c; };
+  for (let i = 0; i < n; i++) { const p = ops[i], j = i * JE; if (p[0] === 5) { for (let k = 1; k < 8; k++) z[j + k] = p[k]; z[j] = 5 + farbe(p[8]); continue; } for (let k = 0; k < p.length; k++) if (k !== 4 || p[0]) z[j + k] = p[k]; if (p[0] === 0) z[j + 4] = farbe(p[4]); }
+  listen.set(roh, (o = { z, n, farben: f })); return o;
+}
+/** Liegt (x, y) im Fadenstück z[o…]? Seine Mitte ist ein flacher Parabelbogen, seine Breite ändert sich gleichmäßig, die Enden sind rund */
+export function imFaden(z, o, x, y) {
+  const u = z[o + 3] - z[o + 1], v = z[o + 4] - z[o + 2], i = 1 / (u * u + v * v), q = Math.sqrt(i), a = x - z[o + 1], b = y - z[o + 2], t = (a * u + b * v) * i, c = Math.min(1, Math.max(0, t)), r = z[o + 5] + c * (z[o + 6] - z[o + 5]), g = 4 * z[o + 7], p = (b * u - a * v) * q - g * (c * (1 - c)), e = t - c, s = e === 0 ? g * (1 - 2 * c) * q : 0;
+  return p * p + (e * e) / i < r * r * (1 + s * s);
+}
+/** So weit kann das Fadenstück von seiner Sehne abstehen */
+export const fadenWeite = (z, o) => { const u = z[o + 3] - z[o + 1], v = z[o + 4] - z[o + 2], h = z[o + 7]; return Math.abs(h) + Math.max(z[o + 5], z[o + 6]) * Math.sqrt(1 + (16 * h * h) / (u * u + v * v)); };
+/** Lage eines Kreises (x, y, w) zum Fadenstück: 1 ganz außerhalb, -1 ganz darin, 0 weder noch oder unklar */
+export function amFaden(z, o, x, y, w) {
+  const u = z[o + 3] - z[o + 1], v = z[o + 4] - z[o + 2], i = 1 / (u * u + v * v), a = x - z[o + 1], b = y - z[o + 2], t = (a * u + b * v) * i, c = Math.min(1, Math.max(0, t)), X = a - c * u, Y = b - c * v, m = fadenWeite(z, o) + w; if (X * X + Y * Y > m * m) return 1;
+  const r = Math.min(z[o + 5], z[o + 6]) - 1.4 * w; if (r <= 0 || t !== c) return 0; const q = Math.sqrt(i), p = (b * u - a * v) * q - 4 * z[o + 7] * (c * (1 - c)); return p * p < r * r ? -1 : 0;
 }
 /** Wirkungskreis eines Handgriffs [x, y, Radius] oder null, wenn er überall wirkt */
-export const wirkung = (o) => (o[0] === 1 ? [o[1], o[2], 3 * o[5]] : o[0] === 2 ? [o[1], o[2], 3.47 * o[3]] : o[0] === 4 ? [o[1], o[2], o[3]] : null);
+export const wirkung = (o) => (o[0] === 1 ? [o[1], o[2], 3 * o[5]] : o[0] === 2 ? [o[1], o[2], 3.47 * o[3]] : o[0] === 4 ? [o[1], o[2], o[3]] : o[0] === 5 ? [(o[1] + o[3]) / 2, (o[2] + o[4]) / 2, Math.hypot(o[3] - o[1], o[4] - o[2]) / 2 + Math.abs(o[7]) + 1.7 * Math.max(o[5], o[6])] : o[0] === 6 ? radKreis(o) : null);
 /**
  * Behält aus von (Nummern, der letzte zuerst, n Stück) die Handgriffe, die Punkte im Rechteck beim Zurückverfolgen berühren können.
  * Das Rechteck wandert dabei mit. Schreibt nach nach, Ergebnis: Anzahl.
@@ -17,7 +32,7 @@ export const wirkung = (o) => (o[0] === 1 ? [o[1], o[2], 3 * o[5]] : o[0] === 2 
 export function sieb(z, von, n, x0, y0, x1, y1, nach) {
   let k = 0;
   for (let e = 0; e < n; e++) {
-    const i = von[e], o = i * 6, art = z[o];
+    const i = von[e], o = i * JE, art = z[o]; if (art >= 5) { const X = (x0 + x1) / 2, Y = (y0 + y1) / 2; if (amFaden(z, o, X, Y, Math.sqrt((x1 - X) * (x1 - X) + (y1 - Y) * (y1 - Y))) < 1) nach[k++] = i; continue; }
     if (art === 3) {
       const u = z[o + 1], v = z[o + 2], l = (Math.hypot(u, v) || 1) * z[o + 5], X = z[o + 3], Y = z[o + 4], a = (x0 - X) * v, b = (x1 - X) * v, c = (y0 - Y) * u, d = (y1 - Y) * u; if ((Math.max(a, b) - Math.min(c, d)) / l <= -1 || (Math.min(a, b) - Math.max(c, d)) / l >= 1) continue;
       nach[k++] = i; if (u > 0) x0 -= u; else x1 -= u; if (v > 0) y0 -= v; else y1 -= v; continue;
@@ -49,7 +64,7 @@ export class Sieb {
   bei(x, y) {
     const i = (x / K) | 0, j = (y / K) | 0, q = j * this.B + i, da = this.klein[q]; if (da) return da;
     if (this.n < 6) return (this.klein[q] = { z: this.z, n: this.n }); const I = (x / G) | 0, J = (y / G) | 0, Q = J * this.W + I; let g = this.gross.get(Q); if (!g) this.gross.set(Q, (g = this.#teil((this.l ||= alle(this.n)), this.n, I * G, J * G, G)));
-    const l = this.#teil(g, g.length, i * K, j * K, K), m = l.length, o = new Float64Array(m * 6); for (let e = 0; e < m; e++) { const a = l[m - 1 - e] * 6, b = e * 6; for (let c = 0; c < 6; c++) o[b + c] = this.z[a + c]; }
+    const l = this.#teil(g, g.length, i * K, j * K, K), m = l.length, o = new Float64Array(m * JE); for (let e = 0; e < m; e++) { const a = l[m - 1 - e] * JE, b = e * JE; for (let c = 0; c < JE; c++) o[b + c] = this.z[a + c]; }
     return (this.klein[q] = { z: o, n: m });
   }
 }
@@ -58,7 +73,7 @@ export function kacheln(z, n, x0, y0, k, r, hoechstens = 1.5e6, kante = 1024) {
   const aus = []; let arbeit = 0;
   const teile = (von, m, x, y, w, h) => {
     if (w <= 0 || h <= 0) return; const q = 2.5 / k, p = platz(m), a = sieb(z, von, m, x0 + x / k - q, y0 + y / k - q, x0 + (x + w) / k + q, y0 + (y + h) / k + q, p), l = p.slice(0, a);
-    if ((w * h * a <= hoechstens && Math.max(w, h) <= kante) || Math.max(w, h) <= 128 || !a) { aus.push({ x, y, w, h, l, eins: a === 1 && z[l[0] * 6] === 0 && innen(z, l[0] * 6, x0 + x / k - q, y0 + y / k - q, x0 + (x + w) / k + q, y0 + (y + h) / k + q) }); arbeit += w * h * a; return; }
+    if ((w * h * a <= hoechstens && Math.max(w, h) <= kante) || Math.max(w, h) <= 128 || !a) { aus.push({ x, y, w, h, l, eins: a === 1 && z[l[0] * JE] === 0 && innen(z, l[0] * JE, x0 + x / k - q, y0 + y / k - q, x0 + (x + w) / k + q, y0 + (y + h) / k + q) }); arbeit += w * h * a; return; }
     if (w >= h) { const t = w >> 1; teile(l, a, x, y, t, h); teile(l, a, x + t, y, w - t, h); } else { const t = h >> 1; teile(l, a, x, y, w, t); teile(l, a, x, y + t, w, h - t); }
   };
   teile(alle(n), n, r[0], r[1], r[2] - r[0], r[3] - r[1]); return { teile: aus, arbeit };
@@ -74,9 +89,10 @@ const grobe = new WeakMap();
 /** Rechteck, das den Guss sicher enthält, ohne ihn auszurechnen: Damit lässt sich Unsichtbares sofort überspringen */
 export function grobBox(ops) {
   let b = grobe.get(ops); if (b) return b; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const o of ops) {
+  for (const o of flach(ops)) {
     const art = o[0], x = o[1], y = o[2];
     if (art === 0) { const r = o[3], q = r * r, w = (a) => (a > 0 ? Math.sqrt(a * a + q) : r); x1 = x + Math.max(r, w(x1 - x)); x0 = x - Math.max(r, w(x - x0)); y1 = y + Math.max(r, w(y1 - y)); y0 = y - Math.max(r, w(y - y0)); continue; }
+    if (art === 5) { const r = Math.abs(o[7]) + 1.7 * Math.max(o[5], o[6]); x0 = Math.min(x0, x - r, o[3] - r); x1 = Math.max(x1, x + r, o[3] + r); y0 = Math.min(y0, y - r, o[4] - r); y1 = Math.max(y1, y + r, o[4] + r); continue; }
     if (!(x1 >= x0)) continue;
     if (art === 3) { x0 += Math.min(0, x); x1 += Math.max(0, x); y0 += Math.min(0, y); y1 += Math.max(0, y); continue; } if (art === 4) continue;
     const R = art === 1 ? o[5] * 3 : o[3] * 3.47; if (x + R < x0 || x - R > x1 || y + R < y0 || y - R > y1) continue;

@@ -399,6 +399,24 @@
 <figcaption>Das Stiftloch wird als Anteil am Radradius angegeben, bei 1 liegt es auf dem Umfang. Beim Schieben von „Gezeichnet“ rollt das Rad.</figcaption>
 </figure>
 
+<h3 id="spirograph">Spirograph mit Acryl</h3>
+<p>Dieselben Zahnräder können statt eines Stifts einen Becher oder ein Stäbchen führen. Aus dem Becher fließt je Sekunde gleich viel Farbe, die <strong>Ausflussrate</strong> <math><mi>Q</mi></math>. Bewegt er sich mit dem Tempo <math><mi>v</mi></math>, bleibt auf jedem Stück Weg die Menge <math><mrow><mi>Q</mi><mo>/</mo><mi>v</mi></mrow></math> liegen. Sie bildet einen Faden, dessen Querschnitt mit dem Quadrat seines Radius wächst:</p>
+<div class="formel"><math display="block"><mrow><msup><mi>ρ</mi><mn>2</mn></msup><mo>∝</mo><mfrac><mi>Q</mi><mi>v</mi></mfrac></mrow></math></div>
+<p>Vierfache Rate gibt also doppelt so dicke Fäden. In den Umkehrbögen läuft das Rad langsam, dort wird der Faden dicker, auf den schnellen Strecken dünner. Damit an Spitzen kein See entsteht, begrenzt Krakelo die Dicke auf das 0,6- bis 2,2-Fache. Leert sich der Becher, sinkt der Druck und <math><mi>Q</mi></math> nimmt gleichmäßig ab.</p>
+<p>Der Faden legt sich obenauf, ohne die Farbe darunter wegzuschieben. Das Stäbchen dagegen verformt, was es durchquert, wie beim <a href="#acryl">Ziehen von Hand</a>. Es zieht seine Bahn in gleich langen kleinen Zügen. Überstreicht es dieselbe Stelle zu oft, zerfällt das Muster in Krümel. Sehr dichte Figuren zieht und gießt Krakelo deshalb nur für so viele ganze Umläufe, wie die Farbe verträgt, und sagt es dazu.</p>
+
+<figure data-abb="radguss">
+<div class="bild"><canvas class="quadrat" role="img" aria-label="Acrylguss, in den der Spirograph Fäden gegossen und Bahnen gezogen hat"></canvas></div>
+<div class="stellen">
+<label class="wahl"><span>Zahnräder führen</span><select data-r="art"><option value="giessen">den Becher</option><option value="ziehen">das Stäbchen</option><option value="beides" selected>beides nacheinander</option></select></label>
+<label class="sl"><span>Ausflussrate</span><output></output><input type="range" data-r="rate" min="10" max="600" step="10" value="180" data-f=" %"></label>
+<label class="sl"><span>Becher leert sich</span><output></output><input type="range" data-r="leer" min="0" max="100" value="0" data-f=" %"></label>
+<label class="sl"><span>Breite des Stäbchens</span><output></output><input type="range" data-r="b" min="1" max="20" value="6"></label>
+</div>
+<p class="stand" role="status"></p>
+<figcaption>Gespeichert werden nur die Einstellungen der Zahnräder, darum lässt sich die Figur später noch verstellen.</figcaption>
+</figure>
+
 <h3>Symmetrie beim Zeichnen</h3>
 <p>Jeder Strich wird mit einer Liste von Abbildungen vervielfacht. Hintereinander ausgeführt ergeben sie bei Drehung, Spiegel und Kaleidoskop wieder eine Abbildung der Liste. Mathematiker nennen das eine Gruppe.</p>
 
@@ -539,6 +557,9 @@
 <tr role="row"><th role="rowheader" scope="row">Ring, Rad</th><td role="cell">Zähnezahlen <math><mi>R</mi></math> und <math><mi>r</mi></math> des Spirographen</td><td role="cell">24–150 und 5–120</td></tr>
 <tr role="row"><th role="rowheader" scope="row">Stiftloch</th><td role="cell">Stiftabstand als Anteil des Radradius, <math><mrow><mi>d</mi><mo>/</mo><mi>r</mi></mrow></math></td><td role="cell">0,05–1,6</td></tr>
 <tr role="row"><th role="rowheader" scope="row">Lagen, Lagen-Versatz</th><td role="cell">Zahl der Linien, Unterschied im Stiftabstand</td><td role="cell">1–12 und 0–0,2</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Ausflussrate</th><td role="cell">Zufluss <math><mi>Q</mi></math> aus dem Becher, 100 % ergeben bei mittlerem Tempo einen Fadenradius von 1,6 % der Figur</td><td role="cell">5–1000 %; gleichmäßig in Prozentschritten</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Becher leert sich</th><td role="cell">Um wie viel <math><mi>Q</mi></math> bis zum Ende sinkt</td><td role="cell">0–100 %</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Breite des Stäbchens, Zugkraft</th><td role="cell">Wirkungsradius in Prozent der Figur und Anteil des Wegs, den die Farbe mitgeht</td><td role="cell">1–25 und 5–100 %</td></tr>
 <tr role="row"><th role="rowheader" scope="row">Tiefe</th><td role="cell">Runden der Ersetzung bei L-System, Baum und Motiv</td><td role="cell">0–14, je Muster begrenzt; Baum 1–12; Motiv 0–7</td></tr>
 <tr role="row"><th role="rowheader" scope="row">Winkel</th><td role="cell">Drehwinkel der Schildkröte im L-System</td><td role="cell">1–180°</td></tr>
 <tr role="row"><th role="rowheader" scope="row">Spreizung, Verkürzung</th><td role="cell">Fächerwinkel der Äste und Längenverhältnis</td><td role="cell">5–160° und 0,4–0,85</td></tr>

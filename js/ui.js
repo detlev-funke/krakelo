@@ -15,10 +15,13 @@ import { glyphStrokes, GLYPHS } from './recognize.js';
 import { pretty } from './commands.js';
 import { INHALTE, istMuster } from './muster.js';
 import { GRENZEN } from './fuellen.js';
+import { Radzeug, radNeu, radIn, radAus } from './radzeug.js';
+import { RADARTEN } from './radwerk.js';
 
 const $ = (id) => document.getElementById(id);
 export const SWATCHES = ['#1f2a6b', '#000000', '#5b6275', '#ffffff', '#d23c32', '#f08a24', '#f6cf2d', '#5fa83b', '#0f7f6d', '#2f8fd6', '#2f55d4', '#7a45c2', '#cf3f8f', '#f4a6b7', '#a8dcc6', '#8a5a33'];
 const NAMEN = Object.fromEntries(SWATCHES.map((c, i) => [c, ['Tintenblau', 'Schwarz', 'Schiefergrau', 'Weiß', 'Rot', 'Orange', 'Gelb', 'Grün', 'Petrol', 'Himmelblau', 'Königsblau', 'Violett', 'Pink', 'Rosa', 'Mint', 'Braun'][i]]));
+const FARBTOEPFE = [...PIGMENTS.map((p) => [p[1], p[0]]), ['#ffffff', 'Titanweiß'], ['#14161c', 'Schwarz']];
 export const TOOLS = [['stift', 'Zeichnen'], ['radierer', 'Radieren'], ['fuellen', 'Fläche füllen'], ['auswahl', 'Auswählen'], ['hand', 'Verschieben'], null, ['text', 'Text setzen'], ['bild', 'Bild einfügen'], ['ornament', 'Ornamente'], ['teller', 'Mischteller'], ['acryl', 'Acryl gießen']];
 
 /** Wortmarke aus den Buchstabenvorlagen der Handschrifterkennung */
@@ -130,7 +133,7 @@ export const ui = {
     const D = $('dock'), P = app.prefs, C = app.cmd, S = app.store, sel = S.sel.size && P.tool === 'auswahl';
     const cmd = (id, ic, label) => btn(ic, C.hint(id) || label, () => C.run(id), { class: 'bef' });
     const letzter = (t) => btn('letzter', t ? C.hint('letzter').replace('Letzten Strich auswählen', t) : C.hint('letzter'), () => C.run('letzter'), { id: 'b-letzter', class: 'bef', disabled: !S.zuletzt().length });
-    if (app.preview) { fill(D, tbtn('Einfügen', () => app.preview.done(), { icon: 'ok', class: 'pri' }), tbtn('Abbrechen', () => app.preview.cancel())); return; }
+    if (app.preview) { fill(D, tbtn(app.preview.edit ? 'Übernehmen' : 'Einfügen', () => app.preview.done(), { icon: 'ok', class: 'pri' }), tbtn('Abbrechen', () => app.preview.cancel())); return; }
     if (sel) {
       const s = this.selStroke(), n = S.sel.size;
       fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe der Auswahl', title: 'Farbe', style: `background:${this.selColor()}`, onclick: () => this.toggle('farbe') }), s && this.glattBtn(s.l, s.g), btn('fuellen', app.tools.fuellen.gewaehlt().length ? 'Inhalt der Fläche' : 'Als Füllmotiv nehmen', () => this.toggle('fuellen'), { class: 'bef' }), h('span', { class: 'sep bef' }),
@@ -267,7 +270,7 @@ export const ui = {
   acrylArt() { const A = app.prefs.acryl; return seg('Handgriff', [['giessen', 'Gießen'], ['ziehen', 'Ziehen'], ['ruehren', 'Rühren'], ['kippen', 'Kippen']], A.art, (v) => { A.art = v; app.save(); if (app.prefs.tool !== 'acryl') app.set('tool', 'acryl'); this.dock(); if (this.open === 'acryl') this.panel('acryl', true); app.view.request(); }); },
   theorie: (anker, text) => h('a', { class: 'theorie', href: './theorie.html#' + anker, target: '_blank', rel: 'noopener' }, text),
   p_acryl() {
-    const P = app.prefs, A = P.acryl, neu = () => { app.save(); this.dock(); this.panel('acryl', true); }, FARBEN = [...PIGMENTS.map((p) => [p[1], p[0]]), ['#ffffff', 'Titanweiß'], ['#14161c', 'Schwarz']], name = (c) => FARBEN.find((f) => f[0] === c)?.[1] || NAMEN[c] || c;
+    const P = app.prefs, A = P.acryl, neu = () => { app.save(); this.dock(); this.panel('acryl', true); }, FARBEN = FARBTOEPFE, name = (c) => FARBEN.find((f) => f[0] === c)?.[1] || NAMEN[c] || c;
     const napf = h('div', { class: 'napf acryl', role: 'group', 'aria-label': 'Farben' }, FARBEN.map(([c, n]) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': n, title: n, 'aria-pressed': String(!A.schicht && c === P.color), onclick: () => { if (A.schicht) { if (A.becher.length < 8) A.becher = [...A.becher, c]; neu(); } else app.setColor(c); } })));
     const becher = A.schicht && h('div', { class: 'becher', role: 'group', 'aria-label': 'Schichtbecher' }, A.becher.length ? A.becher.map((c, i) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': `${name(c)} aus dem Becher nehmen`, title: `${name(c)} herausnehmen`, onclick: () => { A.becher = A.becher.filter((_, k) => k !== i); neu(); } })) : h('p', { class: 'note' }, 'Tippe oben Farben an, um sie einzufüllen.'));
     const was = { giessen: 'Halten gießt weiter, Ziehen legt eine Spur. Neue Farbe schiebt die vorhandene beiseite.', ziehen: 'Mit dem Stäbchen durch die Farbe ziehen.', ruehren: 'In der Farbe halten: Je länger, desto feiner wird sie vermengt.', kippen: 'Auf der Farbe in die Richtung ziehen, in die sie laufen soll.' }[A.art];
@@ -276,7 +279,7 @@ export const ui = {
       slider('Vermengen', { min: 0, max: 100, value: Math.round((Math.max(0, A.mi - MI) / (1 - MI)) * 100), fmt: (v) => v + ' %', on: (v) => { A.mi = MI + (v / 100) * (1 - MI); app.save(); const g = app.tools.letzterGuss(); if (g) this.still(() => app.store.edit('Vermengen', (e) => (e.id === g.id ? { ...e, mi: A.mi } : e), 'mi' + g.id)); } }),
       slider('Krümmungsradius', { min: 0, max: 10, step: 0.1, value: A.kr, fmt: (v) => (+v ? 'mind. ' + String(v).replace('.', ',') : 'beliebig'), on: (v) => { A.kr = v; app.save(); const g = app.tools.letzterGuss(); if (g) this.still(() => app.store.edit('Krümmungsradius', (e) => (e.id === g.id ? { ...e, kr: v } : e), 'kr' + g.id)); } }),
       h('p', { class: 'note' }, 'Kleinster Radius, den Farbränder bilden: Was enger ist, rundet die Oberflächenspannung weg. Größer heißt ruhigere Formen und weniger Rechenzeit.'),
-      tbtn('Zellen aufsteigen lassen', () => app.run('acrylzellen')), this.theorie('acryl', 'Theorie: Wie das Acryl gerechnet wird')];
+      h('div', { class: 'row' }, tbtn('Zellen aufsteigen lassen', () => app.run('acrylzellen')), tbtn('Mit Spirograph', () => app.run('acrylspiro'), { icon: 'kurbel' }), radIn(app.tools.letzterGuss()) >= 0 && tbtn('Spirograph verstellen', () => app.run('acrylspironach'))), this.theorie('acryl', 'Theorie: Wie das Acryl gerechnet wird')];
   },
 
   // ---------- Füllen ----------
@@ -327,34 +330,53 @@ export const ui = {
     return out;
   },
   /** Vorschau eines Generators auf dem Blatt starten (neu oder bestehendes Element bearbeiten) */
-  startGen(gen, edit) {
+  /** Regler des Acryl-Spirographen. w: Bildpunkte je Maß der Figur */
+  radForm(pr, w) {
+    const ac = pr.el.ac, gi = ac.art !== 'ziehen', zi = ac.art !== 'giessen', again = () => this.panel('ornament', true), set = (o) => pr.neu({ ...pr.el, ac: { ...pr.el.ac, ...o } }, 'a' + Object.keys(o)), out = [], pz = (v) => v + ' %';
+    const S = (n, k, o) => slider(n, { ...o, value: o.von ? o.von(ac[k]) : ac[k], on: (v) => set({ [k]: o.nach ? o.nach(v) : v }) }), hundert = { von: (v) => Math.round(v * 100), nach: (v) => v / 100, fmt: pz };
+    const dicht = h('p', { class: 'note' }), hinweis = () => { const u = pr.rad?.zug, g = pr.rad?.guss, T = []; if (g && g[0] < g[1]) T.push(`Der Becher gießt ${g[0]} von ${g[1]} Umläufen.`); if (u && u[0] < u[1]) T.push(`Das Stäbchen zieht ${u[0]} von ${u[1]} Umläufen, mehr würde die Farbe zerreiben. Ein schmaleres Stäbchen oder weniger Zugkraft erlaubt mehr.`); dicht.hidden = !T.length; dicht.textContent = 'Diese Figur ist sehr dicht. ' + T.join(' '); };
+    if (gi) {
+      const F = ac.farben, name = (c) => FARBTOEPFE.find((f) => f[0] === c)?.[1] || NAMEN[c] || c, neu = (farben) => { set({ farben }); again(); };
+      out.push(h('h3', {}, 'Gießen'), S('Ausflussrate', 'rate', { min: 5, max: 1000, log: true, fmt: (v) => Math.round(v) + ' %' }), S('Becher leert sich', 'leer', { min: 0, max: 100, ...hundert, fmt: (v) => (+v ? 'um ' + v + ' %' : 'nicht') }),
+        h('div', { class: 'napf acryl', role: 'group', 'aria-label': 'Farben zum Gießen' }, FARBTOEPFE.map(([c, n]) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': n, title: n, 'aria-pressed': String(F.includes(c)), onclick: () => { if (F.length < 8) neu(pr.frisch ? [...F, c] : [c]); pr.frisch = true; } }))),
+        h('div', { class: 'becher', role: 'group', 'aria-label': 'Farben im Becher' }, F.map((c, i) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': `${name(c)} aus dem Becher nehmen`, title: F.length > 1 ? `${name(c)} herausnehmen` : name(c), disabled: F.length < 2, onclick: () => neu(F.filter((_, k) => k !== i)) }))),
+        h('p', { class: 'note' }, F.length > 1 ? 'Die Farben fließen nacheinander. Tippe auf eine im Becher, um sie herauszunehmen.' : 'Tippe weitere Farben an, dann wechselt der Faden unterwegs die Farbe.'), F.length > 1 && S('Farbfolge wiederholen', 'wechsel', { min: 1, max: 24, fmt: (v) => v + ' ×' }));
+    }
+    if (zi) out.push(h('h3', {}, 'Ziehen'), S('Breite des Stäbchens', 'b', { min: 1, max: 25, step: 0.5, fmt: (v) => String(v).replace('.', ',') }), S('Zugkraft', 'kraft', { min: 5, max: 100, ...hundert }), ac.art === 'beides' && [S('Rad des Stäbchens (Zähne)', 'r2', { min: 5, max: 120 }), S('Loch des Stäbchens', 'd2', { min: 0.05, max: 1.6, step: 0.01 })]); out.push(dicht);
+    const lage = (g, win) => { const m = pr.el.m, k = g / 200 / app.view.cam.z, a = (win * Math.PI) / 180; pr.neu({ ...pr.el, m: [k * Math.cos(a), k * Math.sin(a), -k * Math.sin(a), k * Math.cos(a), m[4], m[5]] }, 'lage'); }; let g = Math.round(200 * w), win = Math.round((Math.atan2(pr.el.m[1], pr.el.m[0]) * 180) / Math.PI + 360) % 360;
+    out.push(h('h3', {}, 'Lage'), slider('Größe', { min: 40, max: 4000, value: Math.min(4000, Math.max(40, g)), log: true, fmt: (v) => Math.round(v) + ' px', on: (v) => { g = v; lage(g, win); } }), slider('Drehung', { min: 0, max: 359, value: win, fmt: (v) => v + '°', on: (v) => { win = v; lage(g, win); } }), h('p', { class: 'note' }, 'Auf dem Blatt ziehen, um die Figur zu verschieben. Sie bleibt nachträglich verstellbar.'), this.theorie('spirograph', 'Theorie: Spirograph mit Acryl')); pr.hinweis = hinweis; hinweis(); return out;
+  },
+  /** gen: neues Muster, edit: vorhandenes Ornament oder Guss mit Spirograph, art: gleich als Acryl ('giessen', 'ziehen', 'beides') */
+  startGen(gen, edit, art) {
     const v = app.view, P = app.prefs, z = v.cam.z; app.preview?.cancel();
-    const pr = { edit, el: edit ? { ...edit } : { id: uid(), t: 'f', m: [1, 0, 0, 1, v.cam.x, v.cam.y], gen, k: P.color, f: null, s: 1 } };
-    const show = () => { v.live = { items: [[pr.el]] }; v.request(); };
+    const guss = edit?.t === 'a', pr = { edit, el: guss ? radAus(edit) : edit ? { ...edit } : { id: uid(), t: 'f', m: [1, 0, 0, 1, v.cam.x, v.cam.y], gen, k: P.color, f: null, s: 1, ...(art && { ac: radNeu(art) }) } };
+    const rad = () => (pr.rad ||= new Radzeug(guss ? edit : null)), ohneRad = () => { if (!pr.rad) return; pr.rad.verdeckt(null); pr.rad.ende(); pr.rad = null; };
+    const show = () => { if (pr.el.ac) v.live = { items: rad().zeige(pr.el, !!(pr.crank || pr.spielt)) }; else { ohneRad(); v.live = { items: [[pr.el]] }; } pr.hinweis?.(); v.request(); }; pr.show = show;
     // Jede Änderung am Muster lässt sich zurücknehmen. Ein Zug am Regler oder auf dem Blatt zählt als ein Schritt
     pr.davor = []; pr.danach = []; const loslassen = () => { pr.key = null; }, neu = (key, el) => { const t = performance.now(); if (key !== pr.key || t - pr.at > 1200 && !pr.haelt) { pr.davor.push(pr.el); if (pr.davor.length > 200) pr.davor.shift(); } pr.key = key; pr.at = t; pr.danach = []; pr.el = el; show(); this.syncHead(); };
     const druck = () => { pr.haelt = true; pr.key = null; }, los = () => { pr.haelt = false; loslassen(); }; addEventListener('pointerdown', druck, true); addEventListener('pointerup', los, true); addEventListener('pointercancel', los, true);
     const hin = (von, nach) => { const e = von.pop(); if (!e) return false; nach.push(pr.el); pr.el = e; pr.key = null; pr.spielt = null; pr.crank = null; show(); if (this.open === 'ornament') this.panel('ornament', true); this.syncHead(); return true; };
-    pr.undo = () => { if (!hin(pr.davor, pr.danach)) { pr.cancel(); app.toast(edit ? 'Bearbeiten beendet, das Muster ist wie vorher.' : 'Muster verworfen.'); } }; pr.redo = () => hin(pr.danach, pr.davor);
+    pr.neu = (el, key = null) => neu(key || 'w' + Math.random(), el); pr.undo = () => { if (!hin(pr.davor, pr.danach)) { pr.cancel(); app.toast(edit ? 'Bearbeiten beendet, das Muster ist wie vorher.' : 'Muster verworfen.'); } }; pr.redo = () => hin(pr.danach, pr.davor);
     pr.set = (g) => neu('g' + Object.keys(g), { ...pr.el, gen: { ...pr.el.gen, ...g } }); pr.patch = (o) => neu('p' + Object.keys(o), { ...pr.el, ...o });
     pr.move = (dx, dy) => { neu('m', { ...pr.el, m: mul(translate(dx, dy), pr.el.m) }); };
-    const end = () => { v.live = null; v.hidden = null; app.preview = null; removeEventListener('pointerdown', druck, true); removeEventListener('pointerup', los, true); removeEventListener('pointercancel', los, true); this.syncHead(); v.redraw(); if (this.open === 'ornament') this.panel('ornament', true); this.dock(); };
+    const end = () => { pr.rad?.ende(); pr.rad = null; v.live = null; v.hidden = null; app.preview = null; removeEventListener('pointerdown', druck, true); removeEventListener('pointerup', los, true); removeEventListener('pointercancel', los, true); this.syncHead(); v.redraw(); if (this.open === 'ornament') this.panel('ornament', true); this.dock(); };
     pr.cancel = end; pr.done = () => {
       const e = pr.el, L = app.store.layer; if (isEmpty(localBox(e))) { app.toast('Dieses Muster enthält keine Linien.'); return; }
       if (!edit && (L.lock || !L.v)) { app.toast(L.lock ? 'Diese Ebene ist gesperrt.' : 'Diese Ebene ist ausgeblendet.'); return; }
+      if (e.ac) { pr.crank = pr.spielt = null; if (rad().uebernimm(e)) { const auf = this.open === 'ornament'; end(); app.set('tool', 'acryl'); if (auf) this.panel('acryl'); } return; }
       if (edit) app.store.edit('Ornament ändern', (q) => (q.id === edit.id ? e : q)); else app.store.add([e], genOf(e.gen.kind).name); end(); app.store.select([e.id]); app.set('tool', 'auswahl');
     };
-    pr.overlay = (x) => { if ((pr.crank || pr.spielt) && pr.el.gen.kind === 'spiro') this.gears(x, pr.el); };
-    app.preview = pr; if (edit) { v.hidden = new Set([edit.id]); v.redraw(); } this.panel('ornament'); this.dock();
+    pr.overlay = (x) => { if ((pr.crank || pr.spielt) && pr.el.gen.kind === 'spiro') { if (pr.rad) this.gears(x, { ...pr.el, gen: pr.rad.raeder() }, pr.el.gen); else this.gears(x, pr.el); } };
+    app.preview = pr; if (edit && !guss) { v.hidden = new Set([edit.id]); v.redraw(); } this.panel('ornament'); this.dock();
     // Muster in den freien Teil des Blatts legen, nicht unter die Tafel
     const [x0, y0, x1, y1] = this.frei(), [mx, my] = v.toWorld((x0 + x1) / 2 - (v.left || 0), (y0 + y1) / 2 - (v.top || 0));
     if (edit) { const [sx, sy] = v.toScreen(edit.m[4], edit.m[5]); if (sx < x0 || sx > x1 || sy < y0 || sy > y1) v.setCam({ x: v.cam.x + edit.m[4] - mx, y: v.cam.y + edit.m[5] - my }); }
     else { const k = (0.42 * Math.max(120, Math.min(x1 - x0, y1 - y0, 760))) / 100 / z; pr.el = { ...pr.el, m: [k, 0, 0, k, mx, my], s: Math.max(0.05, app.size / k / z) }; this.panel('ornament', true); }
-    show();
+    show(); if (pr.el.ac) this.panel('ornament', true);
   },
   /** Zahnräder zum gezeichneten Teil: rechnet im Maß des Musters, damit auch gedrehte und gespiegelte passen */
-  gears(x, el) {
-    const q = el.gen, st = spiroAt(q), V = mul(app.view.matrix(), el.m), u = 100 / genOf('spiro').unit(q), px = 1 / (Math.hypot(V[0], V[1]) * u);
+  gears(x, el, ganz = el.gen) {
+    const q = el.gen, st = spiroAt(q), V = mul(app.view.matrix(), el.m), u = 100 / genOf('spiro').unit(ganz), px = 1 / (Math.hypot(V[0], V[1]) * u);
     x.save(); x.transform(...V); x.scale(u, u); x.rotate(st.rot);
     const gear = (X, Y, r, n, a, innen) => { const t = Math.min(2.2, r * 0.12) * (innen ? -1 : 1); x.beginPath(); for (let i = 0; i < n; i++) for (const [o, k] of [[-0.3, 0], [-0.14, 1], [0.14, 1], [0.3, 0]]) { const b = a + ((i + o) / n) * 2 * Math.PI, R = r + t * (k - 0.5); x.lineTo(X + Math.cos(b) * R, Y + Math.sin(b) * R); } x.closePath(); };
     x.strokeStyle = 'rgba(47,85,212,.55)'; x.lineWidth = 1.3 * px; gear(0, 0, q.R, q.R, 0, q.art !== 'aussen'); x.stroke();
@@ -363,7 +385,9 @@ export const ui = {
   },
   genForm() {
     const pr = app.preview, G = genOf(pr.el.gen.kind), q = pr.el.gen, again = () => this.panel('ornament', true), out = [];
-    out.push(select('Muster', Object.fromEntries(GENERATORS.map((g) => [g.id, g.name])), G.id, (v) => { pr.crank = null; pr.patch({ gen: { kind: v, ...defaults(v) } }); again(); }));
+    const ac = pr.el.ac, wahl = G.id === 'spiro' && (!pr.edit || pr.edit.t === 'a');
+    if (wahl) out.push(seg('Zeichnen mit', [...(pr.edit ? [] : [['linie', 'Linie']]), ...Object.entries(RADARTEN)], ac?.art || 'linie', (v) => { const { ac: alt, ...ohne } = pr.el; pr.crank = pr.spielt = null; pr.neu(v === 'linie' ? ohne : { ...ohne, ac: alt ? { ...alt, art: v } : radNeu(v) }); again(); }), ac && h('p', { class: 'note' }, { giessen: 'Die Zahnräder führen den Becher und legen Farbfäden. In langsamen Bögen fließt mehr heraus, auf schnellen Strecken weniger.', ziehen: 'Die Zahnräder führen ein Stäbchen durch die nasse Farbe unter der Figur.', beides: 'Erst werden Fäden gegossen, dann zieht das Stäbchen auf einer zweiten Bahn hindurch.' }[ac.art]));
+    if (!pr.edit || pr.edit.t !== 'a') out.push(select('Muster', Object.fromEntries(GENERATORS.map((g) => [g.id, g.name])), G.id, (v) => { pr.crank = pr.spielt = null; const { ac: _, ...ohne } = pr.el; pr.neu({ ...(v === 'spiro' ? pr.el : ohne), gen: { kind: v, ...defaults(v) } }); again(); }));
     if (G.hint) out.push(h('p', { class: 'note' }, G.hint));
     for (const p of G.params) {
       if (p.only && !p.only(q)) continue;
@@ -374,12 +398,13 @@ export const ui = {
     if (G.id === 'motiv') out.push(tbtn('Aus Auswahl übernehmen', () => app.cmd.run('motiv')));
     const dreh = (t) => { pr.set({ t }); pr.regler?.set(t); };
     if (G.id === 'spiro') out.push(h('div', { class: 'row' }, tbtn(pr.crank ? 'Kurbeln beenden' : 'Von Hand kurbeln', () => {
-      pr.spielt = null; if (pr.crank) { pr.crank = null; pr.set({ t: 1 }); } else { pr.crank = (d) => { const e = pr.el.gen; dreh(Math.max(0, Math.min(1, e.t + d / (2 * Math.PI * umlaeufe(e) * e.lagen)))); }; pr.set({ t: 0 }); app.toast('Auf dem Blatt im Kreis ziehen, um das Rad zu drehen.'); } again();
+      pr.spielt = null; if (pr.crank) { pr.crank = null; pr.set({ t: 1 }); } else { pr.crank = (d) => { const e = pr.el.gen; dreh(Math.max(0, Math.min(1, e.t + d / (2 * Math.PI * (pr.rad ? pr.rad.drehungen(pr.el) : umlaeufe(e) * e.lagen))))); }; pr.set({ t: 0 }); app.toast('Auf dem Blatt im Kreis ziehen, um das Rad zu drehen.'); } again();
     }, { icon: 'kurbel' }), tbtn('Abspielen', () => {
-      let t0; const lauf = (pr.spielt = {}), dauer = Math.min(16000, 2500 + umlaeufe(pr.el.gen) * pr.el.gen.lagen * 350); if (pr.crank) { pr.crank = null; again(); }
-      const f = (n) => { if (app.preview !== pr || pr.spielt !== lauf) return; t0 ??= n; const t = Math.min(1, (n - t0) / dauer); if (t === 1) pr.spielt = null; dreh(t); if (t < 1) requestAnimationFrame(f); }; requestAnimationFrame(f);
+      let t0; const lauf = (pr.spielt = {}), dauer = Math.min(16000, 2500 + (pr.rad ? pr.rad.gesamt() : umlaeufe(pr.el.gen) * pr.el.gen.lagen) * 350); if (pr.crank) { pr.crank = null; again(); }
+      const f = (n) => { if (app.preview !== pr || pr.spielt !== lauf) return; t0 ??= n; const t = Math.min(1, (n - t0) / dauer); dreh(t); if (t === 1) { pr.spielt = null; if (pr.rad) pr.show(); } if (t < 1) requestAnimationFrame(f); }; requestAnimationFrame(f);
     })));
     const w = Math.hypot(pr.el.m[0], pr.el.m[1]) * app.view.cam.z;
+    if (ac) { out.push(...this.radForm(pr, w)); return out; }
     out.push(slider('Linienstärke', { min: 0.2, max: 40, value: Math.min(40, Math.max(0.2, pr.el.s * w)), log: true, on: (v) => pr.patch({ s: v / w }) }), h('div', { class: 'farbe' }, ...[['k', 'Linie'], ['f', 'Füllung']].map(([k, n]) => { const i = h('input', { type: 'color', value: pr.el[k] || (k === 'f' ? '#a9bcff' : '#1f2a6b'), 'aria-label': n }), t = h('input', { type: 'checkbox', 'aria-label': n + ' an' }); t.checked = !!pr.el[k]; const f = () => pr.patch({ [k]: t.checked ? i.value : null }); i.addEventListener('input', () => { t.checked = true; f(); }); t.addEventListener('change', f); return h('label', { class: 'row', style: 'gap:6px' }, t, n, i); })), h('p', { class: 'note' }, 'Auf dem Blatt ziehen, um das Muster zu verschieben.'));
     return out;
   },

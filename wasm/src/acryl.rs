@@ -17,12 +17,24 @@ pub struct Griff {
     /// Art 1 und 2: 1/R², Art 3: 1/(Länge · W)
     i: f64,
     q: f64,
+    /// Nur Fadenstück: Breite am Ende minus Anfang, vierfache Bogenhöhe, größter Abstand von der Sehne, Farbe
+    dr: f64,
+    g: f64,
+    weit: f64,
+    farbe: f64,
 }
 
-/// Zahlenfeld aus js/spur.js (6 je Handgriff) in Griffe umformen
+/// Zahlenfeld aus js/spur.js (8 je Handgriff) in Griffe umformen
 unsafe fn lade(z: *const f64, n: usize, g: *mut Griff) {
     for e in 0..n {
-        let p = |c: usize| *z.add(e * 6 + c);
+        let p = |c: usize| *z.add(e * 8 + c);
+        if p(0) >= 5.0 {
+            let (u, v, r, dr, h) = (p(3) - p(1), p(4) - p(2), p(5), p(6) - p(5), p(7));
+            let i = 1.0 / (u * u + v * v);
+            let weit = gr(h, -h) + gr(r, p(6)) * wurzel(1.0 + 16.0 * h * h / (u * u + v * v));
+            *g.add(e) = Griff { art: 5.0, x: p(1), y: p(2), u, v, r, i, q: wurzel(i), dr, g: 4.0 * h, weit, farbe: p(0) - 5.0 };
+            continue;
+        }
         let (art, a, b, c, d, f) = (p(0), p(1), p(2), p(3), p(4), p(5));
         let i = if art == 1.0 {
             1.0 / (f * f)
@@ -34,8 +46,37 @@ unsafe fn lade(z: *const f64, n: usize, g: *mut Griff) {
         } else {
             0.0
         };
-        *g.add(e) = Griff { art, x: a, y: b, u: c, v: d, r: f, i, q: c * c };
+        *g.add(e) = Griff { art, x: a, y: b, u: c, v: d, r: f, i, q: c * c, dr: 0.0, g: 0.0, weit: 0.0, farbe: 0.0 };
     }
+}
+
+/// Wie amFaden() in js/spur.js: 1 der Kreis liegt ganz außerhalb, -1 ganz darin, 0 weder noch
+fn am_faden(o: &Griff, x: f64, y: f64, w: f64) -> i32 {
+    let (a, b) = (x - o.x, y - o.y);
+    let t = (a * o.u + b * o.v) * o.i;
+    let c = kl(1.0, gr(0.0, t));
+    let (dx, dy, m) = (a - c * o.u, b - c * o.v, o.weit + w);
+    if dx * dx + dy * dy > m * m {
+        return 1;
+    }
+    let r = kl(o.r, o.r + o.dr) - 1.4 * w;
+    if r <= 0.0 || t != c {
+        return 0;
+    }
+    let p = (b * o.u - a * o.v) * o.q - o.g * (c * (1.0 - c));
+    if p * p < r * r { -1 } else { 0 }
+}
+/// Wie imFaden() in js/spur.js für zwei Punkte
+#[inline(always)]
+fn im_faden(o: &Griff, x: v128, y: v128) -> v128 {
+    let (a, b) = (f64x2_sub(x, v(o.x)), f64x2_sub(y, v(o.y)));
+    let t = f64x2_mul(ma(a, v(o.u), f64x2_mul(b, v(o.v))), v(o.i));
+    let c = f64x2_min(v(1.0), f64x2_max(v(0.0), t));
+    let r = ma(c, v(o.dr), v(o.r));
+    let p = f64x2_sub(f64x2_mul(f64x2_sub(f64x2_mul(b, v(o.u)), f64x2_mul(a, v(o.v))), v(o.q)), f64x2_mul(v(o.g), f64x2_mul(c, f64x2_sub(v(1.0), c))));
+    let e = f64x2_sub(t, c);
+    let s = v128_and(f64x2_mul(v(o.g * o.q), f64x2_sub(v(1.0), f64x2_mul(v(2.0), c))), f64x2_eq(e, v(0.0)));
+    f64x2_lt(ma(p, p, f64x2_div(f64x2_mul(e, e), v(o.i))), f64x2_mul(f64x2_mul(r, r), ma(s, s, v(1.0))))
 }
 
 /// Wie sieb() in js/spur.js: behält die Handgriffe, die Punkte im Rechteck berühren können. Reihenfolge: der letzte zuerst
@@ -45,6 +86,14 @@ unsafe fn sieb(g: *const Griff, von: *const u16, n: usize, b: [f64; 4], nach: *m
     for e in 0..n {
         let nr = *von.add(e);
         let o = &*g.add(nr as usize);
+        if o.art == 5.0 {
+            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            if am_faden(o, cx, cy, wurzel((x1 - cx) * (x1 - cx) + (y1 - cy) * (y1 - cy))) < 1 {
+                *nach.add(k) = nr;
+                k += 1;
+            }
+            continue;
+        }
         if o.art == 3.0 {
             let (u, v, i, cx, cy) = (o.x, o.y, o.i, o.u, o.v);
             let (a, b, c, d) = ((x0 - cx) * v, (x1 - cx) * v, (y0 - cy) * u, (y1 - cy) * u);
@@ -254,7 +303,8 @@ impl Gruppe {
         while i >= 0 && p > 0 {
             let o = &*g.add(i as usize);
             i -= 1;
-            if o.art != 0.0 && o.art != 4.0 {
+            let faden = o.art == 5.0;
+            if o.art != 0.0 && o.art != 4.0 && !faden {
                 for e in 0..p {
                     let (x, y) = schiebe(o, self.x[e], self.y[e]);
                     self.x[e] = x;
@@ -267,9 +317,9 @@ impl Gruppe {
             while e < p {
                 let (a, b) = (f64x2_sub(self.x[e], cx), f64x2_sub(self.y[e], cy));
                 let d = ma(a, a, f64x2_mul(b, b));
-                let drin = i64x2_bitmask(f64x2_lt(d, r2)) & offen[e];
+                let drin = i64x2_bitmask(if faden { im_faden(o, self.x[e], self.y[e]) } else { f64x2_lt(d, r2) }) & offen[e];
                 if drin != 0 {
-                    let farbe = if loch { LOCH } else { o.v as i32 };
+                    let farbe = if loch { LOCH } else if faden { o.farbe as i32 } else { o.v as i32 };
                     for c in 0..2 {
                         if drin >> c & 1 == 1 {
                             *aus.add(nr[e] as usize * 2 + c) = farbe;
@@ -285,7 +335,7 @@ impl Gruppe {
                         continue;
                     }
                 }
-                if !loch {
+                if !loch && !faden {
                     let s = f64x2_sqrt(f64x2_max(f64x2_sub(v(1.0), f64x2_div(r2, d)), v(0.0)));
                     self.x[e] = ma(a, s, cx);
                     self.y[e] = ma(b, s, cy);
@@ -395,6 +445,20 @@ unsafe fn quadrat(z: &mut Ziel, g: *const Griff, n: i32, mut q: Fuenf, x: i32, y
     while i >= 0 {
         let o = &*g.add(i as usize);
         let neu;
+        if o.art == 5.0 {
+            let (mx, my) = q.mitte();
+            match am_faden(o, mx, my, weit * 1.05) {
+                1 => {
+                    i -= 1;
+                    continue;
+                }
+                -1 => {
+                    z.flaeche(x, y, m, o.farbe as i32);
+                    return;
+                }
+                _ => break,
+            }
+        }
         if o.art == 3.0 {
             neu = q.schiebe(o);
         } else {
@@ -582,6 +646,23 @@ unsafe fn einzeln(g: *const Griff, n: i32, mut q: Fuenf, h: f64, p: &mut Gruppe,
     let mut i = n - 1;
     while i >= 0 {
         let o = &*g.add(i as usize);
+        if o.art == 5.0 {
+            let (mx, my) = q.mitte();
+            match am_faden(o, mx, my, weit * 1.3) {
+                1 => {
+                    i -= 1;
+                    continue;
+                }
+                -1 => {
+                    *t = o.farbe as i32;
+                    return true;
+                }
+                _ => {
+                    i += 1;
+                    break;
+                }
+            }
+        }
         if o.art == 3.0 || o.art == 2.0 {
             q = q.schiebe(o);
         } else {

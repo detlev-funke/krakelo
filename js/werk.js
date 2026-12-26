@@ -46,4 +46,6 @@ function schritt() {
   while (performance.now() - t < 12) { hier.g ||= hier.gen(); const r = hier.g.next(); if (!r.done) continue; for (const [k, a] of liste) if (a === hier) fort(k, true); if (hier.nach(r.value) !== false) haupt?.redrawSoon(); break; } los();
 }
 export const offen = (von) => zahl[von] || 0;
+/** Entfernt alle Aufträge, deren Name so beginnt */
+export const streicheAb = (name) => { for (const k of [...liste.keys()]) if (k.startsWith(name)) fort(k); };
 export const streiche = (von) => { for (const [k, a] of liste) if (a.von === von) fort(k); };

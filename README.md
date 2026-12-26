@@ -13,7 +13,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
 - **Auswahl** mit Lasso oder Rahmen, Gruppen, Skalieren, Drehen, Kopieren und Einfügen
 - **Zoom** von 10⁻⁵ bis 10¹² Prozent
-- **Ornamente:** Symmetriemodi, Spirograph (auch von Hand gekurbelt), L-Systeme, Fraktale aus eigenen Motiven, Rosetten, Friese
+- **Ornamente:** Symmetriemodi, Spirograph (auch von Hand gekurbelt, auch mit Acryl: Fäden gießen mit einstellbarer Ausflussrate, mit dem Stäbchen ziehen oder beides, nachträglich verstellbar), L-Systeme, Fraktale aus eigenen Motiven, Rosetten, Friese
 - **Bilder** einfügen und als Farbflächen oder Linien vektorisieren
 - **Handschrift in Text** auf dem Gerät: für Druckschrift, eigene Zeichen lassen sich anlernen
 - **Letzten Strich auswählen** mit einem Tipp oder der Taste A, noch einmal für den davor
@@ -44,6 +44,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/model.js` | unveränderliches Dokumentmodell, Rückgängig |
 | `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |
 | `js/acryl.js`, `js/rund.js`, `js/acrylgl.js` | Acryl: Rückverfolgung, kleinster Krümmungsradius, Vorschau auf der Grafikeinheit |
+| `js/radwerk.js`, `js/radzeug.js` | Spirograph für Acryl: Bahn in Fäden und Züge auflösen, Vorschau und Kurbel |
 | `wasm/`, `js/kern.js`, `js/kern.wasm` | Rechenkern in Rust mit WebAssembly SIMD für Acryl, Aquarell, Mischteller und Bildvorbereitung. Ohne SIMD rechnen dieselben Verfahren in JavaScript |
 | `js/werk.js` | Rechnen in Threads, Fortschritt für den Ladestatus |
 | `theorie.html` | Theorie-Handbuch: Modelle und Formeln hinter Strichen, Aquarell, Acryl und Ornamenten |
@@ -56,7 +57,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 
 ## Dateiformat `.krakelo`
 
-JSON: `{"format":"krakelo","version":1,"docs":[…]}`. Jedes Dokument hat `layers`, `paper`, `cam`, `assets` (Bilder als Data-URL) und `geo`: Punktlisten, auf die Elemente per Index verweisen, damit Kopien und Ornamente klein bleiben. Elementtypen: `s` Strich, `p` Pfad, `f` Generator, `i` Bild, `t` Text, `g` Gruppe.
+JSON: `{"format":"krakelo","version":1,"docs":[…]}`. Jedes Dokument hat `layers`, `paper`, `cam`, `assets` (Bilder als Data-URL) und `geo`: Punktlisten, auf die Elemente per Index verweisen, damit Kopien und Ornamente klein bleiben. Elementtypen: `s` Strich, `p` Pfad, `f` Generator, `a` Acryl, `i` Bild, `t` Text, `g` Gruppe.
 
 Scribbles liegen in IndexedDB, weil localStorage bei etwa 5 MB endet. Einstellungen liegen im localStorage.
 

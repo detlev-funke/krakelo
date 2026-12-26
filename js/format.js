@@ -4,6 +4,7 @@ import { isHex } from './color.js';
 import { cleanGen } from './generators.js';
 import { brushOf } from './brushes.js';
 import { HOECHSTENS, KR } from './acryl.js';
+import { reinRad, loese, RADGRENZE } from './radwerk.js';
 import { istMuster, INHALTE, MOTIVTIEFE } from './muster.js';
 
 export const FORMAT = 1;
@@ -69,8 +70,8 @@ export function unpack(d) {
       case 'a': {
         if (tief) return null;
         // Handgriffe eines Acrylgusses: [Art, Zahlen …], Maße müssen positiv sein
-        const ops = (Array.isArray(e.ops) ? e.ops.slice(0, HOECHSTENS) : []).filter((q) => Array.isArray(q) && q.length === [5, 6, 5, 6, 4][q[0]] && q.every((v, i) => (q[0] === 0 && i === 4 ? isHex(v) : ok(v))) && q[[3, 5, 3, 5, 3][q[0]]] > 0).map((q) => q.slice());
-        if (!ops.some((q) => q[0] === 0)) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1), kr: num(e.kr, KR, 0, 1e5) }); weg(o, e); return o;
+        let viele = 0; const ops = (Array.isArray(e.ops) ? e.ops.slice(0, HOECHSTENS) : []).map((q) => { if (q?.[0] !== 6) return q; const r = reinRad(q[1], isHex), s = r && [6, r]; if (!s || (viele += loese(s).length) > RADGRENZE) return null; return s; }).filter((q) => Array.isArray(q) && (q[0] === 6 || (q.length === [5, 6, 5, 6, 4][q[0]] && q.every((v, i) => (q[0] === 0 && i === 4 ? isHex(v) : ok(v))) && q[[3, 5, 3, 5, 3][q[0]]] > 0))).map((q) => q.slice());
+        if (!ops.some((q) => q[0] === 0 || (q[0] === 6 && q[1].art !== 'ziehen'))) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1), kr: num(e.kr, KR, 0, 1e5) }); weg(o, e); return o;
       }
       case 't': return Object.assign(o, { tx: str(e.tx, '', 20000), c: col(e.c, '#1f2a6b'), s: num(e.s, 24, 0.01, 1e5), f: ['hand', 'sans', 'serif', 'mono'].includes(e.f) ? e.f : 'sans' });
       case 'g': { const c = (Array.isArray(e.c) ? e.c : []).map((x) => el(x, depth + 1, tief)).filter(Boolean); if (!c.length) return null; o.c = c; if (e.n > 0 && !tief && c.every((x) => x.t === 's' && x.n)) nass(o, e); return o; }

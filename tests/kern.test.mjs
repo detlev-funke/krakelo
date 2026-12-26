@@ -13,7 +13,7 @@ import { stand } from '../tools/kern.mjs';
 assert.equal(await K.bereit, true, 'Der Rechenkern lädt');
 const beide = (f) => { K.ohneKern(true); const js = f(); K.ohneKern(false); return [js, f()]; }, F = ['#e6401f', '#f7e017', '#1488c4'], fertig = (g) => { let r; do r = g.next(); while (!r.done); return r.value; };
 /** Zufälliger Guss aus allen Arten von Handgriffen */
-const wild = (z, n) => Array.from({ length: n }, (_, i) => { const a = z(), x = z() * 300, y = z() * 300; return !i || a < 0.25 ? [0, x, y, 5 + z() * 50, F[i % 3]] : a < 0.8 ? [1, x, y, z() * 30 - 15, z() * 30 - 15, 4 + z() * 20] : a < 0.9 ? [2, x, y, 10 + z() * 40, z() * 12 - 6] : a < 0.95 ? [3, z() * 20 - 10, z() * 20 - 10, x, y, 40 + z() * 80] : [4, x, y, 3 + z() * 20]; });
+const wild = (z, n) => Array.from({ length: n }, (_, i) => { const a = z(), x = z() * 300, y = z() * 300; return i % 9 === 4 ? (() => { const L = 1 + z() * 40, w = z() * 7; return [5, x, y, x + L * Math.cos(w), y + L * Math.sin(w), 0.5 + z() * 9, 0.5 + z() * 9, (z() - 0.5) * 0.6 * L, F[i % 3]]; })() : !i || a < 0.25 ? [0, x, y, 5 + z() * 50, F[i % 3]] : a < 0.8 ? [1, x, y, z() * 30 - 15, z() * 30 - 15, 4 + z() * 20] : a < 0.9 ? [2, x, y, 10 + z() * 40, z() * 12 - 6] : a < 0.95 ? [3, z() * 20 - 10, z() * 20 - 10, x, y, 40 + z() * 80] : [4, x, y, 3 + z() * 20]; });
 
 test('js/kern.wasm passt zum Quelltext in wasm/ (sonst: npm run kern)', async () => assert.equal(stand(), (await readFile(new URL('../wasm/stand.txt', import.meta.url), 'utf8')).trim()));
 test('Acryl: jede Probe trifft dieselbe Farbe wie in JavaScript', () => {

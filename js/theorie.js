@@ -203,6 +203,14 @@ const ABB = {
       } const teiler = g.r / n, s = g.R / teiler; return `ggT(${g.R}, ${g.r}) = ${teiler}, das ergibt ${n === 1 ? '1 Umlauf' : n + ' Umläufe'} und ${s === 1 ? '1 Schlaufe' : s + ' Schlaufen'}${g.r >= g.R && g.art === 'innen' ? '. So ein großes Rad passt in keinen echten Ring.' : ''}`;
     },
   },
+  radguss: {
+    von: ['acryl', 'generators', 'radwerk'], groesse: true,
+    *rechne({ art, rate, leer, b }, Z) {
+      const op = [6, { ...Z.M.radwerk.RADWERK, m: [1, 0, 0, 1, 0, 0], gen: { ...Z.M.generators.defaults('spiro'), kind: 'spiro' }, art, rate, leer: leer / 100, b, farben: [WEISS, GELB], wechsel: 3 }], ops = [[0, 0, 0, 104, BLAU], [0, 0, 0, 62, HELL], [0, 0, 0, 30, BLAU], op], f = Z.M.radwerk.loese(op), faden = f.filter((o) => o[0] === 5), d = faden.map((o) => o[5] + o[6]);
+      return { ...(yield* acryl(Z, { ops, mi: 0, kr: 0.5 }, 0, 0, 290)), text: [faden.length && `Fäden ${zahl(Math.min(...d), 1)} bis ${zahl(Math.max(...d), 1)} breit, die Figur hat den Radius 100`, f.umlaeufe && `das Stäbchen zieht ${f.umlaeufe[0]} von ${f.umlaeufe[1]} Umläufen`].filter(Boolean).join('; ').replace(/^d/, 'D') + '.' };
+    },
+    male(Z, d) { maleBild(Z, d); return d.text; },
+  },
   symmetrie: {
     von: ['generators'],
     *rechne() { return true; },
