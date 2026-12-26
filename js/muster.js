@@ -11,9 +11,11 @@ export const INHALTE = {
   schraffur: { name: 'Schraffur', d: 0.18, feld: [1, 1], zug: true, ab: 5 }, kreuz: { name: 'Kreuz\u00adschraffur', d: 0.12, feld: [1, 1], zug: true, ab: 5 },
   punkte: { name: 'Punkte', d: 0.4, feld: [1, Math.sqrt(3)], ab: 20, staerke: 'Punktgröße' }, wellen: { name: 'Wellen', d: 0.18, feld: [2, 1], zug: true, ab: 16 },
   karo: { name: 'Karo', d: 1, feld: [2, 2], ab: 16, staerke: 'Feldgröße' }, ziegel: { name: 'Ziegel', d: 0.1, feld: [2, 2], zug: true, ab: 16, staerke: 'Fugenbreite' },
-  waben: { name: 'Waben', d: 0.1, feld: [1, Math.sqrt(3)], zug: true, ab: 20 }, motiv: { name: 'Motiv' },
+  waben: { name: 'Waben', d: 0.1, feld: [1, Math.sqrt(3)], zug: true, ab: 20 }, motiv: { name: 'Motiv' }, umgebung: { name: 'Umgebung' },
 };
 export const istMuster = (a) => !!INHALTE[a]?.feld;
+/** Inhalte, die aus Elementen bestehen: Ein Motiv wird gekachelt oder eingepasst, die fortgesetzte Umgebung liegt schon an ihrem Platz */
+export const ausTeilen = (a) => a === 'motiv' || a === 'umgebung';
 /** Motive in Motiven: mehr Stufen zeichnet und lädt Krakelo nicht */
 export const MOTIVTIEFE = 2;
 const K = 0.5522847498;
@@ -45,6 +47,7 @@ function gitter(T, B, H, b, rand = 0) { const v = grow(boxOf(inv(T), b), rand), 
 const motivZelle = (u) => { const [w, h] = u.b, ab = u.ab * Math.max(w, h), B = w + ab, H = h + ab; return u.p === 'versetzt' ? { B, H: 2 * H, orte: [[0, 0], [B / 2, H], [-B / 2, H]] } : { B, H, orte: [[0, 0]] }; };
 /** Lage des Motivs in den Maßen des Elements. Eingepasst deckt es die ganze Fläche, sonst beginnt eine Kachel am Ursprung */
 function motivLage(u, b) {
+  if (u.a === 'umgebung') return [1, 0, 0, 1, 0, 0];
   const [w, h] = u.b, W = (u.w * Math.PI) / 180; if (u.p !== 'passt') { const s = u.g / w; return mul(rotation(W), scaling(s)); }
   const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, r = boxOf(rotation(-W, cx, cy), b), s = Math.max((r[2] - r[0]) / w, (r[3] - r[1]) / h); return mul(rotation(W, cx, cy), [s, 0, 0, s, cx - (s * w) / 2, cy - (s * h) / 2]);
 }
@@ -74,10 +77,10 @@ export function fuelle(ctx, el, P, S, U, b, env, malEl) {
   if (u.a === 'aqua') { // Gerechnete Farbe, vom Umriss gestochen scharf abgeschnitten. Bis sie da ist, vertritt sie ein heller Ton
     const F = formVon(el); ctx.save(); ctx.clip(P, 'evenodd'); const da = zeichneBecken(ctx, beckenVon(el, F), F, S, env, a); ctx.restore(); if (!da) { setz(ctx, U); voll(el.f, 0.55); } return;
   }
-  if (u.a !== 'motiv' && !istMuster(u.a)) { voll(el.f); return; } if (u.h) voll(u.h);
+  if (!ausTeilen(u.a) && !istMuster(u.a)) { voll(el.f); return; } if (u.h) voll(u.h);
   // Sichtbarer Teil in Gerätepixeln
   const s = boxOf(S, b), q = env.clip || [0, 0, env.w, env.h], da = [Math.max(q[0], s[0]) - 1, Math.max(q[1], s[1]) - 1, Math.min(q[2], s[2]) + 1, Math.min(q[3], s[3]) + 1]; if (da[2] <= da[0] || da[3] <= da[1]) return;
-  if (u.a === 'motiv') { motiv(ctx, el, P, S, U, b, da, env, malEl, a); return; }
+  if (ausTeilen(u.a)) { motiv(ctx, el, P, S, U, b, da, env, malEl, a); return; }
   const R = mul(S, mul(rotation((u.w * Math.PI) / 180), scaling(u.g))), k = scaleOf(R), I_ = INHALTE[u.a], [B, H] = I_.feld;
   if (!(k > 2.5)) { voll(el.f, deckung(u)); return; } const G = gitter(R, B, H, da, 1);
   if (k < I_.ab) { const c = kachel(u, el.f, Math.hypot(R[0], R[1]) * B, Math.hypot(R[2], R[3]) * H), p = ctx.createPattern(c, 'repeat'); p.setTransform(new DOMMatrix(mul(J, mul(G.T, [B / c.width, 0, 0, H / c.height, 0, 0])))); ctx.imageSmoothingEnabled = true; voll(p); return; }
@@ -87,7 +90,7 @@ const motivBilder = new WeakMap(), blaetter = []; let tiefe = 0;
 /** Kachelt oder passt ein. Bis etwa 1000 Bildpunkte entsteht die Kachel einmal als Bild in der Auflösung der Ausgabe, größere werden einzeln gezeichnet */
 function motiv(ctx, el, P, S, U, b, da, env, malEl, a) {
   const u = el.fu; if (tiefe >= MOTIVTIEFE) { ctx.fillStyle = el.f; ctx.fill(P, 'evenodd'); return; }
-  const T = mul(S, motivLage(u, b)), Z = motivZelle(u), passt = u.p === 'passt', k = scaleOf(T), w = Math.hypot(T[0], T[1]) * Z.B, h = Math.hypot(T[2], T[3]) * Z.H; if (!(k > 0) || Math.max(w, h) < 1.5) return;
+  const T = mul(S, motivLage(u, b)), fest = u.a === 'umgebung', Z = fest ? { B: b[2] - b[0], H: b[3] - b[1] } : motivZelle(u), passt = fest || u.p === 'passt', k = scaleOf(T), w = Math.hypot(T[0], T[1]) * Z.B, h = Math.hypot(T[2], T[3]) * Z.H; if (!(k > 0) || Math.max(w, h) < 1.5) return;
   let fehlt = false; const E = { ...env, clip: null, leer: true, vorrat: null, nachher: null, assets: (id) => { const im = env.assets(id); if (!im) fehlt = true; return im; } }, G = passt ? null : gitter(T, Z.B, Z.H, da, 0); tiefe++;
   try {
     if (!passt && Math.max(w, h) < 1000) {
@@ -114,13 +117,13 @@ export function fuellSvg(el, d, b, Kl, fix, env, elSvg) {
     env.defs.set(id, u.a === 'rad' ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f(v.cx)}" cy="${f(v.cy)}" r="${f(v.r)}">${st}</radialGradient>` : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(v.cx - v.x)}" y1="${f(v.cy - v.y)}" x2="${f(v.cx + v.x)}" y2="${f(v.cy + v.y)}">${st}</linearGradient>`); return flach(`url(#${id})`);
   }
   if (u.a === 'aqua' && typeof document !== 'undefined') { const i = alsBild(beckenVon(el, formVon(el))); env.defs.set(id, `<clipPath id="${id}"><path clip-rule="evenodd" d="${d}"/></clipPath>`); return `<g clip-path="url(#${id})"${env.dark ? '' : ' style="mix-blend-mode:multiply"'}><image x="${f(i.x)}" y="${f(i.y)}" width="${f(i.w)}" height="${f(i.h)}" preserveAspectRatio="none" href="${i.href}"/></g>`; }
-  if (u.a !== 'motiv' && !istMuster(u.a)) return flach(el.f); const grund = u.h ? flach(u.h) : '';
+  if (!ausTeilen(u.a) && !istMuster(u.a)) return flach(el.f); const grund = u.h ? flach(u.h) : '';
   env.defs.set(id, `<clipPath id="${id}"><path clip-rule="evenodd" d="${d}"/></clipPath>`); const im = (s) => `${grund}<g clip-path="url(#${id})">${s}</g>`;
   const kachelweise = (T, B, H, s) => { env.defs.set(id, `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${+B.toPrecision(12)}" height="${+H.toPrecision(12)}" patternTransform="${M(T)}">${s}</pattern>`); return grund + flach(`url(#${id})`); };
-  if (u.a === 'motiv') {
-    if ((env.motiv ||= 0) >= MOTIVTIEFE) return flach(el.f); const T = motivLage(u, b), Z = motivZelle(u), k = Kl * scaleOf(T) || 1; env.motiv++;
+  if (ausTeilen(u.a)) {
+    if ((env.motiv ||= 0) >= MOTIVTIEFE) return flach(el.f); const T = motivLage(u, b), fest = u.a === 'umgebung', Z = fest ? null : motivZelle(u), k = Kl * scaleOf(T) || 1; env.motiv++;
     try {
-      const s = `<g transform="scale(${+(1 / k).toPrecision(12)})">${u.c.map((e) => elSvg(e, scaling(k), env)).join('')}</g>`; if (u.p === 'passt') return im(`<g transform="${M(T)}">${s}</g>`);
+      const s = `<g transform="scale(${+(1 / k).toPrecision(12)})">${u.c.map((e) => elSvg(e, scaling(k), env)).join('')}</g>`; if (fest || u.p === 'passt') return im(`<g transform="${M(T)}">${s}</g>`);
       const G = gitter(T, Z.B, Z.H, b), n = G.nx * G.ny; if (n > 3000) return kachelweise(T, Z.B, Z.H, Z.orte.map(([x, y]) => `<g transform="translate(${x} ${y})">${s}</g>`).join(''));
       const kopie = id + '-motiv', o = []; env.defs.set(kopie, `<g id="${kopie}">${s}</g>`); for (let j = -1; j < G.ny; j++) for (let i = -1; i < G.nx; i++) for (const [x, y] of Z.orte.slice(0, 2)) o.push(`<use href="#${kopie}" x="${+(i * Z.B + x).toPrecision(9)}" y="${+(j * Z.H + y).toPrecision(9)}"/>`); return im(`<g transform="${M(G.T)}">${o.join('')}</g>`);
     } finally { env.motiv--; }

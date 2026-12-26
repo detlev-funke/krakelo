@@ -56,6 +56,7 @@ export function unpack(d) {
   const inhalt = (o, e, depth, tief) => {
     const u = e.fu, a = u?.a; if (!o.f || !u || typeof u !== 'object' || typeof a !== 'string' || !Object.hasOwn(INHALTE, a)) return o; const w = num(u.w, 0, -360, 360);
     if (a === 'acryl') return o; if (a === 'aqua') { if (tief) return o; o.fu = { a, w: num(u.w, 0.6, 0, 1), o: num(u.o, 1, 0.05, 2), u: num(u.u, 0.5, 0, 1), c2: col(u.c2, null), wi: num(u.wi, 0, -360, 360), nr: Math.round(num(u.nr, 1, 0, 1e6)) }; } else if (a === 'voll') o.fu = { a }; else if (a === 'lin' || a === 'rad') o.fu = { a, c2: col(u.c2, '#ffffff'), w }; else if (istMuster(a)) o.fu = { a, h: col(u.h, null), g: num(u.g, 16, 1e-3, 1e6), w, d: num(u.d, INHALTE[a].d, 0.01, 1) };
+    else if (a === 'umgebung') { const c = tief < MOTIVTIEFE && Array.isArray(u.c) ? u.c.slice(0, MOTIVTEILE).map((x) => el(x, depth + 1, tief + 1)).filter(Boolean) : []; if (c.length) o.fu = { a, c }; }
     else { // Eigenes Motiv: Elemente wie überall, aber ohne das, was erst gerechnet werden müsste
       const c = tief < MOTIVTIEFE && Array.isArray(u.b) && u.b.length === 2 && u.b.every((v) => v >= 1e-3 && v <= 1e7) ? (Array.isArray(u.c) ? u.c.slice(0, MOTIVTEILE) : []).map((x) => el(x, depth + 1, tief + 1)).filter(Boolean) : []; if (c.length) o.fu = { a, h: col(u.h, null), c, b: u.b.slice(), g: num(u.g, u.b[0], 1e-3, 1e7), w, ab: num(u.ab, 0, 0, 4), p: ['kachel', 'versetzt', 'passt'].includes(u.p) ? u.p : 'kachel' };
     } return o;

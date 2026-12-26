@@ -6,7 +6,7 @@ const base = {
   level: 'auto', smooth: 0.35, wet: 0.5, wetMix: true, nei: 0, finger: 'auto', holdShape: true, tapUndo: true, theme: 'auto',
   acryl: { art: 'giessen', menge: 46, breite: 14, mi: 0.12, kr: 0.6, kamm: false, schicht: false, becher: ['#ffffff', '#1488c4', '#0c3a5c', '#f9a80c'] },
   fuellen: { inhalt: 'voll', c2: '#f6cf2d', grund: false, h: '#ffffff', g: 16, w: 45, d: 0.18, passt: 'kachel', mg: 80, mw: 0, ab: 0.1, grenze: 'farbe', schwelle: { farbe: 12, kanten: 10, linien: 35 }, luecke: 0, rand: 1.5, alle: false, quelle: 'alle', mit: true,
-    nass: 0.6, kraft: 1, wolken: 0.5, zwei: false, gart: 'marmor', gfarben: ['#ffffff', '#1488c4', '#0c3a5c'], gg: 60, ab_rand: true, nr: 1 },
+    nass: 0.6, kraft: 1, wolken: 0.5, zwei: false, gart: 'marmor', gfarben: ['#ffffff', '#1488c4', '#0c3a5c'], gg: 60, ab_rand: true, nr: 1, umart: 'auto', umraum: true },
   selMode: 'lasso', eraser: 'spur', eraserSize: 24, debug: true, lastDoc: null, keys: {}, recent: [],
   sym: { art: 'aus', n: 8, tiefe: 4, faktor: 0.72, dreh: 30, weite: 160, x: 0, y: 0, w: 90 }, trainer: [], intro: false,
 };

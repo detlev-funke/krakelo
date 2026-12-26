@@ -13,7 +13,7 @@ import { grow, isEmpty, uid, mul, translate, rng } from './geom.js';
 import { GENERATORS, genOf, defaults, cleanGen, spiroAt, umlaeufe, SYMMETRIES, mitAchse } from './generators.js';
 import { glyphStrokes, GLYPHS } from './recognize.js';
 import { pretty } from './commands.js';
-import { INHALTE, istMuster } from './muster.js';
+import { INHALTE, istMuster, ausTeilen } from './muster.js';
 import { GRENZEN, giess } from './fuellen.js';
 import { GUSSARTEN, rezeptIn } from './gussfuell.js';
 import { Radzeug, radNeu, radIn, radAus } from './radzeug.js';
@@ -59,6 +59,10 @@ const proben = new Map(); // Gerechnete Farbe in den kleinen Bildern: nur neu, w
 export function probeFuell(c, W, H, T, E, f) {
   const d = Math.min(2, devicePixelRatio || 1), x = c.getContext('2d'), M = E.inhalt === 'motiv' && T.motiv, r = 5; c.width = W * d; c.height = H * d;
   const g = (x, y, X, Y) => [x, y, X, Y, X, Y], p = [r, 0, ...g(r, 0, W - r, 0), W, 0, W, 0, W, r, ...g(W, r, W, H - r), W, H, W, H, W - r, H, ...g(W - r, H, r, H), 0, H, 0, H, 0, H - r, ...g(0, H - r, 0, r), 0, 0, 0, 0, r, 0];
+  if (E.inhalt === 'umgebung') { // Muster, das in eine umfahrene Lücke hineinläuft
+    x.scale(d, d); x.strokeStyle = f === '#ffffff' ? '#c3cbdd' : f; x.lineWidth = 1.6; const l = Math.hypot(W, H); for (const [innen, o] of [[0, 1], [1, 0.35]]) { x.save(); x.beginPath(); if (!innen) x.rect(0, 0, W, H); x.ellipse(W / 2, H / 2, W * 0.27, H * 0.31, 0, 0, 7); x.clip('evenodd'); x.globalAlpha = o; x.beginPath(); for (let i = -l; i < l; i += 6) { x.moveTo(i, H); x.lineTo(i + H, 0); } x.stroke(); x.restore(); }
+    x.setLineDash([3, 2.5]); x.lineWidth = 1.2; x.beginPath(); x.ellipse(W / 2, H / 2, W * 0.27, H * 0.31, 0, 0, 7); x.stroke(); return;
+  }
   const fu = E.inhalt === 'motiv' && !M ? { a: 'schraffur', h: null, g: 6, w: 135, d: 0.1 } : T.inhalt(E); if (istMuster(fu.a)) fu.g = Math.max(5, Math.min(12, fu.g)); else if (M) fu.g = Math.min(fu.g, 22, (22 * M.b[0]) / M.b[1]);
   const nass = E.inhalt === 'aqua' || E.inhalt === 'acryl', key = nass && JSON.stringify([E.inhalt, W, H, d, f, E.inhalt === 'aqua' ? fu : [E.gart, E.gfarben, E.gg, E.nr]]), alt = nass && proben.get(key); if (alt) { x.drawImage(alt, 0, 0); return; }
   const lege = () => { if (!nass) return; const k = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }); k.getContext('2d').drawImage(c, 0, 0); proben.set(key, k); if (proben.size > 24) proben.delete(proben.keys().next().value); };
@@ -94,7 +98,7 @@ export const ui = {
     ]);
     const S = app.store;
     const neu = (...ids) => { if (!this.lock && ids.includes(this.open)) this.panel(this.open, true); };
-    S.addEventListener('change', () => { this.syncHead(); neu('ebenen', 'farbe', 'glaette', 'papier'); if (S.sel.size && !this.lock) { neu('fuellen'); this.dock(); } });
+    S.addEventListener('change', () => { this.syncHead(); neu('ebenen', 'farbe', 'glaette', 'papier'); if (app.prefs.tool === 'fuellen' && app.prefs.fuellen.inhalt === 'umgebung') this.dock(); if (S.sel.size && !this.lock) { neu('fuellen'); this.dock(); } });
     S.addEventListener('layers', () => neu('ebenen'));
     S.addEventListener('load', () => { this.syncHead(); this.dock(); if (this.open) this.panel(this.open, true); });
     S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette', 'fuellen'); });
@@ -155,8 +159,8 @@ export const ui = {
     }
     if (P.tool === 'fuellen') {
       const F = P.fuellen, T = app.tools.fuellen, c = h('canvas'); probeFuell(c, 56, 38, T, F, P.color);
-      fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), h('button', { class: 'glatt fuellbtn', title: 'Inhalt und Grenze der Füllung', 'aria-label': `Inhalt: ${INHALTE[F.inhalt].name}`, onclick: () => this.toggle('fuellen') }, c, h('span', {}, h('span', {}, INHALTE[F.inhalt].name), h('i', {}, ' · '), h('span', {}, GRENZEN[F.grenze]))),
-        slider('Schwelle', { min: 1, max: 100, value: F.schwelle[F.grenze], on: (v) => { F.schwelle[F.grenze] = v; app.save(); T.regle('schwelle'); if (this.open === 'fuellen') this.panel('fuellen', true); } })); return;
+      fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), h('button', { class: 'glatt fuellbtn', title: 'Inhalt und Grenze der Füllung', 'aria-label': `Inhalt: ${INHALTE[F.inhalt].name}`, onclick: () => this.toggle('fuellen') }, c, h('span', {}, h('span', {}, INHALTE[F.inhalt].name), F.inhalt !== 'umgebung' && [h('i', {}, ' · '), h('span', {}, GRENZEN[F.grenze])])),
+        F.inhalt === 'umgebung' ? (T.umLetzte?.zahl > 1 ? tbtn('Andere Lösung', () => T.variante(), { icon: 'aktual' }) : h('p', { class: 'note' }, 'Lücke umfahren')) : slider('Schwelle', { min: 1, max: 100, value: F.schwelle[F.grenze], on: (v) => { F.schwelle[F.grenze] = v; app.save(); T.regle('schwelle'); if (this.open === 'fuellen') this.panel('fuellen', true); } })); return;
     }
     if (P.tool === 'symmetrie') { fill(D, h('p', { class: 'note', style: 'padding:0 10px' }, mitAchse(P.sym.art) ? 'Zieh auf dem Blatt eine Linie, sie wird zur Spiegelachse. Tippen verschiebt die Achse nur.' : 'Tippe auf das Blatt, um die Mitte der Symmetrie zu setzen.')); return; }
     if (P.tool === 'pipette') { fill(D, h('span', { class: 'dot', style: `background:${P.color}` }), h('p', { class: 'note', style: 'padding:0 10px' }, 'Farbe vom Blatt aufnehmen')); return; }
@@ -298,10 +302,15 @@ export const ui = {
     const farbe = (n, k) => { const i = h('input', { type: 'color', value: W[k], 'aria-label': n }); i.addEventListener('input', () => { W[k] = i.value; if (sel) this.still(() => T.aendere(W, 'fu-' + k, [k])); else app.save(); male(); if (!sel) this.dock(); }); return i; };
     const art = (a) => { if (a === 'motiv' && !T.motiv) { app.toast('Es gibt noch kein Motiv. Wähle Elemente aus und tippe dann auf „Auswahl als Motiv nehmen“.', ['Auswählen', () => app.set('tool', 'auswahl')]); return; } if (W.inhalt === a) return; W.inhalt = a; if (istMuster(a)) W.d = INHALTE[a].d; if (sel) T.aendere(W, null); neu(); };
     if (sel) out.push(h('p', { class: 'note' }, fl.length > 1 ? `Gilt für ${fl.length} ausgewählte Flächen.` : 'Gilt für die ausgewählte Fläche.'));
-    out.push(h('div', { class: 'inhalt', role: 'group', 'aria-label': 'Inhalt' }, Object.entries(INHALTE).map(([a, { name }]) => { const c = h('canvas'); bilder.push([c, a]); return h('button', { type: 'button', 'aria-pressed': String(a === W.inhalt), onclick: () => art(a) }, c, h('span', {}, name)); })));
+    out.push(h('div', { class: 'inhalt', role: 'group', 'aria-label': 'Inhalt' }, Object.entries(INHALTE).filter(([a]) => !sel || a !== 'umgebung' || a === W.inhalt).map(([a, { name }]) => { const c = h('canvas'); bilder.push([c, a]); return h('button', { type: 'button', 'aria-pressed': String(a === W.inhalt), onclick: () => art(a) }, c, h('span', {}, name)); })));
     const a = W.inhalt, grad = { min: 0, max: 180, fmt: (v) => v + '°' }, i1 = h('input', { type: 'color', value: f1, 'aria-label': 'Farbe' }); i1.addEventListener('input', () => { if (sel) this.still(() => app.recolor(i1.value, 'farbe')); else { this.still(() => app.set('color', i1.value)); this.dock(); } }); i1.addEventListener('change', () => { if (!sel) app.setColor(i1.value); });
     const zweit = (n, k) => h('label', { class: 'row' }, farbe(n, k), n);
-    if (a !== 'motiv') out.push(h('div', { class: 'farbe zwei' }, h('label', { class: 'row' }, i1, 'Farbe'), a === 'lin' || a === 'rad' || (a === 'aqua' && W.zwei) ? zweit('Zweite Farbe', 'c2') : istMuster(a) && W.grund && zweit('Grundfarbe', 'h')));
+    if (a === 'umgebung' && !sel) {
+      const u = T.umLetzte, M = [['auto', 'Automatisch'], ['muster', 'Muster'], ['linien', 'Linien']];
+      out.push(h('p', { class: 'note' }, 'Umfahre eine Lücke. Krakelo setzt darin fort, was ringsum gezeichnet ist. Ist die Stelle von Farbe umschlossen, genügt Antippen.'), seg('Fortsetzen', M, F.umart, (v) => { F.umart = v; T.variante(v); neu(); }), u && u.zahl > 1 && tbtn(`Andere Lösung (${u.nr + 1} von ${u.zahl})`, () => T.variante(), { icon: 'aktual' }),
+        toggle('Inhalt ersetzen', F.umraum, (v) => { F.umraum = v; app.save(); }, 'Was ganz in der umfahrenen Stelle liegt, verschwindet'), h('p', { class: 'note' }, 'Fortgesetzt werden Striche, Flächen und Muster, alles bleibt Vektor. Bilder, Aquarell und Acryl zählen noch nicht mit.'));
+    }
+    if (!ausTeilen(a)) out.push(h('div', { class: 'farbe zwei' }, h('label', { class: 'row' }, i1, 'Farbe'), a === 'lin' || a === 'rad' || (a === 'aqua' && W.zwei) ? zweit('Zweite Farbe', 'c2') : istMuster(a) && W.grund && zweit('Grundfarbe', 'h')));
     if (istMuster(a) || a === 'motiv') out.push(toggle('Untergrund einfärben', W.grund, (v) => { W.grund = v; if (sel) T.aendere(W, null, ['h']); neu(); }, 'Sonst scheint durch, was darunter liegt'), a === 'motiv' && W.grund && h('div', { class: 'farbe' }, zweit('Grundfarbe', 'h')));
     if (a === 'lin') out.push(R('w', 'Winkel', { ...grad, max: 360 }));
     const proz = (n, x = 100) => ({ min: 0, max: x, fmt: (v) => v + ' %', von: (v) => Math.round(v * 100), nach: (v) => v / 100 }), misch = tbtn('Neu mischen', () => { W.nr = 1 + Math.floor(Math.random() * 999999); if (!sel) app.save(); T.aendere(W, null, ['nr']); this.panel('fuellen', true); }, { icon: 'aktual' });

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gebiet, suche, umriss, kern, weite, flute } from '../js/gebiet.js';
-import { INHALTE, istMuster, musterKurven, deckung, mittel } from '../js/muster.js';
+import { INHALTE, istMuster, ausTeilen, musterKurven, deckung, mittel } from '../js/muster.js';
 import { parse, stringify } from '../js/format.js';
 import { toSVG } from '../js/export.js';
 import { newDoc } from '../js/model.js';
@@ -67,7 +67,7 @@ test('Laden: Kaputte und bösartige Inhalte werden einfarbig oder begrenzt', () 
   let tief = p(motiv([BILD])); for (let i = 0; i < 30; i++) tief = p(motiv([tief])); let e = rund([tief]).layers[0].items[0], n = 0; while (e?.fu?.a === 'motiv') { n++; e = e.fu.c[0]; } assert.ok(n <= 2, `${n} Stufen`);
 });
 test('SVG: Verläufe, Muster und Motive stehen als Kurven darin, auch bei riesigen Flächen bleibt es klein', () => {
-  const alle = Object.keys(INHALTE).filter((a) => a !== 'motiv').map((a) => p(istMuster(a) ? { a, h: '#fff3c4', g: 10, w: 20, d: 0.2 } : a === 'voll' ? { a } : { a, c2: '#ffffff', w: 10 })), s = toSVG(mit([...alle, p(motiv([BILD])), p(motiv([BILD], { p: 'passt' }), { o: 0.5 })]));
+  const alle = Object.keys(INHALTE).filter((a) => !ausTeilen(a)).map((a) => p(istMuster(a) ? { a, h: '#fff3c4', g: 10, w: 20, d: 0.2 } : a === 'voll' ? { a } : { a, c2: '#ffffff', w: 10 })), s = toSVG(mit([...alle, p(motiv([BILD])), p(motiv([BILD], { p: 'passt' }), { o: 0.5 })]));
   assert.ok(!/NaN|undefined|Infinity/.test(s)); assert.match(s, /<linearGradient/); assert.match(s, /<radialGradient/); assert.match(s, /<clipPath/); assert.match(s, /<use /); assert.match(s, /<image /); const ids = [...s.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]); assert.equal(new Set(ids).size, ids.length, 'Kennungen sind eindeutig'); for (const [, id] of s.matchAll(/url\(#([^)]+)\)/g)) assert.ok(ids.includes(id), id);
   const g = toSVG(mit(alle.map((e) => ({ ...e, subs: eck(1e5), fu: istMuster(e.fu.a) ? { ...e.fu, g: 3 } : e.fu })))); assert.ok(g.length < 60000, `${g.length} Zeichen`); assert.match(g, /<pattern/);
 });
@@ -100,4 +100,9 @@ test('Aquarell-Füllung: gleichmäßig bis an die Grenze, dunkler Saum, nichts a
     assert.ok(nx * ny < 2e5, `${nx}×${ny} Zellen`); for (let i = 0; i < 24; i++) { const w = (i / 24) * 2 * Math.PI, c = Math.cos(w), s = Math.sin(w); assert.ok(menge(c * (r - Z * 0.3), s * (r - Z * 0.3)) > 0, `Radius ${r}: heller Rand bei ${i}`); assert.equal(menge(c * (r + 5 * Z), s * (r + 5 * Z)), 0, `Radius ${r}: läuft über`); }
     if (r < 60) continue; let saum = 0, mitte = 0; for (let i = 0; i < 60; i++) { const c = Math.cos(i), s = Math.sin(i); saum += menge(c * (r - Z / 2), s * (r - Z / 2)); mitte += menge(c * r * 0.5, s * r * 0.5); } assert.ok(saum > mitte * 2, `Saum ${saum.toFixed(1)}, Mitte ${mitte.toFixed(1)}`);
   }
+});
+test('Fortgesetzte Umgebung: Laden, Speichern, SVG und Kaputtes', () => {
+  const s = { id: 's', t: 's', m: [1, 0, 0, 1, 0, 0], p: [0, 50, 0.5, 90, 50, 0.5], b: 'fine', c: '#1f2a6b', s: 3, l: 0, g: 0 }, el = p({ a: 'umgebung', c: [s, p({ a: 'lin', c2: '#ffffff', w: 5 })] }), da = rund([el]).layers[0].items[0]; assert.deepEqual(da.fu.c.map((e) => [e.t, e.fu?.a]), [['s', undefined], ['p', 'lin']]); assert.deepEqual(da.fu.c[0].p, s.p);
+  const svg = toSVG(mit([el])); assert.match(svg, /<clipPath/); assert.ok(!/NaN|undefined|<image/.test(svg)); for (const c of [null, [], 'x', [{ t: 'a' }], [{ t: 'i', a: '__proto__' }]]) assert.equal(rund([p({ a: 'umgebung', c: Array.isArray(c) ? c : [] })]).layers[0].items[0].fu, undefined);
+  let tief = p({ a: 'umgebung', c: [s] }); for (let i = 0; i < 30; i++) tief = p({ a: 'umgebung', c: [tief] }); let e = rund([tief]).layers[0].items[0], n = 0; while (e?.fu?.a === 'umgebung') { n++; e = e.fu.c[0]; } assert.ok(n <= 2, `${n} Stufen`);
 });

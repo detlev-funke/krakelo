@@ -85,7 +85,7 @@ export class Tools {
       if (this.knopf) this.startErase(e, x, y); else if (this.tool === 'stift') this.startStroke(e, x, y); else if (this.tool === 'acryl') this.startAcryl(e, x, y); return;
     }
     if (m.t === 'pan') view.pan(x - ox, y - oy);
-    else if (m.t === 'fuell') { if (Math.hypot(x - m.x, y - m.y) >= RUHE) { this.mode = { t: 'pan', id: m.id }; view.pan(x - m.x, y - m.y); view.canvas.style.cursor = 'grabbing'; } } // Ziehen verschiebt das Blatt
+    else if (m.t === 'fuell') { if (Math.hypot(x - m.x, y - m.y) >= RUHE) { if (this.app.prefs.fuellen.inhalt === 'umgebung') { this.mode = { t: 'lasso', id: m.id, pts: [m.x, m.y, x, y], um: true }; return; } this.mode = { t: 'pan', id: m.id }; view.pan(x - m.x, y - m.y); view.canvas.style.cursor = 'grabbing'; } } // Ziehen verschiebt das Blatt, beim Fortsetzen der Umgebung umfährt es die Stelle
     else if (m.t === 'draw') this.extend(e); else if (m.t === 'acryl') this.zugAcryl(e);
     else if (m.t === 'erase') { this.erase(ox, oy, x, y); }
     else if (m.t === 'lasso') { m.pts.push(x, y); view.request(); }
@@ -116,6 +116,7 @@ export class Tools {
     if (m.t === 'pan') this.updateCursor();
     else if (m.t === 'draw') this.endStroke(m); else if (m.t === 'acryl') this.endAcryl(m);
     else if (m.t === 'erase') this.endErase(m);
+    else if (m.um) { this.fuellen.umfahre(m.pts); view.request(); }
     else if (m.t === 'lasso' || m.t === 'rect') this.endSelect(m, x, y, e);
     else if (m.t === 'xf') this.endTransform(m);
     else if (m.t === 'pick') { app.set('tool', this.prevTool || 'stift'); }
