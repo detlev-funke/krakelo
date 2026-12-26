@@ -55,9 +55,9 @@ function* farben(el, S) { const T = mul(S, el.m); if (el.n && rechenbar(el)) yie
 let maler = 0; // Vorschau und Druck laufen auch einmal gleichzeitig: Aufräumen darf erst der letzte
 /** Zeichnet Ebenen kachelweise. fort(0–1): Fortschritt */
 class Maler {
-  constructor(app, plan, layers, { bg = true, signal = null, fort = null } = {}) {
-    maler++; const { paper } = app.store.doc; Object.assign(this, { app, plan, paper, bg, fort, layers: layers.filter(visible), takt: takt(signal), pfuetzen: new Map(), zellen: 0, neben: null });
-    this.env = { dpr: plan.d, mass: plan.mass, assets: (id) => app.image(id), dark: bg && lum(paper.c) < 0.4, leer: !bg };
+  constructor(app, plan, layers, { bg = true, signal = null, fort = null, wieda = false } = {}) {
+    maler++; const { paper } = app.store.doc; Object.assign(this, { app, plan, paper, bg, fort, wieda, layers: layers.filter(visible), takt: takt(signal), pfuetzen: new Map(), zellen: 0, neben: null });
+    this.env = { dpr: plan.d, mass: plan.mass, assets: (id) => app.image(id), dark: bg && lum(paper.c) < 0.4, leer: !bg, ...(wieda && { spaet: true, probe: true }) }; // wieda: nimmt nasse Farbe und Güsse, wie die Ansicht sie schon hat, statt sie neu zu rechnen
     // Geschätzter Aufwand je Element und Bildpunkt gegen den von leerem Papier: nur für den Fortschritt
     const last = (e) => (e.t === 'a' ? 12 : e.t === 'g' && !e.n ? Math.max(1, ...e.c.map(last)) : e.n ? 2 : 0.3); this.alle = this.layers.flatMap((l) => l.items.map((e) => ({ e, b: boxOf(plan.S, worldBox(e)), last: last(e) }))); this.getan = 0;
     const F = (b) => Math.max(0, Math.min(b[2], plan.w) - Math.max(b[0], 0)) * Math.max(0, Math.min(b[3], plan.h) - Math.max(b[1], 0)); this.soll = plan.w * plan.h + this.alle.reduce((s, q) => s + F(q.b) * q.last, 0);
@@ -76,13 +76,13 @@ class Maler {
   /** Malt das Stück [x, y, Breite, Höhe] auf ctx */
   async male(ctx, stueck) {
     const { plan, env: E, takt: { pause, warte } } = this, [x, y, w, h] = stueck, r = [0, 0, w, h], S = [...plan.S.slice(0, 4), plan.S[4] - x, plan.S[5] - y], q = [x, y, x + w, y + h], k = plan.S[0];
-    await this.#voraus(q); ctx.setTransform(1, 0, 0, 1, 0, 0); if (this.bg) drawPaper(ctx, this.paper, { x: (plan.w / 2 - plan.S[4]) / k, y: (plan.h / 2 - plan.S[5]) / k, z: plan.z }, plan.w / plan.d, plan.h / plan.d, plan.d, stueck); else ctx.clearRect(0, 0, w, h); this.#schritt(w * h);
+    if (!this.wieda) await this.#voraus(q); ctx.setTransform(1, 0, 0, 1, 0, 0); if (this.bg) drawPaper(ctx, this.paper, { x: (plan.w / 2 - plan.S[4]) / k, y: (plan.h / 2 - plan.S[5]) / k, z: plan.z }, plan.w / plan.d, plan.h / plan.d, plan.d, stueck); else ctx.clearRect(0, 0, w, h); this.#schritt(w * h);
     const lasten = new Map(this.alle.map((a) => [a.e, a]));
     for (const l of this.layers) {
       const els = l.items.filter((e) => zuSehen(e, S, r) && hits(lasten.get(e).b, q)); if (!els.length) continue; const plain = isPlain(l), env = { ...E, w, h, leer: E.leer || !plain }; let c = ctx;
       if (!plain) { const t = (this.neben ||= flaeche(w, h)); if (t.width < w || t.height < h) { t.width = Math.max(t.width, w); t.height = Math.max(t.height, h); } c = t.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h); }
       for (const el of els) {
-        const vorrat = (env.vorrat = new Map()), guesse = []; for (const [art, e, T] of farben(el, S)) if (hits(boxOf(T, localBox(e)), r)) { const b = art === 'nass' ? await this.#pfuetze(e, lasten.get(el).b[3]) : await warte(acrylDruck(e, T, env)); if (b) { vorrat.set(e, b); if (art === 'acryl') guesse.push(b); } }
+        const vorrat = (env.vorrat = new Map()), guesse = []; if (!this.wieda) for (const [art, e, T] of farben(el, S)) if (hits(boxOf(T, localBox(e)), r)) { const b = art === 'nass' ? await this.#pfuetze(e, lasten.get(el).b[3]) : await warte(acrylDruck(e, T, env)); if (b) { vorrat.set(e, b); if (art === 'acryl') guesse.push(b); } }
         for (const _ of kornVor(el, S, env)) await pause();
         env.nachher = el.n ? [] : null; drawEl(c, el, S, env); for (const g of env.nachher || []) while (!g.next().done) await pause();
         for (const g of guesse) { g.cv.width = 0; if (g.rest) g.rest.width = 0; } const { b, last } = lasten.get(el); this.#schritt(Math.max(0, Math.min(b[2], q[2]) - Math.max(b[0], q[0])) * Math.max(0, Math.min(b[3], q[3]) - Math.max(b[1], q[1])) * last); await pause();

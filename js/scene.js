@@ -1,5 +1,5 @@
 // Geometrie-Zwischenspeicher, Zeichnen, Treffertest und Begrenzungen aller Elementtypen.
-import { mul, inv, apply, scaleOf, emptyBox, addPt, union, grow, hits, boxOf, isEmpty, clipPoly, inPoly, clamp } from './geom.js';
+import { mul, inv, apply, scaleOf, emptyBox, addPt, union, grow, hits, boxOf, isEmpty, clipPoly, inPoly, clamp, I } from './geom.js';
 import { vectorize, sample } from './vectorize.js';
 import { brushOf, strokePolys, washPolys, washBand, bandOf, stampStations, ribbon } from './brushes.js';
 import { generate } from './generators.js';
@@ -8,6 +8,7 @@ import { stufe, kornMaske, maskeVor } from './korn.js';
 import { grobBox } from './spur.js';
 import { acrylBox, acrylFarbe, zeichneAcryl } from './acryl.js';
 import { istNass, rechenbar, nassBox, zeichneNass } from './aquarell.js';
+import { fuelle } from './muster.js';
 
 const geoCache = new WeakMap(), pathCache = new WeakMap(), subCache = new WeakMap(), boxCache = new WeakMap();
 const keep = (map, obj, key, make, max = 5) => {
@@ -164,7 +165,7 @@ export function drawEl(ctx, el, S0, env, alpha = 1) {
   ctx.globalAlpha = a;
   const deep = Math.max(sb[2] - sb[0], sb[3] - sb[1]) > DEEP;
   if (el.t === 's') drawStroke(ctx, el, S, k, env, deep, sb, a);
-  else if (el.t === 'p' || el.t === 'f') drawPath(ctx, el, S, k, env, deep);
+  else if (el.t === 'p' || el.t === 'f') { if (a < 1 && el.f && el.fu?.h) drawGroup(ctx, { c: [deckend(el)] }, S, env, a, sb); else drawPath(ctx, el, S, k, env, deep); }
   else if (el.t === 'i') drawImg(ctx, el, S, env);
   else if (el.t === 'a') zeichneAcryl(ctx, el, S, env, a);
   else if (el.t === 't') {
@@ -174,6 +175,8 @@ export function drawEl(ctx, el, S0, env, alpha = 1) {
   }
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
 }
+/** Dieselbe Fläche ohne Deckkraft und Lage: Grund und Muster liegen übereinander und werden zusammen durchsichtig */
+const deckende = new WeakMap(), deckend = (el) => { let v = deckende.get(el); if (!v) { v = { ...el, m: I }; delete v.o; deckende.set(el, v); } return v; };
 const visLocal = (S, env, pad = 0) => grow(boxOf(inv(S), [-2, -2, env.w + 2, env.h + 2]), pad);
 /** Größte Streckung einer Matrix: maßgeblich für die Feinheit bei ungleich skalierten Elementen */
 const stretch = (m) => { const e = (m[0] + m[3]) / 2, f = (m[0] - m[3]) / 2, g = (m[1] + m[2]) / 2, h = (m[1] - m[2]) / 2; return Math.hypot(e, h) + Math.hypot(f, g); };
@@ -306,13 +309,13 @@ function drawPath(ctx, el, S, k, env, deep) {
   if (!deep) {
     const P = keep(pathCache, src, 'P', () => { const q = new Path2D(); for (const s of subs) subPath(s, q); return q; });
     ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
-    if (el.f) { ctx.fillStyle = el.f; ctx.fill(P, 'evenodd'); }
+    if (el.f) { if (el.fu) { fuelle(ctx, el, P, S, S, localBox(el), env, drawEl); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); } else { ctx.fillStyle = el.f; ctx.fill(P, 'evenodd'); } }
     if (el.k) { ctx.strokeStyle = el.k; ctx.lineWidth = Math.max(el.s, 0.35 / k); ctx.lineCap = ctx.lineJoin = 'round'; ctx.stroke(P); }
     return;
   }
   const view = SCREEN(env), rect = visLocal(S, env), tol = deepTol(stretch(S), localBox(el));
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (el.f) { ctx.fillStyle = el.f; ctx.fill(toPath(tf(subs.map((s) => flatFill(subGeo(s), tol, rect)), S, view)), 'evenodd'); }
+  if (el.f) { const P = toPath(tf(subs.map((s) => flatFill(subGeo(s), tol, rect)), S, view)); if (el.fu) { fuelle(ctx, el, P, S, I, localBox(el), env, drawEl); ctx.setTransform(1, 0, 0, 1, 0, 0); } else { ctx.fillStyle = el.f; ctx.fill(P, 'evenodd'); } }
   if (el.k) {
     const w = Math.max(el.s, 0.35 / k) / 2, h = () => w, band = () => [w, w, w, w], polys = [];
     for (const s of subs) for (const r of sample(subGeo(s), tol, rect, Infinity, band)) ribbon(r, h, h, tol, polys, rect);

@@ -20,6 +20,7 @@ import { mul, translate, scaling, grow, isEmpty, uid, apply } from './geom.js';
 import { rdp } from './vectorize.js';
 import { GENERATORS, defaults } from './generators.js';
 import { VERSION } from './version.js';
+import { faerbe } from './fuellen.js';
 
 // ---------- Meldungen ----------
 app.toast = (text, action) => {
@@ -167,7 +168,7 @@ app.pasteText = (t, at) => {
   const [d] = parse(t), names = {}; let els = d.layers.flatMap((l) => l.items).map(reId); if (!els.length) return;
   // Gleiche Bild-ID mit anderem Inhalt darf das vorhandene Bild nicht ersetzen
   for (const [k, a] of Object.entries(d.assets)) { const old = s.doc.assets[k], n = old && old.src !== a.src ? uid() : k; names[k] = n; s.doc.assets[n] = a; }
-  els = els.map((e) => mapLeaves(e, (x) => (x.t === 'i' && names[x.a] !== x.a ? { ...x, a: names[x.a] } : x)));
+  const bilder = (e) => mapLeaves(e, (x) => (x.t === 'i' && names[x.a] !== x.a ? { ...x, a: names[x.a] } : x.fu?.c ? { ...x, fu: { ...x.fu, c: x.fu.c.map(bilder) } } : x)); els = els.map(bilder);
   const b = boxOfAll(els), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, [sx, sy] = v.toScreen(cx, cy), size = Math.max(b[2] - b[0], b[3] - b[1]) * z;
   // Liegt das Original im Blick, leicht versetzt einfügen (mehrfach: als Treppe), sonst mittig
   times = pasted === t ? times + 1 : 1; pasted = t; const o = (22 * times) / z, o1 = o - 22 / z;
@@ -179,7 +180,7 @@ app.duplicate = (M) => {
   const S = app.store, o = 22 / app.view.cam.z; M ||= translate(o, o); const ids = [], src = new Set(S.sel);
   const layers = S.layers.map((l) => (l.lock || !l.v ? l : { ...l, items: l.items.concat(l.items.filter((e) => src.has(e.id)).map((e) => { const n = reId({ ...e, m: mul(M, e.m) }); ids.push(n.id); return n; })) })); S.commit('Duplizieren', { layers }); S.select(ids);
 };
-app.recolor = (c, key) => app.store.setProps('Farbe', (e) => (e.t === 's' ? { c, c2: undefined } : e.t === 't' ? { c } : e.t === 'p' || e.t === 'f' ? { ...(e.k ? { k: c } : {}), ...(e.f ? { f: c } : {}) } : {}), key);
+app.recolor = (c, key) => app.store.editSel('Farbe', (e) => faerbe(e, c), key);
 /** Neu laden erst, wenn alles gespeichert ist. Beim Scheitern bietet save() schon „Sichern“ an. */
 app.applyUpdate = async () => { try { await settled(); } catch { app.toast('Die neue Version wird erst geladen, wenn das Scribble gespeichert ist.'); return; } app.flush(); app.updater.apply(); };
 let neu = null;
@@ -196,11 +197,12 @@ const toStrokes = (e) => mapLeaves(e, (x) => {
 // ---------- Befehle ----------
 function commands() {
   const C = (app.cmd = new Commands(app)), S = app.store, v = app.view, has = { when: () => S.sel.size > 0 }, many = { when: () => S.sel.size > 1, need: 'Dafür mindestens zwei Elemente auswählen.' };
-  const tool = (t) => () => { if (app.preview) app.preview.cancel(); if (['ornament', 'teller'].includes(ui.open) && t !== 'stift') ui.close(); app.set('tool', t); };
+  const tool = (t) => () => { if (app.preview) app.preview.cancel(); if ((['ornament', 'teller'].includes(ui.open) && t !== 'stift') || (ui.open === 'fuellen' && t !== 'auswahl')) ui.close(); app.set('tool', t); };
   C.add('palette', 'Befehlspalette', 'Allgemein', ['Mod+K', 'Mod+Shift+P'], () => C.palette(), { hidden: true });
   C.add('undo', 'Rückgängig', 'Bearbeiten', 'Mod+Z', () => { if (app.preview) { app.preview.undo(); return; } const l = S.undo(); if (!l) app.toast('Nichts mehr rückgängig zu machen.'); }, { repeat: true });
   C.add('redo', 'Wiederholen', 'Bearbeiten', ['Mod+Shift+Z', 'Mod+Y'], () => { if (app.preview) app.preview.redo(); else S.redo(); }, { repeat: true });
   C.add('w-stift', 'Zeichnen', 'Werkzeug', ['P', 'B'], tool('stift'), { words: 'stift pinsel' }); C.add('w-radierer', 'Radieren', 'Werkzeug', 'E', tool('radierer'), { words: 'löschen' });
+  C.add('w-fuellen', 'Fläche füllen', 'Werkzeug', 'K', () => { if (app.prefs.tool === 'fuellen') { ui.toggle('fuellen'); return; } const auf = ui.open === 'fuellen'; tool('fuellen')(); if (auf) ui.panel('fuellen'); }, { words: 'farbe eimer kübel muster verlauf schraffur' }); C.add('fuelltafel', 'Inhalt und Grenze der Füllung', 'Ansicht', 'Shift+K', () => ui.toggle('fuellen'), { words: 'muster verlauf schwellwert lücken' }); C.add('fuellmotiv', 'Auswahl als Füllmotiv', 'Auswahl', null, () => app.tools.fuellen.motivAusAuswahl(), { ...has, words: 'kachel muster fläche' });
   C.add('w-auswahl', 'Auswählen', 'Werkzeug', 'V', tool('auswahl'), { words: 'lasso markieren selektieren' }); C.add('w-hand', 'Blatt verschieben', 'Werkzeug', 'H', tool('hand'));
   C.add('w-text', 'Text setzen', 'Werkzeug', 'T', tool('text')); C.add('pipette', 'Farbe aufnehmen', 'Werkzeug', 'I', () => { app.tools.prevTool = app.prefs.tool === 'pipette' ? 'stift' : app.prefs.tool; app.set('tool', 'pipette'); }, { words: 'pipette' });
   C.add('w-bild', 'Bild einfügen', 'Einfügen', 'Mod+Shift+I', async () => { const f = await pickFile('image/*', true); if (f.length) await app.openFiles(f); }, { words: 'foto' });

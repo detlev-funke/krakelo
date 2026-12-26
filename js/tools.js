@@ -8,6 +8,7 @@ import { symmetry, achse, mitAchse } from './generators.js';
 import { mixPigments, rgbToHex } from './color.js';
 import { Handgriff, HOECHSTENS } from './acryl.js';
 import { verbindeWerk } from './werk.js';
+import { Fuellen } from './fuellen.js';
 import { Pinselzug, pfuetze, verbinde } from './aquarell.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
@@ -15,7 +16,7 @@ const RUHE = 8; // so weit (px) darf ein ruhender Finger zittern
 
 export class Tools {
   constructor(app) {
-    this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9; this.penDown = null;
+    this.app = app; this.view = app.view; this.ptr = new Map(); this.mode = null; this.cursor = null; this.space = false; this.lastPen = -1e9; this.penDown = null; this.fuellen = new Fuellen();
     verbinde(this.view, () => !!this.mode?.zug); // während eines Strichs steht die Uhr der nassen Farbe
     verbindeWerk(this.view); const c = this.view.canvas, on = (t, f, o) => c.addEventListener(t, f, o);
     on('pointerdown', (e) => this.down(e)); on('pointermove', (e) => this.move(e));
@@ -47,7 +48,7 @@ export class Tools {
       this.mode = { t: 'pinch', t0: was?.t0 ?? e.timeStamp, n: Math.max(touches, was?.n || 0), moved: was?.moved || false }; this.pinchBase(); return;
     }
     if (this.mode) return;
-    const pan = this.space || e.button === 1 || this.tool === 'hand' || (e.pointerType === 'touch' && !this.fingerDraws() && !['auswahl', 'text', 'pipette'].includes(this.tool) && !this.app.preview);
+    const pan = this.space || e.button === 1 || this.tool === 'hand' || (e.pointerType === 'touch' && !this.fingerDraws() && !['auswahl', 'text', 'pipette', 'fuellen'].includes(this.tool) && !this.app.preview);
     if (pan) { this.mode = { t: 'pan', id: e.pointerId }; view.canvas.style.cursor = 'grabbing'; return; }
     if (e.button === 2 && e.pointerType !== 'pen') { app.dispatchEvent(new CustomEvent('menu', { detail: { x: e.clientX, y: e.clientY, world: view.toWorld(x, y) } })); return; }
     const tool = e.buttons & 32 || e.button === 5 ? 'radierer' : this.tool;
@@ -57,6 +58,7 @@ export class Tools {
     else if (tool === 'radierer') { this.mode = { t: 'erase', id: e.pointerId, key: 'e' + uid(), at: e.timeStamp }; this.erase(x, y, x, y); }
     else if (tool === 'auswahl') { this.startSelect(e, x, y); if (e.pointerType === 'touch') this.startPress(e, x, y); }
     else if (tool === 'pipette') { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); }
+    else if (tool === 'fuellen') { this.mode = { t: 'fuell', id: e.pointerId, x, y }; }
     else if (tool === 'symmetrie') { this.mode = { t: 'symc', id: e.pointerId, x, y, alt: { ...app.prefs.sym } }; this.zugSym(x, y); }
     else if (tool === 'text') { this.mode = { t: 'text', id: e.pointerId, x, y }; }
   }
@@ -71,6 +73,7 @@ export class Tools {
     if (m.t === 'pinch') { this.pinch(); return; }
     if (m.id !== e.pointerId) return;
     if (m.t === 'pan') view.pan(x - ox, y - oy);
+    else if (m.t === 'fuell') { if (Math.hypot(x - m.x, y - m.y) >= RUHE) { this.mode = { t: 'pan', id: m.id }; view.pan(x - m.x, y - m.y); view.canvas.style.cursor = 'grabbing'; } } // Ziehen verschiebt das Blatt
     else if (m.t === 'draw') this.extend(e); else if (m.t === 'acryl') this.zugAcryl(e);
     else if (m.t === 'erase') { this.erase(ox, oy, x, y); }
     else if (m.t === 'lasso') { m.pts.push(x, y); view.request(); }
@@ -104,6 +107,7 @@ export class Tools {
     else if (m.t === 'lasso' || m.t === 'rect') this.endSelect(m, x, y, e);
     else if (m.t === 'xf') this.endTransform(m);
     else if (m.t === 'pick') { app.set('tool', this.prevTool || 'stift'); }
+    else if (m.t === 'fuell') this.fuellen.tippe(m.x, m.y);
     else if (m.t === 'symc') { app.symSchritt(null, m.alt); app.set('sym', app.prefs.sym); app.set('tool', 'stift'); }
     else if (m.t === 'text') app.dispatchEvent(new CustomEvent('text', { detail: { world: view.toWorld(x, y) } }));
     view.request();
