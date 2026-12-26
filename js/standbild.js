@@ -5,7 +5,7 @@ import { offen } from './werk.js';
 import { laeuft } from './aquarell.js';
 const ORT = 'standbild', WO = './standbild';
 const marke = (doc, view, cam = view.cam) => JSON.stringify([VERSION, doc.id, doc.modified, cam.x, cam.y, cam.z, view.canvas.width, view.canvas.height]);
-const farbig = (doc) => doc.layers.some((l) => l.items.some((e) => e.t === 'a' || e.t === 'g' || e.b === 'aqua'));
+const farbig = (doc) => doc.layers.some((l) => l.items.some((e) => e.t === 'a' || e.t === 'g' || e.b === 'aqua' || e.fu?.a === 'aqua'));
 export const rechnet = () => offen('acryl') + laeuft() > 0;
 let uhr = 0;
 export const vergiss = () => { clearTimeout(uhr); return globalThis.caches?.delete(ORT).catch(() => {}); };

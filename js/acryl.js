@@ -13,6 +13,7 @@ import { mul, inv, boxOf, emptyBox, addPt, grow, clamp, rng, scaleOf, wegPfad } 
 import { acrylstoff, schicht, kodiert } from './color.js';
 import { baue, sieb, alle, wirkung, Sieb, aufwand, JE, imFaden, amFaden } from './spur.js';
 import { flach, loese } from './radwerk.js';
+import { ringe } from './flaeche.js';
 import { bestelle, streicheAb, offen, jetzt, kannThreads, viele, rechneAus } from './werk.js';
 import { raster, vieleProben, weichKern, kannKern } from './kern.js';
 import { rundet, rundRoh, reichweite, rundZellen } from './rund.js';
@@ -137,6 +138,8 @@ const rahmen = (p) => { const b = emptyBox(); for (let i = 0; i < p.length; i +=
 export function acrylBox(el) {
   let b = boxen.get(el.ops); if (!b) boxen.set(el.ops, (b = rahmen(umriss(el.ops)))); return b;
 }
+/** Rahmen des Sichtbaren: el.form schneidet den Guss an einem Umriss ab */
+export const gussBox = (el) => (el.form ? schnitt(acrylBox(el), ringe(el.form).b) : acrylBox(el));
 /** Farbe an einem Punkt (lokal) oder null */
 export function acrylFarbe(el, x, y) { const c = baue(el.ops), i = zurueck(c.z, c.n, x, y); return i < 0 ? null : c.farben[i]; }
 
@@ -353,7 +356,7 @@ function vorerst(el, da, k, env = null) {
  * dort liegt das Ergebnis dann als env.vorrat bereit. null: nichts zu sehen
  */
 export async function acrylDruck(el, S, env) {
-  const gerade = !S[1] && !S[2] && S[0] > 0 && Math.abs(S[0] / S[3] - 1) < 1e-9, k = gerade ? S[0] : 1.5 * Math.max(Math.hypot(S[0], S[1]), Math.hypot(S[2], S[3])), v = grow(sicht(S, env), 3 / k), b = raste(schnitt(acrylBox(el), v), k); // Gedrehtes wird feiner gerechnet, damit es beim Drehen nicht weich wird
+  const gerade = !S[1] && !S[2] && S[0] > 0 && Math.abs(S[0] / S[3] - 1) < 1e-9, k = gerade ? S[0] : 1.5 * Math.max(Math.hypot(S[0], S[1]), Math.hypot(S[2], S[3])), v = grow(sicht(S, env), 3 / k), b = raste(schnitt(gussBox(el), v), k); // Gedrehtes wird feiner gerechnet, damit es beim Drehen nicht weich wird
   if (!(b[2] > b[0] && b[3] > b[1])) return null; const w = Math.max(1, Math.round((b[2] - b[0]) * k)), h = Math.max(1, Math.round((b[3] - b[1]) * k)), cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = cv.getContext('2d');
   await Promise.all(zerlege(el, b, k, w, h).map((t) => rechneAus({ art: 'acryl', el: t.el, b: t.b, k, rand: t.rand }, () => acrylRoh(t.el, t.b, k, t.rand), t.last).then((r) => x.putImageData(new ImageData(r.o, r.w, r.h), t.X, t.Y))));
   return { cv, x: b[0], y: b[1], k, b };
@@ -375,7 +378,7 @@ function einstweilen(ctx, { alt, op }, S, env, a) {
 }
 /** Zeichnet den Guss. S: lokal -> Gerätepixel */
 export function zeichneAcryl(ctx, el, S, env, a) {
-  const K = scaleOf(S), voll = acrylBox(el), m = stufen(el.ops), v = sicht(S, env), da = schnitt(voll, v); if (da[2] <= da[0] || da[3] <= da[1]) return; let bilder, bau = null, solange = null;
+  const K = scaleOf(S), voll = gussBox(el), m = stufen(el.ops), v = sicht(S, env), da = schnitt(voll, v); if (da[2] <= da[0] || da[3] <= da[1]) return; let bilder, bau = null, solange = null;
   if (env.vorrat?.has(el)) bilder = [env.vorrat.get(el)];
   else if (el.live) bilder = vorerst(el, da, K);
   else {
@@ -414,7 +417,7 @@ function ohne(e, weg) {
 }
 /** Bild für den SVG-Export */
 export function acrylBild(el, K = 1) {
-  const b = acrylBox(el), k = Math.min(2 * K, Math.sqrt((3 * FLAECHE) / ((b[2] - b[0]) * (b[3] - b[1])))), e = durch(rechne(el, b, k)), c = el.weg ? ohne(e, el.weg) : e.cv; return { href: c.toDataURL('image/png'), x: e.x, y: e.y, w: c.width / k, h: c.height / k };
+  const b = gussBox(el), k = Math.min(2 * K, Math.sqrt((3 * FLAECHE) / ((b[2] - b[0]) * (b[3] - b[1])))), e = durch(rechne(el, b, k)), c = el.weg ? ohne(e, el.weg) : e.cv; return { href: c.toDataURL('image/png'), x: e.x, y: e.y, w: c.width / k, h: c.height / k };
 }
 
 // ---------- Eingabe ----------
@@ -455,7 +458,7 @@ export class Handgriff {
   }
   /** Zellen: Leichtere Farbe steigt in vielen kleinen Blasen auf und schiebt die obere zu Netzen zusammen. Rückgabe: Anzahl */
   zellen(n, saat) {
-    const z = rng(saat), b = acrylBox(this.alt), f = baue(this.alt.ops).farben; if (f.length < 2) return 0; let k = 0;
+    const z = rng(saat), b = gussBox(this.alt), f = baue(this.alt.ops).farben; if (f.length < 2) return 0; let k = 0;
     for (let v = 0; v < n * 12 && k < n && !this.voll; v++) { const x = b[0] + z() * (b[2] - b[0]), y = b[1] + z() * (b[3] - b[1]), hier = acrylFarbe({ ops: this.ops.slice() }, x, y); if (!hier) continue; const andere = f.filter((c) => c !== hier); this.ops.push([0, x, y, this.P.breite * this.k * (0.2 + 0.8 * z() ** 2), andere[(z() * andere.length) | 0]]); k++; } return k;
   }
   #element(id, ops) { const { weg, ...e } = this.alt || { mi: this.P.mi, id, t: 'a', m: this.m }; return { ...e, kr: this.kr, ops }; }

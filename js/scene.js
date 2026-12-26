@@ -6,7 +6,8 @@ import { generate } from './generators.js';
 import { hexToRgb, rgba } from './color.js';
 import { stufe, kornMaske, maskeVor } from './korn.js';
 import { grobBox } from './spur.js';
-import { acrylBox, acrylFarbe, zeichneAcryl } from './acryl.js';
+import { gussBox, acrylFarbe, zeichneAcryl } from './acryl.js';
+import { ringe, drin } from './flaeche.js';
 import { istNass, rechenbar, nassBox, zeichneNass } from './aquarell.js';
 import { fuelle } from './muster.js';
 
@@ -33,6 +34,9 @@ export function subsOf(el) {
     return { curves: o, closed: !!s.z, cum: null, press: null };
   }), 1);
 }
+/** Umrisse einer Fläche als {c, z}, auch eines Ornaments. Dieselbe Liste, solange sich nichts ändert */
+const formen = new WeakMap();
+export function formVon(el) { if (el.t !== 'f') return el.subs; let o = formen.get(el.gen); if (!o) formen.set(el.gen, (o = subsOf(el).map(({ pts: p }) => { const c = [p[0], p[1]]; for (let i = 2; i < p.length; i += 2) c.push(p[i - 2], p[i - 1], p[i], p[i + 1], p[i], p[i + 1]); return { c, z: true }; }))); return o; }
 const polySub = (pts, z) => ({ pts, closed: z });
 const HALF = new Float32Array(128).fill(0.5);
 function subGeo(s) {
@@ -71,7 +75,7 @@ export function localBox(el) {
     if (el.k) b = grow(b, el.s / 2);
   } else if (el.t === 'i') b = [0, 0, el.w, el.h];
   else if (el.t === 't') { const m = textLayout(el); b = [0, 0, m.w, m.h]; }
-  else if (el.t === 'a') b = acrylBox(el);
+  else if (el.t === 'a') b = gussBox(el);
   else if (el.t === 'g') for (const c of el.c) b = union(b, boxOf(c.m, localBox(c)));
   boxCache.set(el, b); return b;
 }
@@ -82,7 +86,7 @@ const grobe = new WeakMap();
 export function sichtBox(el) {
   if (el.t !== 's' && el.t !== 'a' && el.t !== 'g') return localBox(el);
   let b = boxCache.get(el) || grobe.get(el); if (b) return b;
-  if (el.t === 'a') b = grobBox(el.ops);
+  if (el.t === 'a') { b = grobBox(el.ops); if (el.form) { const f = ringe(el.form).b; b = [Math.max(b[0], f[0]), Math.max(b[1], f[1]), Math.min(b[2], f[2]), Math.min(b[3], f[3])]; } }
   else if (el.t === 'g') { b = emptyBox(); for (const c of el.c) b = union(b, boxOf(c.m, sichtBox(c))); }
   else { b = emptyBox(); for (let i = 0; i < el.p.length; i += 3) addPt(b, el.p[i], el.p[i + 1]); b = grow(b, el.s * Math.max(1.6, brushOf(el.b).max * 0.7) + 4 + Math.max(b[2] - b[0], b[3] - b[1]) * 0.1); if (el.nei) b[3] += el.s * 1.2 * el.nei; }
   grobe.set(el, b); return b;
@@ -163,7 +167,7 @@ const nackte = new WeakMap();
 /** Dasselbe Element ohne Radierspuren */
 export const nackt = (el) => { if (!el.rad) return el; let n = nackte.get(el); if (!n) { n = { ...el }; delete n.rad; nackte.set(el, n); } return n; };
 function drawRadiert(ctx, el, S0, env, alpha, sb) {
-  fuerSich(ctx, S0, env, sb, el.t === 's' && brushOf(el.b).comp && !env.dark ? 'multiply' : 'source-over', 1, (c, T, e) => {
+  fuerSich(ctx, S0, env, sb, ((el.t === 's' && brushOf(el.b).comp) || el.fu?.a === 'aqua') && !env.dark ? 'multiply' : 'source-over', 1, (c, T, e) => {
     drawEl(c, nackt(el), T, e, alpha); c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; c.strokeStyle = c.fillStyle = '#000'; c.lineCap = c.lineJoin = 'round';
     for (const { r, p, m } of el.rad) {
       const G = mul(T, m ? mul(el.m, m) : el.m), k = m ? 1 : scaleOf(G), at = (i) => (m ? [p[i], p[i + 1]] : apply(G, p[i], p[i + 1])); if (m) c.setTransform(...G); else c.setTransform(1, 0, 0, 1, 0, 0);
@@ -209,7 +213,7 @@ export function drawEl(ctx, el, S0, env, alpha = 1) {
   if (el.t === 's') drawStroke(ctx, el, S, k, env, deep, sb, a);
   else if (el.t === 'p' || el.t === 'f') { if (a < 1 && el.f && el.fu?.h) drawGroup(ctx, { c: [deckend(el)] }, S, env, a, sb); else drawPath(ctx, el, S, k, env, deep); }
   else if (el.t === 'i') drawImg(ctx, el, S, env);
-  else if (el.t === 'a') zeichneAcryl(ctx, el, S, env, a);
+  else if (el.t === 'a') { if (el.form) { ctx.save(); formClip(ctx, el, S, env, deep); } zeichneAcryl(ctx, el, S, env, a); if (el.form) ctx.restore(); }
   else if (el.t === 't') {
     const m = textLayout(el); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]);
     ctx.font = fontOf(el); ctx.fillStyle = el.c; ctx.textBaseline = 'middle';
@@ -348,6 +352,11 @@ function subPath(s, P) {
   else { const c = s.curves; if (!c.length) return; P.moveTo(c[0], c[1]); for (let i = 0; i < c.length; i += 8) P.bezierCurveTo(c[i + 2], c[i + 3], c[i + 4], c[i + 5], c[i + 6], c[i + 7]); }
   if (s.closed) P.closePath();
 }
+/** Beschneidet alles Folgende auf el.form */
+function formClip(ctx, el, S, env, deep) {
+  const subs = subsOf({ t: 'p', subs: el.form }); let P; if (deep) { const lb = ringe(el.form).b, rect = visLocal(S, env), tol = deepTol(stretch(S), lb); P = toPath(tf(subs.map((s) => flatFill(subGeo(s), tol, rect)), S, SCREEN(env))); ctx.setTransform(1, 0, 0, 1, 0, 0); }
+  else { P = keep(pathCache, el.form, 'P', () => { const q = new Path2D(); for (const s of subs) subPath(s, q); return q; }); ctx.setTransform(S[0], S[1], S[2], S[3], S[4], S[5]); } ctx.clip(P, 'evenodd');
+}
 function drawPath(ctx, el, S, k, env, deep) {
   const subs = subsOf(el), src = el.t === 'f' ? el.gen : el.subs;
   if (!deep) {
@@ -393,7 +402,7 @@ export function probe(el, m, n = 40) {
   else if (el.t === 'p' || el.t === 'f') {
     const subs = subsOf(el), per = Math.max(2, Math.ceil(n / subs.length));
     for (const s of subs) { const c = s.pts || s.curves, st = Math.max(1, Math.floor(c.length / 2 / per)); for (let i = 0; i < c.length; i += 2 * st) add(c[i], c[i + 1]); if (o.length > 400) break; }
-  } else if (el.t === 'a') { const b = localBox(el); for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) { const x = b[0] + ((b[2] - b[0]) * i) / 8, y = b[1] + ((b[3] - b[1]) * j) / 8; if (!wegRadiert(el, x, y) && acrylFarbe(el, x, y)) add(x, y); }
+  } else if (el.t === 'a') { const b = localBox(el); for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) { const x = b[0] + ((b[2] - b[0]) * i) / 8, y = b[1] + ((b[3] - b[1]) * j) / 8; if (!wegRadiert(el, x, y) && inForm(el, x, y) && acrylFarbe(el, x, y)) add(x, y); }
   } else { const b = localBox(el); for (let i = 0; i <= 3; i++) for (let j = 0; j <= 3; j++) add(b[0] + ((b[2] - b[0]) * i) / 3, b[1] + ((b[3] - b[1]) * j) / 3); }
   return o;
 }
@@ -403,6 +412,7 @@ function gap(M, x, y, ax, ay, bx, by, h) {
   const t = l ? clamp(((x - X) * dx + (y - Y) * dy) / l, 0, 1) : 0, ex = x - X - t * dx, ey = y - Y - t * dy, d = Math.hypot(ex, ey);
   return d ? d - (h * Math.hypot(M[0] * ex + M[1] * ey, M[2] * ex + M[3] * ey)) / d : 0;
 }
+const inForm = (el, x, y) => !el.form || drin(el.form, x, y);
 /** Trifft Punkt (Welt) mit Radius r das Element? */
 export function hitEl(el, x, y, r, m, wide = 0.7) {
   const M = m ? mul(m, el.m) : el.m;
@@ -413,7 +423,7 @@ export function hitEl(el, x, y, r, m, wide = 0.7) {
   if (el.t === 'g') return el.c.some((q) => hitEl(q, x, y, r, M));
   const [lx, ly] = apply(inv(M), x, y);
   if (el.t === 'i' || el.t === 't') return true;
-  if (el.t === 'a') { for (let i = 0; i < 9; i++) { const q = i ? r * 0.8 : 0, p = apply(inv(M), x + q * Math.cos(i * 0.785), y + q * Math.sin(i * 0.785)); if (!wegRadiert(el, ...p) && acrylFarbe(el, ...p)) return true; } return false; }
+  if (el.t === 'a') { for (let i = 0; i < 9; i++) { const q = i ? r * 0.8 : 0, p = apply(inv(M), x + q * Math.cos(i * 0.785), y + q * Math.sin(i * 0.785)); if (!wegRadiert(el, ...p) && inForm(el, ...p) && acrylFarbe(el, ...p)) return true; } return false; }
   if (el.t === 's') {
     const hw = (el.s / 2) * brushOf(el.b).max * wide;
     for (const run of sample(strokeGeo(el), Math.max((c[2] - c[0]) * 0.05, hw * 0.05), grow(c, hw))) for (let i = 3; i < run.length; i += 3) if (gap(M, x, y, run[i - 3], run[i - 2], run[i], run[i + 1], hw) < r) return true;

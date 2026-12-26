@@ -7,6 +7,7 @@
 //   q.b      Breite des Stäbchens, q.kraft wie stark es mitnimmt    q.r2, q.d2  Rad und Loch des Stäbchens bei 'beides'
 import { rad, umlaeufe, genOf, cleanGen } from './generators.js';
 import { scaleOf } from './geom.js';
+import { loeseGuss } from './gussfuell.js';
 
 /** Höchstens so viele einfache Handgriffe entstehen je Spirograph: Fäden und Züge */
 export const FAEDEN = 1600, ZUEGE = 1500;
@@ -72,9 +73,9 @@ function ziehe(q, gen, t, aus) {
 /** Zahnräder, mit denen gerade gearbeitet wird, samt ihrem Fortschritt: Bei 'beides' wird erst gegossen, dann gezogen */
 export const stufe = (op) => { const q = op[1], z = q.art === 'ziehen' || (q.art === 'beides' && q.gen.t > 0.5), g = q.art !== 'beides' ? { ...q.gen } : z ? { ...stab(q), t: q.gen.t * 2 - 1 } : { ...q.gen, t: q.gen.t * 2 }, f = loese(op), u = z ? f.umlaeufe : f.gegossen; if (u) g.t *= u[0] / u[1]; return g; };
 const stab = (q) => (q.art === 'beides' ? { ...q.gen, r: q.r2, d: q.d2, lagen: 1 } : q.gen), fertige = new WeakMap();
-/** Einfache Handgriffe eines Spirographen. Dreht man weiter, kommen nur hinten welche dazu */
+/** Einfache Handgriffe eines Spirographen oder einer Füllung (siehe gussfuell.js). Dreht man weiter, kommen nur hinten welche dazu */
 export function loese(op) {
-  let o = fertige.get(op); if (o) return o; const q = op[1], t = q.gen.t, zwei = q.art === 'beides'; o = [];
+  let o = fertige.get(op); if (o) return o; if (op[0] === 7) { fertige.set(op, (o = loeseGuss(op[1]))); return o; } const q = op[1], t = q.gen.t, zwei = q.art === 'beides'; o = [];
   if (q.art !== 'ziehen') o.gegossen = giesse(q, zwei ? Math.min(1, t * 2) : t, o);
   if (q.art !== 'giessen' && (!zwei || t > 0.5)) o.umlaeufe = ziehe(q, stab(q), zwei ? t * 2 - 1 : t, o);
   fertige.set(op, o); return o;
@@ -83,10 +84,10 @@ export function loese(op) {
 export function radKreis(op) {
   const { m, gen } = op[1]; let r = 0; for (const o of loese(op)) r = Math.max(r, o[0] === 5 ? Math.max(Math.hypot(o[1] - m[4], o[2] - m[5]), Math.hypot(o[3] - m[4], o[4] - m[5])) + Math.abs(o[7]) + 1.7 * Math.max(o[5], o[6]) : Math.hypot(o[1] - m[4], o[2] - m[5]) + 3 * o[5]); return [m[4], m[5], r];
 }
-const flache = new WeakMap(), hatRad = (ops) => ops.some((o) => o[0] === 6);
-/** Handgriffe ohne Spirographen: jeder in seine einfachen aufgelöst. Ohne einen ist es dieselbe Liste */
+const flache = new WeakMap(), hatRad = (ops) => ops.some((o) => o[0] >= 6);
+/** Handgriffe ohne Spirographen und Füllungen: jeder in seine einfachen aufgelöst. Ohne einen ist es dieselbe Liste */
 export function flach(ops) {
-  let f = flache.get(ops); if (f) return f; if (hatRad(ops)) { f = []; for (const o of ops) if (o[0] === 6) for (const e of loese(o)) f.push(e); else f.push(o); flache.set(f, f); } else f = ops; flache.set(ops, f); return f;
+  let f = flache.get(ops); if (f) return f; if (hatRad(ops)) { f = []; for (const o of ops) if (o[0] >= 6) for (const e of loese(o)) f.push(e); else f.push(o); flache.set(f, f); } else f = ops; flache.set(ops, f); return f;
 }
 /** Prüft gespeicherte Einstellungen. null: unbrauchbar */
 export function reinRad(q, isHex) {

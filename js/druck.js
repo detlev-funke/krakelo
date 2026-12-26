@@ -1,10 +1,10 @@
 // Ausgabe als Bild in jeder Größe: Das Blatt entsteht in Kacheln, jede davon gleich in der vollen Auflösung. Alles hängt an der
 // Zeichnung und nicht an der Kachel, und Kacheln beginnen auf ganzen Bildpunkten. Deshalb sieht man ihnen nicht an, wo sie aneinanderstoßen.
 import { mul, isEmpty, grow, clamp, boxOf, hits } from './geom.js';
-import { drawEl, kornVor, localBox, worldBox, zuSehen } from './scene.js';
+import { drawEl, kornVor, localBox, worldBox, zuSehen, formVon } from './scene.js';
 import { drawPaper, docBox, blendOf, isPlain, visible } from './view.js';
 import { lum } from './color.js';
-import { rechenbar, nassDruck } from './aquarell.js';
+import { rechenbar, nassDruck, beckenVon } from './aquarell.js';
 import { acrylDruck } from './acryl.js';
 import { streiche, kannThreads } from './werk.js';
 import { vergissKorn } from './korn.js';
@@ -50,7 +50,7 @@ function takt(signal) {
   return { pause, warte: (p) => Promise.race([p, nein]), ende: () => port1.close() };
 }
 /** Nasse Farbe und Güsse in einem Element, auch in Gruppen. T: Lage samt Element */
-function* farben(el, S) { const T = mul(S, el.m); if (el.n && rechenbar(el)) yield ['nass', el, T]; else if (el.t === 'g') for (const c of el.c) yield* farben(c, T); else if (el.t === 'a') yield ['acryl', el, T]; }
+function* farben(el, S) { const T = mul(S, el.m); if (el.f && el.fu?.a === 'aqua') yield ['nass', beckenVon(el, formVon(el)), T]; else if (el.n && rechenbar(el)) yield ['nass', el, T]; else if (el.t === 'g') for (const c of el.c) yield* farben(c, T); else if (el.t === 'a') yield ['acryl', el, T]; }
 
 let maler = 0; // Vorschau und Druck laufen auch einmal gleichzeitig: Aufräumen darf erst der letzte
 /** Zeichnet Ebenen kachelweise. fort(0–1): Fortschritt */
@@ -59,7 +59,7 @@ class Maler {
     maler++; const { paper } = app.store.doc; Object.assign(this, { app, plan, paper, bg, fort, wieda, layers: layers.filter(visible), takt: takt(signal), pfuetzen: new Map(), zellen: 0, neben: null });
     this.env = { dpr: plan.d, mass: plan.mass, assets: (id) => app.image(id), dark: bg && lum(paper.c) < 0.4, leer: !bg, ...(wieda && { spaet: true, probe: true }) }; // wieda: nimmt nasse Farbe und Güsse, wie die Ansicht sie schon hat, statt sie neu zu rechnen
     // Geschätzter Aufwand je Element und Bildpunkt gegen den von leerem Papier: nur für den Fortschritt
-    const last = (e) => (e.t === 'a' ? 12 : e.t === 'g' && !e.n ? Math.max(1, ...e.c.map(last)) : e.n ? 2 : 0.3); this.alle = this.layers.flatMap((l) => l.items.map((e) => ({ e, b: boxOf(plan.S, worldBox(e)), last: last(e) }))); this.getan = 0;
+    const last = (e) => (e.t === 'a' ? 12 : e.fu?.a === 'aqua' ? 2 : e.t === 'g' && !e.n ? Math.max(1, ...e.c.map(last)) : e.n ? 2 : 0.3); this.alle = this.layers.flatMap((l) => l.items.map((e) => ({ e, b: boxOf(plan.S, worldBox(e)), last: last(e) }))); this.getan = 0;
     const F = (b) => Math.max(0, Math.min(b[2], plan.w) - Math.max(b[0], 0)) * Math.max(0, Math.min(b[3], plan.h) - Math.max(b[1], 0)); this.soll = plan.w * plan.h + this.alle.reduce((s, q) => s + F(q.b) * q.last, 0);
   }
   #schritt(n) { this.getan += n; this.fort?.(Math.min(0.995, this.getan / this.soll)); }

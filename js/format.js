@@ -5,6 +5,7 @@ import { cleanGen } from './generators.js';
 import { brushOf } from './brushes.js';
 import { HOECHSTENS, KR } from './acryl.js';
 import { reinRad, loese, RADGRENZE } from './radwerk.js';
+import { reinGuss } from './gussfuell.js';
 import { istMuster, INHALTE, MOTIVTIEFE } from './muster.js';
 
 export const FORMAT = 1;
@@ -16,7 +17,7 @@ export const MOTIVTEILE = 2000;
 export function pack(doc) {
   const geo = [], idx = new Map(), ref = (a) => { let i = idx.get(a); if (i == null) { i = geo.length; idx.set(a, i); geo.push(a); } return i; }, used = new Set();
   const el = (e) => {
-    const { id, ...o } = e; if (e.fu?.c) o.fu = { ...e.fu, c: e.fu.c.map(el) }; if (e.t === 's') o.p = ref(e.p); else if (e.t === 'p') o.subs = ref(e.subs); else if (e.t === 'g') o.c = e.c.map(el); else if (e.t === 'i') used.add(e.a);
+    const { id, ...o } = e; if (e.fu?.c) o.fu = { ...e.fu, c: e.fu.c.map(el) }; if (e.t === 's') o.p = ref(e.p); else if (e.t === 'p') o.subs = ref(e.subs); else if (e.t === 'a' && (e.form || e.um)) o[e.form ? 'form' : 'um'] = ref(e.form || e.um); else if (e.t === 'g') o.c = e.c.map(el); else if (e.t === 'i') used.add(e.a);
     return o;
   };
   const layers = doc.layers.map((l) => ({ ...l, items: l.items.map(el) }));
@@ -54,7 +55,7 @@ export function unpack(d) {
   /** Inhalt einer Fläche (siehe muster.js). Unbekanntes und Kaputtes: einfarbig */
   const inhalt = (o, e, depth, tief) => {
     const u = e.fu, a = u?.a; if (!o.f || !u || typeof u !== 'object' || typeof a !== 'string' || !Object.hasOwn(INHALTE, a)) return o; const w = num(u.w, 0, -360, 360);
-    if (a === 'voll') o.fu = { a }; else if (a === 'lin' || a === 'rad') o.fu = { a, c2: col(u.c2, '#ffffff'), w }; else if (istMuster(a)) o.fu = { a, h: col(u.h, null), g: num(u.g, 16, 1e-3, 1e6), w, d: num(u.d, INHALTE[a].d, 0.01, 1) };
+    if (a === 'acryl') return o; if (a === 'aqua') { if (tief) return o; o.fu = { a, w: num(u.w, 0.6, 0, 1), o: num(u.o, 1, 0.05, 2), u: num(u.u, 0.5, 0, 1), c2: col(u.c2, null), wi: num(u.wi, 0, -360, 360), nr: Math.round(num(u.nr, 1, 0, 1e6)) }; } else if (a === 'voll') o.fu = { a }; else if (a === 'lin' || a === 'rad') o.fu = { a, c2: col(u.c2, '#ffffff'), w }; else if (istMuster(a)) o.fu = { a, h: col(u.h, null), g: num(u.g, 16, 1e-3, 1e6), w, d: num(u.d, INHALTE[a].d, 0.01, 1) };
     else { // Eigenes Motiv: Elemente wie überall, aber ohne das, was erst gerechnet werden müsste
       const c = tief < MOTIVTIEFE && Array.isArray(u.b) && u.b.length === 2 && u.b.every((v) => v >= 1e-3 && v <= 1e7) ? (Array.isArray(u.c) ? u.c.slice(0, MOTIVTEILE) : []).map((x) => el(x, depth + 1, tief + 1)).filter(Boolean) : []; if (c.length) o.fu = { a, h: col(u.h, null), c, b: u.b.slice(), g: num(u.g, u.b[0], 1e-3, 1e7), w, ab: num(u.ab, 0, 0, 4), p: ['kachel', 'versetzt', 'passt'].includes(u.p) ? u.p : 'kachel' };
     } return o;
@@ -70,8 +71,8 @@ export function unpack(d) {
       case 'a': {
         if (tief) return null;
         // Handgriffe eines Acrylgusses: [Art, Zahlen …], Maße müssen positiv sein
-        let viele = 0; const ops = (Array.isArray(e.ops) ? e.ops.slice(0, HOECHSTENS) : []).map((q) => { if (q?.[0] !== 6) return q; const r = reinRad(q[1], isHex), s = r && [6, r]; if (!s || (viele += loese(s).length) > RADGRENZE) return null; return s; }).filter((q) => Array.isArray(q) && (q[0] === 6 || (q.length === [5, 6, 5, 6, 4][q[0]] && q.every((v, i) => (q[0] === 0 && i === 4 ? isHex(v) : ok(v))) && q[[3, 5, 3, 5, 3][q[0]]] > 0))).map((q) => q.slice());
-        if (!ops.some((q) => q[0] === 0 || (q[0] === 6 && q[1].art !== 'ziehen'))) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1), kr: num(e.kr, KR, 0, 1e5) }); weg(o, e); return o;
+        let viele = 0; const ops = (Array.isArray(e.ops) ? e.ops.slice(0, HOECHSTENS) : []).map((q) => { if (q?.[0] !== 6 && q?.[0] !== 7) return q; const r = (q[0] === 6 ? reinRad : reinGuss)(q[1], isHex), s = r && [q[0], r]; if (!s || (viele += loese(s).length) > RADGRENZE) return null; return s; }).filter((q) => Array.isArray(q) && (q[0] >= 6 || (q.length === [5, 6, 5, 6, 4][q[0]] && q.every((v, i) => (q[0] === 0 && i === 4 ? isHex(v) : ok(v))) && q[[3, 5, 3, 5, 3][q[0]]] > 0))).map((q) => q.slice());
+        if (!ops.some((q) => q[0] === 0 || q[0] === 7 || (q[0] === 6 && q[1].art !== 'ziehen'))) return null; Object.assign(o, { ops, mi: num(e.mi, 0.12, 0, 1), kr: num(e.kr, KR, 0, 1e5) }); const form = e.form != null && geo(e.form, subs); if (form) o.form = form; else if (ops.some((q) => q[0] === 7) && e.um != null) { const um = geo(e.um, subs); if (um) o.um = um; } weg(o, e); return o;
       }
       case 't': return Object.assign(o, { tx: str(e.tx, '', 20000), c: col(e.c, '#1f2a6b'), s: num(e.s, 24, 0.01, 1e5), f: ['hand', 'sans', 'serif', 'mono'].includes(e.f) ? e.f : 'sans' });
       case 'g': { const c = (Array.isArray(e.c) ? e.c : []).map((x) => el(x, depth + 1, tief)).filter(Boolean); if (!c.length) return null; o.c = c; if (e.n > 0 && !tief && c.every((x) => x.t === 's' && x.n)) nass(o, e); return o; }

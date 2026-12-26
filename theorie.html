@@ -30,6 +30,7 @@
 <li><a href="#acryl">Acryl</a></li>
 <li><a href="#kruemmung">Kleinster Krümmungsradius</a></li>
 <li><a href="#ornamente">Ornamente</a></li>
+<li><a href="#fuellen">Flächen füllen</a></li>
 <li><a href="#rechnen">Rechnen</a></li>
 <li><a href="#regler">Alle Regler</a></li>
 <li><a href="#literatur">Literatur</a></li>
@@ -480,8 +481,28 @@
 </div>
 </section>
 
+<section id="fuellen">
+<h2>7. Flächen füllen</h2>
+<p class="alltag">Beim Antippen sucht Krakelo zuerst, wie weit die Fläche reicht. Daraus entsteht ein Umriss, und der wird gefüllt. Aquarell und Acryl laufen darin nach denselben Regeln wie von Hand gemalt.</p>
+
+<h3>Aquarell bis zur Grenze</h3>
+<p>Die ganze Fläche wird auf einmal nass. Die Zellen außerhalb des Umrisses sind gesperrt: Dorthin fließt weder Wasser noch Pigment. Am Rand trocknet der Film schneller als in der Mitte, das nachströmende Wasser trägt Pigment dorthin, und so entsteht der <a href="#aquarell">dunkle Saum</a> genau an der Grenze.</p>
+<p>Die <strong>Unruhe</strong> <math><mi>U</mi></math> verteilt Wasser und Farbe nicht ganz gleichmäßig, sondern in Wolken <span class="nw"><math><mi>n</mi></math>,</span> einem weichen Rauschen zwischen −1 und 1. An der Stelle <math><mi>x</mi></math> liegt am Anfang die Pigmentmenge</p>
+<div class="formel"><math display="block"><mrow><mi>q</mi><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo><mo>=</mo><mi>P</mi><mo stretchy="false">(</mo><mn>1</mn><mo>+</mo><mn>1,1</mn><mi>U</mi><mi>n</mi><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo><mo stretchy="false">)</mo></mrow></math></div>
+<p>mit der Menge <math><mi>P</mi></math> aus Wasser und Farbmenge, mindestens aber 12 % davon. Während die Farbe trocknet, fallen außerdem einige Wassertropfen hinein. Sie schieben das Pigment zu hellen Blüten mit dunklem Rand auseinander. Beim Verlauf in eine zweite Farbe liegen beide Pigmente nass nebeneinander und <a href="#mischen">mischen sich</a> dort, wo sie sich überlagern.</p>
+
+<h3>Acryl bis zur Grenze</h3>
+<p>Der Guss ist größer als die Fläche und wird am Umriss abgeschnitten. So reicht die Farbe überall bis an den Rand, auch wenn du später daran ziehst. Gespeichert wird nur ein Rezept aus Muster, Farben, Größe und einer Zufallszahl. Daraus entstehen die Handgriffe, die auch das <a href="#acryl">Acryl-Werkzeug</a> kennt:</p>
+<dl>
+<dt>Ringe</dt><dd>Alle Farben werden nacheinander an derselben Stelle gegossen. Jede schiebt die vorigen als Ring nach außen.</dd>
+<dt>Marmor</dt><dd>Farbtropfen, durch die ein Stäbchen in geschwungenen Bahnen hin und her zieht, bei größeren Formen danach noch einmal quer dazu. Zum Schluss kommen einige Wirbel dazu.</dd>
+<dt>Zellen</dt><dd>Viele kleine Kleckse, die sich gegenseitig zusammendrücken.</dd>
+</dl>
+<p>Mit einer anderen Zufallszahl („Neu mischen“) liegen Tropfen und Bahnen anders. Ohne „Am Rand abschneiden“ wird die Fläche mit Kreisen ausgelegt, die zusammen so groß sind wie sie. Die Farbe läuft dann frei aus und trifft den Umriss nur ungefähr.</p>
+</section>
+
 <section id="rechnen">
-<h2>7. Rechnen</h2>
+<h2>8. Rechnen</h2>
 <p class="alltag">Ein Acrylguss kann aus bis zu 2500 Handgriffen bestehen, und ein Bild hat Millionen Punkte. Alles mit allem zu verrechnen, wäre zu langsam. Krakelo lässt weg, was am Ergebnis nichts ändert.</p>
 
 <h3>Nur was zu sehen ist</h3>
@@ -516,7 +537,7 @@
 </section>
 
 <section id="regler">
-<h2>8. Alle Regler</h2>
+<h2>9. Alle Regler</h2>
 <p>Regler, die für einen physikalischen oder geometrischen Wert stehen. „Gleichmäßig in Prozentschritten“ heißt: Der Regler wächst exponentiell, damit sich kleine und große Werte gleich gut treffen lassen.</p>
 <table class="regler" role="table">
 <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Regler</th><th role="columnheader" scope="col">Was er bedeutet</th><th role="columnheader" scope="col">Bereich</th></tr></thead>
@@ -541,6 +562,12 @@
 <tr role="row"><th role="rowheader" scope="row">Schichtbecher</th><td role="cell">Reihenfolge der Farben im Strahl</td><td role="cell">bis 8 Farben</td></tr>
 <tr role="row"><th role="rowheader" scope="row">Vermengen</th><td role="cell">Reichweite der Diffusion, <math><mrow><mn>16</mn><msup><mi>V</mi><mn>1,5</mn></msup></mrow></math> Einheiten</td><td role="cell">0–100 %, voreingestellt 0</td></tr>
 <tr role="row"><th role="rowheader" scope="row">Krümmungsradius</th><td role="cell">Kleinster Radius <math><mi>r</mi></math> in Einheiten des Gusses, größte Krümmung <math><mrow><mi>κ</mi><mo>=</mo><mn>1</mn><mo>/</mo><mi>r</mi></mrow></math></td><td role="cell">0–10, 0 = beliebig fein, voreingestellt 0,6</td></tr>
+</tbody>
+<tbody role="rowgroup">
+<tr role="row" class="gruppe"><th role="rowheader" scope="rowgroup" colspan="3">Füllen mit Aquarell und Acryl</th></tr>
+<tr role="row"><th role="rowheader" scope="row">Wasser, Farbmenge</th><td role="cell">Höhe des Wasserfilms und Faktor der Pigmentmenge <math><mi>P</mi></math></td><td role="cell">0–100 %, voreingestellt 60; 10–200 %, voreingestellt 100</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Unruhe</th><td role="cell">Stärke <math><mi>U</mi></math> der Wolken und Zahl der Blüten</td><td role="cell">0–100 %, voreingestellt 50</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Größe der Formen, Breite der Ringe</th><td role="cell">Abstand der Tropfen und Bahnen oder Breite eines Rings in Bildschirmpunkten. In sehr großen Flächen werden sie größer, damit das Rechnen schnell bleibt</td><td role="cell">6–300, voreingestellt 60; gleichmäßig in Prozentschritten</td></tr>
 </tbody>
 <tbody role="rowgroup">
 <tr role="row" class="gruppe"><th role="rowheader" scope="rowgroup" colspan="3">Symmetrie beim Zeichnen</th></tr>

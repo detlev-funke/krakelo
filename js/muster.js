@@ -2,10 +2,12 @@
 // Leinwand und SVG bekommen dieselben Kurven. Gezeichnet wird nur, was im Ausschnitt liegt, darum ist es bei jedem Zoom scharf.
 import { mul, inv, apply, scaleOf, boxOf, translate, rotation, scaling, grow, clamp } from './geom.js';
 import { hexToRgb, rgbToHex } from './color.js';
+import { beckenVon, zeichneBecken, alsBild } from './aquarell.js';
+import { formVon } from './scene.js';
 
 /** Inhalte. d: übliche Strichstärke als Anteil der Größe, feld: B × H einer Zelle in Größen, zug: Linien statt Flächen, ab: So viele Bildpunkte je Größe braucht die Darstellung als Kurven */
 export const INHALTE = {
-  voll: { name: 'Einfarbig' }, lin: { name: 'Verlauf' }, rad: { name: 'Verlauf rund' },
+  voll: { name: 'Einfarbig' }, lin: { name: 'Verlauf' }, rad: { name: 'Verlauf rund' }, aqua: { name: 'Aquarell' }, acryl: { name: 'Acryl' },
   schraffur: { name: 'Schraffur', d: 0.18, feld: [1, 1], zug: true, ab: 5 }, kreuz: { name: 'Kreuz\u00adschraffur', d: 0.12, feld: [1, 1], zug: true, ab: 5 },
   punkte: { name: 'Punkte', d: 0.4, feld: [1, Math.sqrt(3)], ab: 20, staerke: 'Punktgröße' }, wellen: { name: 'Wellen', d: 0.18, feld: [2, 1], zug: true, ab: 16 },
   karo: { name: 'Karo', d: 1, feld: [2, 2], ab: 16, staerke: 'Feldgröße' }, ziegel: { name: 'Ziegel', d: 0.1, feld: [2, 2], zug: true, ab: 16, staerke: 'Fugenbreite' },
@@ -69,6 +71,9 @@ export function fuelle(ctx, el, P, S, U, b, env, malEl) {
     if (u.a === 'rad') g = ctx.createRadialGradient(cx, cy, 0, cx, cy, v.r * scaleOf(T)); else { const [x, y] = apply(T, v.cx - v.x, v.cy - v.y), [X, Y] = apply(T, v.cx + v.x, v.cy + v.y); g = ctx.createLinearGradient(x, y, X === x && Y === y ? X + 1e-6 : X, Y); }
     g.addColorStop(0, el.f); g.addColorStop(1, u.c2); voll(g); return;
   }
+  if (u.a === 'aqua') { // Gerechnete Farbe, vom Umriss gestochen scharf abgeschnitten. Bis sie da ist, vertritt sie ein heller Ton
+    const F = formVon(el); ctx.save(); ctx.clip(P, 'evenodd'); const da = zeichneBecken(ctx, beckenVon(el, F), F, S, env, a); ctx.restore(); if (!da) { setz(ctx, U); voll(el.f, 0.55); } return;
+  }
   if (u.a !== 'motiv' && !istMuster(u.a)) { voll(el.f); return; } if (u.h) voll(u.h);
   // Sichtbarer Teil in Gerätepixeln
   const s = boxOf(S, b), q = env.clip || [0, 0, env.w, env.h], da = [Math.max(q[0], s[0]) - 1, Math.max(q[1], s[1]) - 1, Math.min(q[2], s[2]) + 1, Math.min(q[3], s[3]) + 1]; if (da[2] <= da[0] || da[3] <= da[1]) return;
@@ -108,6 +113,7 @@ export function fuellSvg(el, d, b, Kl, fix, env, elSvg) {
     const v = verlauf(u, b), st = `<stop offset="0" stop-color="${el.f}"/><stop offset="1" stop-color="${u.c2}"/>`;
     env.defs.set(id, u.a === 'rad' ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f(v.cx)}" cy="${f(v.cy)}" r="${f(v.r)}">${st}</radialGradient>` : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(v.cx - v.x)}" y1="${f(v.cy - v.y)}" x2="${f(v.cx + v.x)}" y2="${f(v.cy + v.y)}">${st}</linearGradient>`); return flach(`url(#${id})`);
   }
+  if (u.a === 'aqua' && typeof document !== 'undefined') { const i = alsBild(beckenVon(el, formVon(el))); env.defs.set(id, `<clipPath id="${id}"><path clip-rule="evenodd" d="${d}"/></clipPath>`); return `<g clip-path="url(#${id})"${env.dark ? '' : ' style="mix-blend-mode:multiply"'}><image x="${f(i.x)}" y="${f(i.y)}" width="${f(i.w)}" height="${f(i.h)}" preserveAspectRatio="none" href="${i.href}"/></g>`; }
   if (u.a !== 'motiv' && !istMuster(u.a)) return flach(el.f); const grund = u.h ? flach(u.h) : '';
   env.defs.set(id, `<clipPath id="${id}"><path clip-rule="evenodd" d="${d}"/></clipPath>`); const im = (s) => `${grund}<g clip-path="url(#${id})">${s}</g>`;
   const kachelweise = (T, B, H, s) => { env.defs.set(id, `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${+B.toPrecision(12)}" height="${+H.toPrecision(12)}" patternTransform="${M(T)}">${s}</pattern>`); return grund + flach(`url(#${id})`); };

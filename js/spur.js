@@ -2,6 +2,7 @@
 // Ziehen, Rühren und Auskratzen wirken nur in ihrer Nähe, und unter einem frischen Klecks ist alles Ältere egal.
 // Je Kachel bleiben deshalb von Hunderten Handgriffen meist nur wenige übrig. Das Ergebnis ändert sich dadurch nicht.
 import { flach, radKreis } from './radwerk.js';
+import { gussKreis } from './gussfuell.js';
 /** Zahlen je Handgriff. Ein Fadenstück trägt seine Farbe in der Art: 5 + Nummer, x0, y0, x1, y1, r0, r1, h (Höhe des Bogens über der Sehne) */
 export const JE = 8;
 const listen = new WeakMap();
@@ -24,7 +25,7 @@ export function amFaden(z, o, x, y, w) {
   const r = Math.min(z[o + 5], z[o + 6]) - 1.4 * w; if (r <= 0 || t !== c) return 0; const q = Math.sqrt(i), p = (b * u - a * v) * q - 4 * z[o + 7] * (c * (1 - c)); return p * p < r * r ? -1 : 0;
 }
 /** Wirkungskreis eines Handgriffs [x, y, Radius] oder null, wenn er überall wirkt */
-export const wirkung = (o) => (o[0] === 1 ? [o[1], o[2], 3 * o[5]] : o[0] === 2 ? [o[1], o[2], 3.47 * o[3]] : o[0] === 4 ? [o[1], o[2], o[3]] : o[0] === 5 ? [(o[1] + o[3]) / 2, (o[2] + o[4]) / 2, Math.hypot(o[3] - o[1], o[4] - o[2]) / 2 + Math.abs(o[7]) + 1.7 * Math.max(o[5], o[6])] : o[0] === 6 ? radKreis(o) : null);
+export const wirkung = (o) => (o[0] === 1 ? [o[1], o[2], 3 * o[5]] : o[0] === 2 ? [o[1], o[2], 3.47 * o[3]] : o[0] === 4 ? [o[1], o[2], o[3]] : o[0] === 5 ? [(o[1] + o[3]) / 2, (o[2] + o[4]) / 2, Math.hypot(o[3] - o[1], o[4] - o[2]) / 2 + Math.abs(o[7]) + 1.7 * Math.max(o[5], o[6])] : o[0] === 6 ? radKreis(o) : o[0] === 7 ? gussKreis(o[1]) : null);
 /**
  * Behält aus von (Nummern, der letzte zuerst, n Stück) die Handgriffe, die Punkte im Rechteck beim Zurückverfolgen berühren können.
  * Das Rechteck wandert dabei mit. Schreibt nach nach, Ergebnis: Anzahl.

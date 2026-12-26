@@ -14,7 +14,8 @@ import { GENERATORS, genOf, defaults, cleanGen, spiroAt, umlaeufe, SYMMETRIES, m
 import { glyphStrokes, GLYPHS } from './recognize.js';
 import { pretty } from './commands.js';
 import { INHALTE, istMuster } from './muster.js';
-import { GRENZEN } from './fuellen.js';
+import { GRENZEN, giess } from './fuellen.js';
+import { GUSSARTEN, rezeptIn } from './gussfuell.js';
 import { Radzeug, radNeu, radIn, radAus } from './radzeug.js';
 import { RADARTEN } from './radwerk.js';
 
@@ -53,12 +54,16 @@ export function probeLevel(c, W, H, l, g) {
   const s = { b: 'fine', c: inkOf('#1f2a6b'), s: 4, l, g }, k = Math.min((W - 10) / 134, (H - 6) / 58), x0 = (W - 130 * k) / 2;
   probe(c, W, H, k, x0, l === 5 ? [{ ...s, p: KRINGEL.slice(), l: 0, g: 0, s: 2.6, o: 0.5 }, { ...s, p: KRINGEL.slice() }] : [{ ...s, p: ZITTER.slice() }]);
 }
+const proben = new Map(); // Gerechnete Farbe in den kleinen Bildern: nur neu, wenn sich etwas ändert
 /** Kleines Bild eines Inhalts. T: Füllwerkzeug, W: Einstellungen, f: Farbe */
 export function probeFuell(c, W, H, T, E, f) {
   const d = Math.min(2, devicePixelRatio || 1), x = c.getContext('2d'), M = E.inhalt === 'motiv' && T.motiv, r = 5; c.width = W * d; c.height = H * d;
   const g = (x, y, X, Y) => [x, y, X, Y, X, Y], p = [r, 0, ...g(r, 0, W - r, 0), W, 0, W, 0, W, r, ...g(W, r, W, H - r), W, H, W, H, W - r, H, ...g(W - r, H, r, H), 0, H, 0, H, 0, H - r, ...g(0, H - r, 0, r), 0, 0, 0, 0, r, 0];
   const fu = E.inhalt === 'motiv' && !M ? { a: 'schraffur', h: null, g: 6, w: 135, d: 0.1 } : T.inhalt(E); if (istMuster(fu.a)) fu.g = Math.max(5, Math.min(12, fu.g)); else if (M) fu.g = Math.min(fu.g, 22, (22 * M.b[0]) / M.b[1]);
-  drawEl(x, { id: 'x', t: 'p', m: [1, 0, 0, 1, 0, 0], subs: [{ c: p, z: true }], f: f === '#ffffff' ? '#c3cbdd' : f, k: null, s: 0, fu }, [d, 0, 0, d, 0, 0], { w: c.width, h: c.height, dpr: d, assets: (id) => app.image(id), dark: false, leer: true });
+  const nass = E.inhalt === 'aqua' || E.inhalt === 'acryl', key = nass && JSON.stringify([E.inhalt, W, H, d, f, E.inhalt === 'aqua' ? fu : [E.gart, E.gfarben, E.gg, E.nr]]), alt = nass && proben.get(key); if (alt) { x.drawImage(alt, 0, 0); return; }
+  const lege = () => { if (!nass) return; const k = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }); k.getContext('2d').drawImage(c, 0, 0); proben.set(key, k); if (proben.size > 24) proben.delete(proben.keys().next().value); };
+  if (E.inhalt === 'acryl') { drawEl(x, giess({ id: 'x', t: 'a', m: [1, 0, 0, 1, 0, 0], ops: [], mi: 0.12, kr: 0.3 }, [{ c: p, z: true }], { ...T.rezept(E, f), x: W / 2, y: H / 2, g: Math.max(4, Math.min(18, E.gg / 5)) }, false), [d, 0, 0, d, 0, 0], { w: c.width, h: c.height, dpr: d, assets: () => null, dark: false, leer: true }); lege(); return; }
+  drawEl(x, { id: 'x', t: 'p', m: [1, 0, 0, 1, 0, 0], subs: [{ c: p, z: true }], f: f === '#ffffff' ? '#c3cbdd' : f, k: null, s: 0, fu }, [d, 0, 0, d, 0, 0], { w: c.width, h: c.height, dpr: d, assets: (id) => app.image(id), dark: false, leer: true }); lege();
 }
 const FOKUS = 'button:not(:disabled),input:not(:disabled),select';
 /** Baut einen Bereich neu auf, ohne dass die Tastaturbedienung den Fokus verliert */
@@ -285,7 +290,7 @@ export const ui = {
   // ---------- Füllen ----------
   /** Mit Auswahl: Inhalt der gewählten Flächen. Sonst Vorgaben für die nächste Füllung, deren Regler die letzte gleich mit ändern */
   p_fuellen() {
-    const P = app.prefs, F = P.fuellen, T = app.tools.fuellen, S = app.store, wahl = P.tool === 'auswahl' && S.sel.size > 0, fl = wahl ? T.gewaehlt() : [], sel = fl.length > 0, W = sel ? T.liesAus(...fl[0]) : F, f1 = sel ? fl[0][0].f : P.color, out = [];
+    const P = app.prefs, F = P.fuellen, T = app.tools.fuellen, S = app.store, wahl = P.tool === 'auswahl' && S.sel.size > 0, fl = wahl ? T.gewaehlt() : [], sel = fl.length > 0, W = sel ? T.liesAus(...fl[0]) : F, f1 = sel ? fl[0][0].f || fl[0][0].ops[rezeptIn(fl[0][0])][1].farben[0] : P.color, out = [];
     const nimm = tbtn('Auswahl als Motiv nehmen', () => app.run('fuellmotiv'), { icon: 'gruppe' }); if (wahl && !sel) return [h('p', { class: 'note' }, 'In der Auswahl ist keine Fläche. Du kannst sie aber als Motiv nehmen und damit andere Flächen füllen.'), nimm];
     const neu = () => { if (!sel) app.save(); this.dock(); this.panel('fuellen', true); }, bilder = [], male = () => { for (const [c, a] of bilder) probeFuell(c, 60, 40, T, { ...W, inhalt: a, d: a === W.inhalt ? W.d : INHALTE[a].d }, f1); };
     // Regler: gleich auch auf die Auswahl oder die letzte Füllung. Farben und Art gelten nur mit Auswahl nachträglich, sonst änderte jede Vorbereitung der nächsten Füllung die vorige
@@ -296,9 +301,19 @@ export const ui = {
     out.push(h('div', { class: 'inhalt', role: 'group', 'aria-label': 'Inhalt' }, Object.entries(INHALTE).map(([a, { name }]) => { const c = h('canvas'); bilder.push([c, a]); return h('button', { type: 'button', 'aria-pressed': String(a === W.inhalt), onclick: () => art(a) }, c, h('span', {}, name)); })));
     const a = W.inhalt, grad = { min: 0, max: 180, fmt: (v) => v + '°' }, i1 = h('input', { type: 'color', value: f1, 'aria-label': 'Farbe' }); i1.addEventListener('input', () => { if (sel) this.still(() => app.recolor(i1.value, 'farbe')); else { this.still(() => app.set('color', i1.value)); this.dock(); } }); i1.addEventListener('change', () => { if (!sel) app.setColor(i1.value); });
     const zweit = (n, k) => h('label', { class: 'row' }, farbe(n, k), n);
-    if (a !== 'motiv') out.push(h('div', { class: 'farbe zwei' }, h('label', { class: 'row' }, i1, 'Farbe'), a === 'lin' || a === 'rad' ? zweit('Zweite Farbe', 'c2') : istMuster(a) && W.grund && zweit('Grundfarbe', 'h')));
+    if (a !== 'motiv') out.push(h('div', { class: 'farbe zwei' }, h('label', { class: 'row' }, i1, 'Farbe'), a === 'lin' || a === 'rad' || (a === 'aqua' && W.zwei) ? zweit('Zweite Farbe', 'c2') : istMuster(a) && W.grund && zweit('Grundfarbe', 'h')));
     if (istMuster(a) || a === 'motiv') out.push(toggle('Untergrund einfärben', W.grund, (v) => { W.grund = v; if (sel) T.aendere(W, null, ['h']); neu(); }, 'Sonst scheint durch, was darunter liegt'), a === 'motiv' && W.grund && h('div', { class: 'farbe' }, zweit('Grundfarbe', 'h')));
     if (a === 'lin') out.push(R('w', 'Winkel', { ...grad, max: 360 }));
+    const proz = (n, x = 100) => ({ min: 0, max: x, fmt: (v) => v + ' %', von: (v) => Math.round(v * 100), nach: (v) => v / 100 }), misch = tbtn('Neu mischen', () => { W.nr = 1 + Math.floor(Math.random() * 999999); if (!sel) app.save(); T.aendere(W, null, ['nr']); this.panel('fuellen', true); }, { icon: 'aktual' });
+    if (a === 'aqua') out.push(R('nass', 'Wasser', proz()), R('kraft', 'Farbmenge', { ...proz(), min: 10, max: 200 }), R('wolken', 'Unruhe', proz()), toggle('In zweite Farbe verlaufen', W.zwei, (v) => { W.zwei = v; T.aendere(W, null, ['c2']); neu(); }, 'Beide fließen nass ineinander'), W.zwei && R('w', 'Richtung', { ...grad, max: 360 }), misch, this.theorie('fuellen', 'Theorie: Wie Farbe eine Fläche füllt'));
+    if (a === 'acryl') {
+      const F = W.gfarben, name = (c) => FARBTOEPFE.find((f) => f[0] === c)?.[1] || NAMEN[c] || c, setz = (l) => { W.gfarben = l; T.aendere(W, null, ['gfarben']); neu(); };
+      out.push(seg('Muster', Object.entries(GUSSARTEN), W.gart, (v) => { W.gart = v; T.aendere(W, null, ['gart']); neu(); }));
+      if (W.gart !== 'voll') out.push(h('h3', {}, 'Weitere Farben'), h('div', { class: 'napf acryl', role: 'group', 'aria-label': 'Weitere Farben' }, FARBTOEPFE.map(([c, n]) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': n, title: n, 'aria-pressed': String(F.includes(c)), onclick: () => { if (F.includes(c)) setz(F.filter((x) => x !== c)); else if (F.length < 7) setz([...F, c]); } }))),
+        F.length > 0 && h('div', { class: 'becher', role: 'group', 'aria-label': 'Gewählte Farben' }, F.map((c, i) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': `${name(c)} weglassen`, title: `${name(c)} weglassen`, onclick: () => setz(F.filter((_, k) => k !== i)) }))),
+        R('gg', W.gart === 'schicht' ? 'Breite der Ringe' : 'Größe der Formen', { min: 6, max: 300, log: true, fmt: (v) => Math.round(v) }), misch);
+      out.push(toggle('Am Rand abschneiden', W.ab_rand, (v) => { W.ab_rand = v; T.aendere(W, null, ['ab_rand']); neu(); }, 'Sonst fließt die Farbe frei und füllt die Fläche nur ungefähr'), h('p', { class: 'note' }, 'Mit dem Acryl-Werkzeug kannst du danach weiter gießen, ziehen und rühren.'), tbtn('Weiter mit Acryl', () => app.set('tool', 'acryl')), this.theorie('fuellen', 'Theorie: Wie Farbe eine Fläche füllt'));
+    }
     if (istMuster(a)) out.push(R('g', 'Größe', { min: 3, max: 200, log: true, fmt: (v) => Math.round(v) }), a !== 'karo' && R('w', 'Winkel', grad), a === 'karo' && R('w', 'Winkel', { ...grad, max: 90 }), R('d', INHALTE[a].staerke || 'Strichstärke', { min: 2, max: 100, fmt: (v) => v + ' %', von: (v) => Math.round(v * 100), nach: (v) => v / 100 }));
     if (a === 'motiv') out.push(seg('Anordnung', [['kachel', 'Kacheln'], ['versetzt', 'Versetzt'], ['passt', 'Einpassen']], W.passt, (v) => { W.passt = v; T.aendere(W, null, ['p']); neu(); }), W.passt !== 'passt' && [R('mg', 'Größe', { min: 6, max: 600, log: true, fmt: (v) => Math.round(v) }), R('ab', 'Abstand', { min: 0, max: 100, fmt: (v) => v + ' %', von: (v) => Math.round(v * 100), nach: (v) => v / 100 })], R('mw', 'Winkel', { min: -180, max: 180, fmt: (v) => v + '°' }));
     if (wahl) out.push(nimm); else {

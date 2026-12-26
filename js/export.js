@@ -9,6 +9,7 @@ import { rechenbar, alsBild } from './aquarell.js';
 import { acrylBild } from './acryl.js';
 import { stringify } from './format.js';
 import { fuellSvg } from './muster.js';
+import { ringe } from './flaeche.js';
 
 // Steuerzeichen und halbe Ersatzzeichenpaare sind in XML verboten und machten die ganze Datei unlesbar
 const esc = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -29,13 +30,14 @@ function elSvg(e, P, env) {
     const innen = elSvg(nackt(e), P, env); if (!innen) return ''; const id = 'radiert-' + env.defs.size, b = grow(boxOf(mul(P, e.m), localBox(e)), 4), g = fix(1), S = mul(P, e.m);
     const zug = ({ r, p, m }) => { const G = m ? mul(S, m) : S, f = fix(scaleOf(G)); return p.length < 4 ? `<circle${M(G)} cx="${f(p[0])}" cy="${f(p[1])}" r="${f(r)}" fill="#000"/>` : `<path${M(G)} fill="none" stroke="#000" stroke-width="${f(2 * r)}" stroke-linecap="round" stroke-linejoin="round" d="M${p.map(f).join(' ')}"/>`; };
     const wo = `x="${g(b[0])}" y="${g(b[1])}" width="${g(b[2] - b[0])}" height="${g(b[3] - b[1])}"`; env.defs.set(id, `<mask id="${id}" maskUnits="userSpaceOnUse" ${wo}><rect ${wo} fill="#fff"/>${e.rad.map(zug).join('')}</mask>`);
-    return `<g mask="url(#${id})"${e.t === 's' && brushOf(e.b).comp && !env.dark ? ' style="mix-blend-mode:multiply"' : ''}>${innen}</g>`;
+    return `<g mask="url(#${id})"${((e.t === 's' && brushOf(e.b).comp) || e.fu?.a === 'aqua') && !env.dark ? ' style="mix-blend-mode:multiply"' : ''}>${innen}</g>`;
   }
   const S = mul(P, e.m), K = scaleOf(S), a = e.o ?? 1, f = fix(K), op = a < 1 ? ` opacity="${+a.toFixed(3)}"` : '';
   if (!(K > 0)) return '';
   // Nasse Farbe gibt es nur als gerechnetes Bild. Ohne Zeichenfläche (Tests) bleibt der einfache Strich.
   if (e.n && rechenbar(e) && typeof document !== 'undefined') { const b = alsBild(e), q = e.t === 'g' ? op : ''; return `<image${M(S)}${q}${env.dark ? '' : ' style="mix-blend-mode:multiply"'} x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}" preserveAspectRatio="none" href="${b.href}"/>`; }
-  if (e.t === 'a') { if (typeof document === 'undefined') return ''; const b = acrylBild(e, K); return `<image${M(S)}${op} x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}" preserveAspectRatio="none" href="${b.href}"/>`; }
+  if (e.t === 'a') { if (typeof document === 'undefined') return ''; const b = acrylBild(e, K); let rand = ''; if (e.form) { rand = 'form-' + env.defs.size; env.defs.set(rand, `<clipPath id="${rand}"><path${M(S)} clip-rule="evenodd" d="${ringe(e.form).r.map((p) => { let q = 'M'; for (let i = 0; i < p.length; i += 2) q += f(p[i]) + ' ' + f(p[i + 1]) + ' '; return q + 'Z'; }).join('')}"/></clipPath>`); }
+    return `${rand ? `<g clip-path="url(#${rand})">` : ''}<image${M(S)}${op} x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}" preserveAspectRatio="none" href="${b.href}"/>${rand ? '</g>' : ''}`; }
   if (e.t === 'g') { const c = e.c.map((x) => elSvg(x, S, env)).join(''); return op && c ? `<g${op}>${c}</g>` : c; }
   if (e.t === 's') {
     const b = brushOf(e.b), g = strokeGeo(e), mix = b.comp && !env.dark ? ' style="mix-blend-mode:multiply"' : '', al = +((b.alpha ?? 1) * (GRAIN[b.grain] ?? 1)).toFixed(3), fo = al < 1 ? ` fill-opacity="${al}"` : '';

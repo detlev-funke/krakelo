@@ -3,7 +3,7 @@
 import { app } from './app.js';
 import { h } from './dom.js';
 import { mul, inv, apply, uid, scaleOf, union, grow, clamp, boxOf, hits, isEmpty } from './geom.js';
-import { drawEl, boxOfAll, worldBox, zuSehen, subsOf, hitEl } from './scene.js';
+import { drawEl, boxOfAll, worldBox, zuSehen, subsOf, hitEl, formVon } from './scene.js';
 import { docBox, visible } from './view.js';
 import { leaves, mapLeaves, reId } from './model.js';
 import { hexToRgb } from './color.js';
@@ -12,6 +12,8 @@ import { rechnet } from './standbild.js';
 import { istNass } from './aquarell.js';
 import { istMuster, mittel } from './muster.js';
 import { MOTIVTEILE } from './format.js';
+import { ringe, kreise } from './flaeche.js';
+import { rezeptIn, gussMittel } from './gussfuell.js';
 
 /** Größtes Suchbild in Bildpunkten: ganze Zeichnung, der sichtbare Ausschnitt, mit Acryl oder Aquarell außerhalb des Sichtbaren */
 const GANZ = 1.2e7, SICHT = 8e6, NASS = 4e6;
@@ -32,13 +34,24 @@ async function frage(neu, papier, opt) {
   return new Promise((ok, no) => { const n = ++nr; wartet.set(n, { ok, no }); w.postMessage({ nr: n, neu: bild, papier, opt }, los); });
 }
 
+// ---------- Acryl, das eine Fläche füllt ----------
+// Ein Guss mit Rezept [7, q]. form: Umriss, an dem er abgeschnitten wird. um: derselbe Umriss, wenn er frei auslaufen darf
+const istGuss = (e) => rezeptIn(e) >= 0 && !!(e.form || e.um), umrissVon = (e) => (e.t === 'a' ? e.form || e.um : formVon(e)), istFuellung = (e) => !!e.fu || istGuss(e);
+const rund3 = (v) => Math.round(v * 1000) / 1000;
+/** Setzt Rezept und Umriss. frei: nicht abschneiden */
+export function giess(el, subs, q, frei, i = rezeptIn(el)) {
+  let R = 0; for (const p of ringe(subs).r) for (let j = 0; j < p.length; j += 2) R = Math.max(R, Math.hypot(p[j] - q.x, p[j + 1] - q.y)); const { k, ...r } = q; r.R = rund3(R) || 1; if (frei) r.k = kreise(subs).map((e) => e.map(rund3));
+  const { form, um, ...e } = el; return { ...e, ops: i < 0 ? [[7, r], ...el.ops] : el.ops.map((o, j) => (j === i ? [7, r] : o)), [frei ? 'um' : 'form']: subs };
+}
+const REZEPT = { gart: 'art', gfarben: 'farben', gg: 'g', nr: 'nr' };
+
 /** Für das Suchbild zählt eine Füllung als eine Fläche in einer Farbe, sonst wäre jeder Strich einer Schraffur eine Grenze */
 const flache = new WeakMap(), flach = (e) => {
-  if (e.t !== 'g' && !e.fu) return e; let v = flache.get(e); if (v) return v;
-  if (e.t === 'g') { const c = e.c.map(flach); v = c.some((x, i) => x !== e.c[i]) ? { ...e, c } : e; } else { v = { ...e, f: e.f && mittel(e) }; delete v.fu; } flache.set(e, v); return v;
+  if (e.t !== 'g' && !e.fu && !(e.form && istGuss(e))) return e; let v = flache.get(e); if (v) return v;
+  if (e.t === 'g') { const c = e.c.map(flach); v = c.some((x, i) => x !== e.c[i]) ? { ...e, c } : e; } else if (e.t === 'a') { v = { id: e.id, t: 'p', m: e.m, subs: e.form, f: gussMittel(e.ops[rezeptIn(e)][1]), k: null, s: 0 }; if (e.o != null) v.o = e.o; if (e.rad) v.rad = e.rad; } else { v = { ...e, f: e.f && mittel(e) }; delete v.fu; } flache.set(e, v); return v;
 };
-const ohneFuellung = (e) => { if (e.fu) return null; if (e.t !== 'g') return e; const c = e.c.map(ohneFuellung).filter(Boolean); return !c.length ? null : c.length === e.c.length && c.every((x, i) => x === e.c[i]) ? e : { ...e, c }; };
-const nasse = (e) => { for (const [x] of leaves(e)) if (x.t === 'a' || istNass(x)) return true; return false; };
+const ohneFuellung = (e) => { if (istFuellung(e)) return null; if (e.t !== 'g') return e; const c = e.c.map(ohneFuellung).filter(Boolean); return !c.length ? null : c.length === e.c.length && c.every((x, i) => x === e.c[i]) ? e : { ...e, c }; };
+const nasse = (e) => { for (const [x] of leaves(e)) if (x.t === 'a' || istNass(x) || x.fu?.a === 'aqua') return true; return false; };
 const ohne = (layers, id) => layers.map((l) => (l.items.some((e) => e.id === id) ? { ...l, items: l.items.filter((e) => e.id !== id) } : l));
 const gleich = (a, b) => a.length === b.length && a.every((l, i) => { const k = b[i]; return l === k || (l.v === k.v && l.o === k.o && l.b === k.b && l.items.length === k.items.length && l.items.every((e, j) => e === k.items[j])); });
 /** Fläche (Betrag) und Rahmen eines Elements in Bildschirmpunkten der Ansicht V */
@@ -60,19 +73,33 @@ export class Fuellen {
   }
   /** Inhalt nach den Einstellungen W. k: Bildschirmpunkte je Einheit des Elements */
   inhalt(W, k = 1) {
-    const a = W.inhalt; if (a === 'lin' || a === 'rad') return { a, c2: W.c2, w: W.w }; if (istMuster(a)) return { a, h: W.grund ? W.h : null, g: W.g / k, w: W.w, d: W.d };
+    const a = W.inhalt; if (a === 'lin' || a === 'rad') return { a, c2: W.c2, w: W.w }; if (a === 'aqua') return { a, w: W.nass, o: W.kraft, u: W.wolken, c2: W.zwei ? W.c2 : null, wi: W.w, nr: W.nr }; if (istMuster(a)) return { a, h: W.grund ? W.h : null, g: W.g / k, w: W.w, d: W.d };
     if (a !== 'motiv') return { a: 'voll' }; const M = this.motiv; if (!M) return null; Object.assign(app.store.doc.assets, { ...M.assets, ...app.store.doc.assets }); return { a, h: W.grund ? W.h : null, c: M.c, b: M.b, g: W.mg / k, w: W.mw, ab: W.ab, p: W.passt };
   }
+  /** Rezept eines Gusses nach den Einstellungen W, erste Farbe f. k: Bildschirmpunkte je Einheit */
+  rezept(W, f, k = 1) { return { art: W.gart, x: 0, y: 0, farben: [f, ...(W.gart === 'voll' ? [] : W.gfarben.filter((c) => c !== f))].slice(0, 8), g: rund3(W.gg / k) || 1e-3, nr: W.nr }; }
+  /** Dieselbe Fläche mit anderem Inhalt: Aus einem Guss wird eine Fläche und umgekehrt. k: Bildschirmpunkte je Einheit */
+  wandle(e, W, k) {
+    if (W.inhalt === 'acryl') {
+      const f = e.t === 'a' ? e.ops[rezeptIn(e)][1].farben[0] : e.f, q = this.rezept(W, f, k); if (e.t === 'a') { const alt = e.ops[rezeptIn(e)][1]; return giess(e, umrissVon(e), { ...q, x: alt.x, y: alt.y }, !W.ab_rand); }
+      const s = formVon(e), b = ringe(s).b, a = { id: e.k ? uid() : e.id, t: 'a', m: e.k ? [1, 0, 0, 1, 0, 0] : e.m, ops: [], mi: app.prefs.acryl.mi, kr: app.prefs.acryl.kr / k }; if (e.o != null && !e.k) a.o = e.o; if (e.rad) a.rad = e.rad;
+      const g = giess(a, s, { ...q, x: rund3((b[0] + b[2]) / 2), y: rund3((b[1] + b[3]) / 2) }, !W.ab_rand); if (!e.k) return g;
+      const { fu, m, o, ...linie } = e; return { id: e.id, t: 'g', m, ...(o != null && { o }), c: [g, { ...linie, id: uid(), m: [1, 0, 0, 1, 0, 0], f: null }] }; // Die Linie bleibt über der Farbe stehen
+    }
+    const u = this.inhalt(W, k); if (!u) return e; if (e.t !== 'a') return { ...e, fu: u };
+    const p = { id: e.id, t: 'p', m: e.m, subs: umrissVon(e), f: e.ops[rezeptIn(e)][1].farben[0], k: null, s: 0, fu: u }, rad = [...(e.rad || [])]; for (let i = 0; i < (e.weg?.length || 0); i += 3) rad.push({ r: e.weg[i + 2], p: [e.weg[i], e.weg[i + 1]] }); if (e.o != null) p.o = e.o; if (rad.length) p.rad = rad; return p;
+  }
   /** Umgekehrt: Einstellungen, die zu einer vorhandenen Fläche passen */
-  liesAus(el, k) { const u = el.fu || { a: 'voll' }, W = { ...this.P, inhalt: u.a }; if (u.c2) W.c2 = u.c2; if (u.a === 'motiv') Object.assign(W, { mg: u.g * k, mw: u.w, ab: u.ab, passt: u.p }); else { if (u.w != null) W.w = u.w; if (u.g) Object.assign(W, { g: u.g * k, d: u.d }); } if ('h' in u) { W.grund = !!u.h; if (u.h) W.h = u.h; } return W; }
+  liesAus(el, k) { if (el.t === 'a') { const q = el.ops[rezeptIn(el)][1]; return { ...structuredClone(this.P), inhalt: 'acryl', gart: q.art, gfarben: q.farben.length > 1 ? q.farben.slice(1) : this.P.gfarben.slice(), gg: q.g * k, ab_rand: !!el.form, nr: q.nr }; } const u = el.fu || { a: 'voll' }, W = { ...this.P, inhalt: u.a }; if (u.c2) W.c2 = u.c2; if (u.a === 'aqua') { Object.assign(W, { nass: u.w, kraft: u.o, wolken: u.u, zwei: !!u.c2, w: u.wi, nr: u.nr }); return W; } if (u.a === 'motiv') Object.assign(W, { mg: u.g * k, mw: u.w, ab: u.ab, passt: u.p }); else { if (u.w != null) W.w = u.w; if (u.g) Object.assign(W, { g: u.g * k, d: u.d }); } if ('h' in u) { W.grund = !!u.h; if (u.h) W.h = u.h; } return W; }
   /** Ausgewählte Flächen mit ihrer Vergrößerung: [Element, Bildschirmpunkte je Einheit] */
-  gewaehlt() { const o = []; if (app.prefs.tool === 'auswahl') for (const e of app.store.selected()) for (const [x, m] of leaves(e)) if ((x.t === 'p' || x.t === 'f') && x.f) o.push([x, scaleOf(m) * app.view.cam.z]); return o; }
+  gewaehlt() { const o = []; if (app.prefs.tool === 'auswahl') for (const e of app.store.selected()) for (const [x, m] of leaves(e)) if (((x.t === 'p' || x.t === 'f') && x.f) || istGuss(x)) o.push([x, scaleOf(m) * app.view.cam.z]); return o; }
   /** Überträgt Einstellungen auf die Auswahl oder die letzte Füllung. felder: nur diese, sonst der ganze Inhalt */
   aendere(W, key, felder = null) {
     const S = app.store, z = app.view.cam.z, sel = app.prefs.tool === 'auswahl' && S.sel.size > 0, id = this.letzte?.id; if (!sel && (!this.P.mit || !id)) return;
     const neu = (e, m) => {
-      const M = mul(m, e.m); if (e.t === 'g') { const c = e.c.map((x) => neu(x, M)); return c.some((x, i) => x !== e.c[i]) ? { ...e, c } : e; } if ((e.t !== 'p' && e.t !== 'f') || !e.f) return e;
-      const u = this.inhalt(W, scaleOf(M) * z); if (!u) return e; if (!felder) return { ...e, fu: u }; if (e.fu?.a !== u.a) return e; const o = { ...e.fu }; for (const f of felder) if (f in u) o[f] = u[f]; return { ...e, fu: o };
+      const M = mul(m, e.m); if (e.t === 'g') { const c = e.c.map((x) => neu(x, M)); return c.some((x, i) => x !== e.c[i]) ? { ...e, c } : e; } const guss = istGuss(e), k = scaleOf(M) * z; if (!guss && ((e.t !== 'p' && e.t !== 'f') || !e.f)) return e; if (!felder) return this.wandle(e, W, k);
+      if (guss) { if (W.inhalt !== 'acryl') return e; const i = rezeptIn(e), alt = e.ops[i][1], q = this.rezept(W, alt.farben[0], k), n = { ...alt }; for (const f of felder) if (REZEPT[f]) n[REZEPT[f]] = q[REZEPT[f]]; if (felder.includes('gart')) n.farben = q.farben; return giess(e, umrissVon(e), n, felder.includes('ab_rand') ? !W.ab_rand : !e.form, i); }
+      const u = this.inhalt(W, k); if (!u) return e; if (e.fu?.a !== u.a) return e; const o = { ...e.fu }; for (const f of felder) if (f in u) o[f] = u[f]; return { ...e, fu: o };
     };
     this.eigen(() => S.edit('Füllung ändern', (e) => ((sel ? S.sel.has(e.id) : e.id === id) ? neu(e, [1, 0, 0, 1, 0, 0]) : e), key && key + (sel ? 'auswahl' : id)));
   }
@@ -106,7 +133,7 @@ export class Fuellen {
    */
   async oberstes(items, auf, r) {
     const i = this.unter(items, auf, ...r.saat), K = r.kern; if (!K) return i; const F = 1 / K.schritt, S = mul([F, 0, 0, F, -K.x * F, -K.y * F], auf.V), rand = [0, 0, K.w, K.h], kommt = [], nass = [];
-    for (let j = i + 1; j < items.length; j++) if (zuSehen(items[j], S, rand) && hits(boxOf(S, worldBox(items[j])), rand)) (nasse(items[j]) ? nass : kommt).push(j);
+    for (let j = i + 1; j < items.length; j++) if (zuSehen(items[j], S, rand) && hits(boxOf(S, worldBox(items[j])), rand)) (nasse(flach(items[j])) ? nass : kommt).push(j);
     const x = Object.assign(document.createElement('canvas'), { width: K.w, height: K.h }).getContext('2d', { willReadFrequently: true }), env = { ...app.view.env({ probe: true, leer: true }), w: K.w, h: K.h, dpr: F };
     const trifft = (a, b) => { x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, K.w, K.h); for (let j = a; j < b; j++) drawEl(x, flach(items[kommt[j]]), S, env); const d = x.getImageData(0, 0, K.w, K.h).data; for (let j = 0; j < K.M.length; j++) if (K.M[j] && d[j * 4 + 3] > 40) return true; return false; };
     let a = 0, b = kommt.length, oben = i; if (b && trifft(0, b)) { while (b - a > 1) { await new Promise((ok) => setTimeout(ok)); const m = (a + b) >> 1; if (trifft(m, b)) a = m; else b = m; } oben = kommt[a]; }
@@ -117,9 +144,10 @@ export class Fuellen {
   async fuelle(auf) {
     const S = app.store, da = () => S.doc === auf.doc && S.layers.find((l) => l.id === auf.ebene); let L = da(); if (!L) return; const r = await this.suche(auf, S.layers, auf.P); if (!(L = da()) || L.lock || !L.v) return;
     if (r.leer) { app.toast({ linien: 'Hier ist alles schon bemalt. Für gemalte Flächen passt die Grenze „Farbe“ oder „Kanten“.', kanten: 'Hier ist es überall unruhig. Ein höherer Schwellwert hilft.', farbe: 'Hier lässt sich keine Fläche finden.' }[auf.P.grenze]); return; }
-    const vor = L.items, platz = await this.oberstes(vor, auf, r); if (!(L = da()) || L.lock || !L.v) return; const m = this.lage(auf), i = L.items.indexOf(vor[platz]), alt = L.items[i], fu = this.inhalt(auf.P, 1); if (!fu) return; let el = { id: uid(), t: 'p', m, subs: r.subs, f: auf.farbe, k: null, s: 0, fu }; if (auf.o < 1) el.o = auf.o;
+    const vor = L.items, platz = await this.oberstes(vor, auf, r); if (!(L = da()) || L.lock || !L.v) return; const m = this.lage(auf), i = L.items.indexOf(vor[platz]), alt = L.items[i], A = auf.P.inhalt === 'acryl'; auf.P.nr = this.P.nr = 1 + Math.floor(Math.random() * 999999); app.save(); const fu = A || this.inhalt(auf.P, 1); if (!fu) return;
+    let el = A ? giess({ id: uid(), t: 'a', m, ops: [], mi: app.prefs.acryl.mi, kr: app.prefs.acryl.kr }, r.subs, this.rezept(auf.P, auf.farbe), !auf.P.ab_rand) : { id: uid(), t: 'p', m, subs: r.subs, f: auf.farbe, k: null, s: 0, fu }; if (auf.o < 1) el.o = auf.o;
     // Dieselbe Fläche noch einmal gefüllt: neu einfärben statt stapeln, sonst schimmert die alte Farbe am Rand hervor
-    const M = alt?.t === 'p' && alt.fu && mass(alt, auf.V), gleiche = M && M.b.every((v, j) => Math.abs(v - r.box[j]) < 4) && Math.abs(M.a - r.flaeche) < r.umfang * 2.5 + r.flaeche * 0.01; if (gleiche) el = { ...el, id: alt.id };
+    const M = alt && (alt.t === 'p' ? alt.fu && mass(alt, auf.V) : istGuss(alt) && mass({ t: 'p', m: alt.m, subs: umrissVon(alt) }, auf.V)), gleiche = M && M.b.every((v, j) => Math.abs(v - r.box[j]) < 4) && Math.abs(M.a - r.flaeche) < r.umfang * 2.5 + r.flaeche * 0.01; if (gleiche) el = { ...el, id: alt.id };
     const items = L.items.slice(); items.splice(gleiche ? i : i + 1, gleiche ? 1 : 0, el); this.eigen(() => S.commit('Füllen', { layers: S.layers.map((l) => (l === L ? { ...l, items } : l)) })); S.merke(el.id); this.letzte = { id: el.id, m, auf, offen: r.offen };
     if (r.offen && !auf.P.alle) this.sagOffen(auf.P);
   }
@@ -137,7 +165,7 @@ export class Fuellen {
     const S = app.store; while (this.offen) {
       const { key } = this.offen, l = this.letzte; this.offen = null; const el = l && S.layers.flatMap((q) => q.items).find((e) => e.id === l.id); if (!el || el.m.some((v, i) => v !== l.m[i])) return; const P = structuredClone(this.P), stand = this.stand, basis = ohne(S.layers, l.id), r = await this.suche(l.auf, basis, P); if (stand !== this.stand || this.letzte !== l) return;
       if (r.leer) continue; const vor = basis[S.layers.findIndex((q) => q.items.includes(el))]?.items; if (!vor) continue; const i = await this.oberstes(vor, l.auf, r); if (stand !== this.stand || this.letzte !== l) return;
-      this.eigen(() => S.commit('Füllung ändern', { layers: S.layers.map((q) => { const e = q.items.find((x) => x.id === l.id); if (!e || q.lock || !q.v) return q; const items = vor.slice(); items.splice(i + 1, 0, { ...e, subs: r.subs }); return { ...q, items }; }) }, 'fuell' + key + l.id)); if (r.offen && !l.offen && !P.alle) this.sagOffen(P); l.offen = r.offen;
+      this.eigen(() => S.commit('Füllung ändern', { layers: S.layers.map((q) => { const e = q.items.find((x) => x.id === l.id); if (!e || q.lock || !q.v) return q; const items = vor.slice(); items.splice(i + 1, 0, istGuss(e) ? giess(e, r.subs, e.ops[rezeptIn(e)][1], !e.form) : { ...e, subs: r.subs }); return { ...q, items }; }) }, 'fuell' + key + l.id)); if (r.offen && !l.offen && !P.alle) this.sagOffen(P); l.offen = r.offen;
     }
   }
 
@@ -152,8 +180,8 @@ export class Fuellen {
   async sucheIn(auf, layers, P) {
     const { V, W, H } = auf, linien = P.grenze === 'linien', aktiv = layers.find((l) => l.id === auf.ebene), nur = P.quelle === 'ebene', i = aktiv ? this.unter(aktiv.items, auf, auf.x, auf.y) : -1;
     // Wer mit der Grenze „Linien“ in eine vorhandene Füllung tippt, will die Fläche zwischen den Linien, nicht deren Farbe
-    const nurLinien = linien && i >= 0 && !!aktiv.items[i].fu, quelle = nur ? layers.filter((l) => l.id === auf.ebene) : layers, sicht = [0, 0, W, H];
-    const rampe = i >= 0 || (!nur && layers.slice(0, layers.indexOf(aktiv)).some(visible)), d = docBox(quelle), ganz = isEmpty(d) ? sicht : union(sicht, grow(boxOf(V, d), 12)).map((v, k) => (k < 2 ? Math.floor(v) : Math.ceil(v))), nass = quelle.some((l) => visible(l) && l.items.some(nasse));
+    const nurLinien = linien && i >= 0 && istFuellung(aktiv.items[i]), quelle = nur ? layers.filter((l) => l.id === auf.ebene) : layers, sicht = [0, 0, W, H];
+    const rampe = i >= 0 || (!nur && layers.slice(0, layers.indexOf(aktiv)).some(visible)), d = docBox(quelle), ganz = isEmpty(d) ? sicht : union(sicht, grow(boxOf(V, d), 12)).map((v, k) => (k < 2 ? Math.floor(v) : Math.ceil(v))), nass = quelle.some((l) => visible(l) && l.items.some((e) => nasse(flach(e))));
     const zeigt = () => app.view.W === W && app.view.H === H && ['x', 'y', 'z'].every((k) => app.view.cam[k] === auf.cam[k]) && !rechnet(), dpr = app.view.dpr, fein = nass ? dpr : Math.max(2, dpr);
     const bild = (R) => { const F = (R[2] - R[0]) * (R[3] - R[1]), eins = R.every((v, k) => v === sicht[k]); return { R, q: Math.min(fein, Math.sqrt((eins ? SICHT : nass ? NASS : GANZ) / F), 16000 / Math.max(R[2] - R[0], R[3] - R[1])) }; };
     const stufe = (k) => (k ? bild([0, 1, 2, 3].map((e) => { const m = e & 1 ? H / 2 : W / 2, v = m + (e < 2 ? -m : m) * 3 ** k; return e < 2 ? Math.max(ganz[e], Math.floor(v)) : Math.min(ganz[e], Math.ceil(v)); })) : bild(sicht));
@@ -174,4 +202,4 @@ export class Fuellen {
   }
 }
 /** Farbe auf ein Element übertragen, auch in Gruppen und auf das Motiv einer Fläche */
-export const faerbe = (e, c) => mapLeaves(e, (x) => (x.t === 's' ? { ...x, c, c2: undefined } : x.t === 't' ? { ...x, c } : x.t === 'p' || x.t === 'f' ? { ...x, ...(x.k ? { k: c } : {}), ...(x.f ? { f: c } : {}), ...(x.fu?.c ? { fu: { ...x.fu, c: x.fu.c.map((y) => faerbe(y, c)) } } : {}) } : x));
+export const faerbe = (e, c) => mapLeaves(e, (x) => (istGuss(x) ? { ...x, ops: x.ops.map((o) => (o[0] === 7 ? [7, { ...o[1], farben: [c, ...o[1].farben.slice(1)] }] : o)) } : x.t === 's' ? { ...x, c, c2: undefined } : x.t === 't' ? { ...x, c } : x.t === 'p' || x.t === 'f' ? { ...x, ...(x.k ? { k: c } : {}), ...(x.f ? { f: c } : {}), ...(x.fu?.c ? { fu: { ...x.fu, c: x.fu.c.map((y) => faerbe(y, c)) } } : {}) } : x));

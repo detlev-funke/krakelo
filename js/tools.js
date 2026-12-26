@@ -1,4 +1,5 @@
 // Eingabe: Stift, Finger, Maus, Gesten, Auswahl und Radieren.
+import { drin } from './flaeche.js';
 import { mul, inv, apply, boxOf, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
@@ -247,8 +248,8 @@ export class Tools {
   // ---------- Acryl gießen und mischen ----------
   /** Der Guss, um den es an einem Bildschirmpunkt geht: der oberste unter dem Zeiger, beim Gießen auch knapp daneben */
   guss(x, y, nah = 0) {
-    const { app, view } = this, [wx, wy] = view.toWorld(x, y), it = app.store.layer.items.filter((e) => e.t === 'a').reverse(), q = nah / view.cam.z;
-    return it.find((e) => hitEl(e, wx, wy, 4 / view.cam.z)) || it.find((e) => { const b = worldBox(e); return wx > b[0] - q && wy > b[1] - q && wx < b[2] + q && wy < b[3] + q; }) || null;
+    const { app, view } = this, [wx, wy] = view.toWorld(x, y), it = app.store.layer.items.filter((e) => e.t === 'a').reverse(), q = nah / view.cam.z, drinnen = (e) => !e.form || drin(e.form, ...apply(inv(e.m), wx, wy)); // Neben einer abgeschnittenen Füllung entsteht ein eigener Guss
+    return it.find((e) => hitEl(e, wx, wy, 4 / view.cam.z) && drinnen(e)) || it.find((e) => { const b = worldBox(e); return drinnen(e) && wx > b[0] - q && wy > b[1] - q && wx < b[2] + q && wy < b[3] + q; }) || null;
   }
   startAcryl(e, x, y) {
     const { app, view } = this, A = app.prefs.acryl, L = app.store.layer, z = view.cam.z;
