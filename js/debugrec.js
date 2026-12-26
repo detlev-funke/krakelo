@@ -67,7 +67,7 @@ export class DebugRec {
 const LEER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 /** Kopie des Berichts ohne Texte, Bilder und Namen. Striche bleiben, sonst ließe sich nichts nachstellen. */
 export function neutral(bericht) {
-  const b = structuredClone(bericht), el = (e) => { if (e.t === 't') e.tx = e.tx.replace(/\S/gu, 'x'); e.c?.forEach?.(el); };
+  const b = structuredClone(bericht), el = (e) => { if (e.t === 't') e.tx = e.tx.replace(/\S/gu, 'x'); e.c?.forEach?.(el); e.fu?.c?.forEach?.(el); };
   for (const z of [b.zustand, ...b.aktionen.map((a) => a.zustand).filter(Boolean)]) for (const d of z.dokument.docs) { d.name = 'Scribble'; d.layers.forEach((l, i) => { l.n = `Ebene ${i + 1}`; l.items.forEach(el); }); for (const a of Object.values(d.assets)) a.src = LEER; }
   return b;
 }

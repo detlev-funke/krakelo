@@ -9,6 +9,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - Radieren als Spur (auch nur ein Teil der Strichbreite), durchtrennen oder ganze Striche; der Knopf am Stift radiert mit jedem Werkzeug
 - **Vektorstriche** mit sieben Stufen (Auto, Roh bis Minimal, Form) und Glätteregler. Die Stufe gilt beim Zeichnen oder nachträglich, weil die Rohdaten erhalten bleiben.
 - **13 Stifte und Pinsel**, Aquarell mit Mischteller, physikalisch gerechnet: Strömung, Kapillarwirkung im Papier, Diffusion, Verdunstung mit dunklem Saum, Körnung, Ablagern und Anlösen, Mischung nach Kubelka-Munk. Acryl gießen und mischen: Farbe verdrängt Farbe, dazu Ziehen, Kämmen, Rühren, Kippen, Zellen und Schichtbecher
+- **Flächen füllen:** antippen genügt. Die Grenze liegt bei Farbe, Kanten oder Linien mit einstellbarem Schwellwert, Lücken in der Linie lassen sich schließen. Gefüllt wird einfarbig, mit Verlauf, sieben Mustern oder einem eigenen Motiv, alles als Vektor und nachträglich regelbar
 - **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
 - **Auswahl** mit Lasso oder Rahmen, Gruppen, Skalieren, Drehen, Kopieren und Einfügen
 - **Zoom** von 10⁻⁵ bis 10¹² Prozent
@@ -47,6 +48,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/werk.js` | Rechnen in Threads, Fortschritt für den Ladestatus |
 | `theorie.html` | Theorie-Handbuch: Modelle und Formeln hinter Strichen, Aquarell, Acryl und Ornamenten |
 | `js/generators.js` | Ornamente und Symmetrien |
+| `js/gebiet.js`, `js/fuell-werker.js`, `js/fuellen.js`, `js/muster.js` | Füllen: Gebietssuche und Lückenschluss im eigenen Thread, Werkzeug, Verläufe, Muster und Motive |
 | `js/trace.js`, `js/recognize.js` | Bildvektorisierung, Handschrift |
 | `js/format.js`, `js/export.js` | Dateiformat, SVG, PNG, Teilen |
 | `js/druck.js`, `js/korn.js`, `js/png.js` | Druckbild in Kacheln, feine Körnung, fortlaufend geschriebenes PNG |

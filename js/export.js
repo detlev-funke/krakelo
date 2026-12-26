@@ -8,6 +8,7 @@ import { lum } from './color.js';
 import { rechenbar, alsBild } from './aquarell.js';
 import { acrylBild } from './acryl.js';
 import { stringify } from './format.js';
+import { fuellSvg } from './muster.js';
 
 // Steuerzeichen und halbe Ersatzzeichenpaare sind in XML verboten und machten die ganze Datei unlesbar
 const esc = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -55,6 +56,7 @@ function elSvg(e, P, env) {
   }
   if (e.t === 'p' || e.t === 'f') {
     const d = subsOf(e).map((s) => { if (!s.pts) return curveD(s.curves, s.closed, f); let q = 'M'; for (let i = 0; i < s.pts.length; i += 2) q += f(s.pts[i]) + ' ' + f(s.pts[i + 1]) + ' '; return q + (s.closed ? 'Z' : ''); }).join('');
+    if (e.f && e.fu && e.fu.a !== 'voll') return `<g${M(S)}${op}>${fuellSvg(e, d, localBox(e), K, fix, env, elSvg)}${e.k ? `<path fill="none" stroke="${e.k}" stroke-width="${f(Math.max(e.s, 0.35 / K))}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>` : ''}</g>`;
     const op2 = op && e.f && e.k ? ` fill-opacity="${+a.toFixed(3)}" stroke-opacity="${+a.toFixed(3)}"` : op; // Füllung und Linie einzeln, wie auf dem Blatt
     return `<path${M(S)}${op2} fill="${e.f || 'none'}" fill-rule="evenodd"${e.k ? ` stroke="${e.k}" stroke-width="${f(Math.max(e.s, 0.35 / K))}" stroke-linecap="round" stroke-linejoin="round"` : ''} d="${d}"/>`;
   }
