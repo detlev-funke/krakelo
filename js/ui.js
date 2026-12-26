@@ -308,7 +308,7 @@ export const ui = {
     if (a === 'umgebung' && !sel) {
       const u = T.umLetzte, M = [['auto', 'Automatisch'], ['muster', 'Muster'], ['linien', 'Linien']];
       out.push(h('p', { class: 'note' }, 'Umfahre eine Lücke. Krakelo setzt darin fort, was ringsum gezeichnet ist. Ist die Stelle von Farbe umschlossen, genügt Antippen.'), seg('Fortsetzen', M, F.umart, (v) => { F.umart = v; T.variante(v); neu(); }), u && u.zahl > 1 && tbtn(`Andere Lösung (${u.nr + 1} von ${u.zahl})`, () => T.variante(), { icon: 'aktual' }),
-        toggle('Inhalt ersetzen', F.umraum, (v) => { F.umraum = v; app.save(); }, 'Was ganz in der umfahrenen Stelle liegt, verschwindet'), h('p', { class: 'note' }, 'Fortgesetzt werden Striche, Flächen und Muster, alles bleibt Vektor. Bilder, Aquarell und Acryl zählen noch nicht mit.'));
+        toggle('Inhalt ersetzen', F.umraum, (v) => { F.umraum = v; app.save(); }, 'Was ganz in der umfahrenen Stelle liegt, verschwindet'), h('p', { class: 'note' }, 'Fortgesetzt werden Striche, Flächen und Muster, alles bleibt Vektor. Auch Aquarell und Acryl laufen weiter, nur Bilder nicht.'));
     }
     if (!ausTeilen(a)) out.push(h('div', { class: 'farbe zwei' }, h('label', { class: 'row' }, i1, 'Farbe'), a === 'lin' || a === 'rad' || (a === 'aqua' && W.zwei) ? zweit('Zweite Farbe', 'c2') : istMuster(a) && W.grund && zweit('Grundfarbe', 'h')));
     if (istMuster(a) || a === 'motiv') out.push(toggle('Untergrund einfärben', W.grund, (v) => { W.grund = v; if (sel) T.aendere(W, null, ['h']); neu(); }, 'Sonst scheint durch, was darunter liegt'), a === 'motiv' && W.grund && h('div', { class: 'farbe' }, zweit('Grundfarbe', 'h')));

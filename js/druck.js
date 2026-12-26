@@ -52,6 +52,13 @@ function takt(signal) {
 /** Nasse Farbe und Güsse in einem Element, auch in Gruppen. T: Lage samt Element */
 function* farben(el, S) { const T = mul(S, el.m); if (el.f && el.fu?.a === 'aqua') yield ['nass', beckenVon(el, formVon(el)), T]; else if (el.n && rechenbar(el)) yield ['nass', el, T]; else if (el.t === 'g') for (const c of el.c) yield* farben(c, T); else if (el.t === 'a') yield ['acryl', el, T]; }
 
+/** Nur die übergebenen Elemente auf durchsichtigem Grund, Güsse und Pfützen in Threads gerechnet. S: Welt -> Bildpunkt */
+export async function farbbild(app, els, S, w, h) {
+  const x = flaeche(w, h).getContext('2d', { willReadFrequently: true }), env = { w, h, dpr: 1, assets: (id) => app.image(id), dark: false, leer: true, vorrat: new Map() };
+  await Promise.all(els.flatMap((el) => [...farben(el, S)]).filter(([, e, T]) => hits(boxOf(T, localBox(e)), [0, 0, w, h])).map(async ([art, e, T]) => { const b = await (art === 'nass' ? nassDruck(e) : acrylDruck(e, T, env)); if (b) env.vorrat.set(e, b); }));
+  for (const el of els) drawEl(x, el, S, env); return x.getImageData(0, 0, w, h);
+}
+
 let maler = 0; // Vorschau und Druck laufen auch einmal gleichzeitig: Aufräumen darf erst der letzte
 /** Zeichnet Ebenen kachelweise. fort(0–1): Fortschritt */
 class Maler {

@@ -123,6 +123,8 @@ function vor(p, o) {
     else if (o[0] === 3) { const l = Math.hypot(o[1], o[2]) || 1, q = ((x - o[3]) * o[2] - (y - o[4]) * o[1]) / l / o[5]; if (q > -1 && q < 1) { const t = 1 - q * q; p[i] += o[1] * t; p[i + 1] += o[2] * t; } }
   }
 }
+/** Wohin die Handgriffe ab Nummer i den Punkt (x, y) mitnehmen. ops ohne Spirographen und Füllungen */
+export function mitgenommen(ops, i, x, y) { const p = [x, y]; for (; i < ops.length; i++) if (ops[i][0] < 5) vor(p, ops[i]); return p; }
 /** Umrisspunkte aller Kleckse nach den Handgriffen ab … Ende, p: Punkte davor */
 function umriss(ops, ab = 0, p = []) {
   ops = flach(ops); const { z } = baue(ops), b0 = ab ? rahmen(p) : null; p = p.slice();

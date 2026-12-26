@@ -15,14 +15,14 @@ import { MOTIVTEILE } from './format.js';
 /** Größte Seite des groben und des feinen Vergleichsbilds, Zahl der Varianten, höchstens so viele Linienenden */
 const GROB = 384, FEIN = 640, VARIANTEN = 6, ENDEN = 400;
 /** Pause, sobald die Oberfläche lange genug gewartet hat */
-const atmer = () => { let t = performance.now(); return () => (performance.now() - t < 12 ? null : new Promise((ok) => setTimeout(() => { t = performance.now(); ok(); }))); };
+export const atmer = () => { let t = performance.now(); return () => (performance.now() - t < 12 ? null : new Promise((ok) => setTimeout(() => { t = performance.now(); ok(); }))); };
 const rund = (v) => Math.round(v * 1000) / 1000, breite = (b) => b[2] - b[0], hoehe = (b) => b[3] - b[1], laengste = (b) => Math.max(breite(b), hoehe(b));
 const punkt = (c, i, t) => { const u = 1 - t, a = u * u * u, b = 3 * u * u * t, d = 3 * u * t * t, e = t * t * t; return [a * c[i] + b * c[i + 2] + d * c[i + 4] + e * c[i + 6], a * c[i + 1] + b * c[i + 3] + d * c[i + 5] + e * c[i + 7]]; };
 const schiebe = (b, [x, y]) => [b[0] + x, b[1] + y, b[2] + x, b[3] + y];
 
 // ---------- Gebiet ----------
 /** Umriss als Vielecke, Innentest und Maße. lok(M): Welt -> Gebiet, ohne dass sich große Verschiebungen auslöschen */
-function flaeche({ m, subs }) {
+export function flaeche({ m, subs }) {
   const zuege = []; for (const { c } of subs) {
     const p = [c[0], c[1]]; for (let i = 0; i + 7 < c.length; i += 6) { const l = Math.hypot(c[i + 2] - c[i], c[i + 3] - c[i + 1]) + Math.hypot(c[i + 4] - c[i + 2], c[i + 5] - c[i + 3]) + Math.hypot(c[i + 6] - c[i + 4], c[i + 7] - c[i + 5]), n = clamp(Math.ceil(l / 3), 1, 60); for (let k = 1; k <= n; k++) p.push(...punkt(c, i, k / n)); }
     const o = []; for (let i = 0; i < p.length; i += 2) if (!o.length || Math.hypot(p[i] - o.at(-2), p[i + 1] - o.at(-1)) > 1e-3) o.push(p[i], p[i + 1]); while (o.length > 4 && Math.hypot(o[0] - o.at(-2), o[1] - o.at(-1)) < 1e-3) o.length -= 2;
@@ -35,7 +35,7 @@ function flaeche({ m, subs }) {
   const J = inv(m); return { m, box, drin, zuege, innen, A, gr: laengste(box), mx: (box[0] + box[2]) / 2, my: (box[1] + box[3]) / 2, mi: Math.sqrt(Math.max(A, 1)), J, lok: (M) => mul([J[0], J[1], J[2], J[3], 0, 0], [M[0], M[1], M[2], M[3], M[4] - m[4], M[5] - m[5]]) };
 }
 /** Gebiet als Maske aus Bildpunkten, ihre Mitte zählt. (x0, y0) linke obere Ecke, q Bildpunkte je Einheit */
-function maske(G, q, x0, y0, w, h) {
+export function maske(G, q, x0, y0, w, h) {
   const M = new Uint8Array(w * h); for (let y = 0; y < h; y++) {
     const Y = y0 + (y + 0.5) / q, s = []; for (const { p } of G.zuege) for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > Y) !== (p[j + 1] > Y)) s.push(p[i] + ((p[j] - p[i]) * (Y - p[i + 1])) / (p[j + 1] - p[i + 1])); s.sort((a, b) => a - b);
     for (let i = 0; i + 1 < s.length; i += 2) for (let x = Math.max(0, Math.ceil((s[i] - x0) * q - 0.5)); x < w && x + 0.5 < (s[i + 1] - x0) * q; x++) M[y * w + x] = 1;
@@ -44,8 +44,9 @@ function maske(G, q, x0, y0, w, h) {
 
 // ---------- Elemente der Umgebung ----------
 /** Ohne Bilder, Aquarell und Acryl: das Element selbst, eine Gruppe aus dem Rest oder null */
-function sauber(e) {
-  if (e.t === 'i' || e.t === 'a' || istNass(e) || (e.t === 's' && brushOf(e.b).id === 'aqua')) return null; if (e.t !== 'g') return e;
+export function sauber(e) {
+  if (e.t === 'i' || e.t === 'a' || istNass(e) || (e.t === 's' && brushOf(e.b).id === 'aqua')) return null;
+  if (e.f && e.fu?.a === 'aqua') { if (!e.k) return null; const { fu, ...o } = e; return { ...o, f: null }; } if (e.t !== 'g') return e;
   const c = e.c.map(sauber).filter(Boolean); return !c.length ? null : c.length === e.c.length && c.every((x, i) => x === e.c[i]) ? e : { ...e, c };
 }
 const textBox = (e) => { const z = e.tx.split('\n'); return [0, 0, Math.max(...z.map((l) => l.length), 1) * e.s * 0.55, z.length * e.s * 1.3]; };
@@ -111,14 +112,14 @@ async function bild(Z, R, q, w, h) {
 }
 const unterschied = (A, i, B, j) => { const r = A[i] - B[j], g = A[i + 1] - B[j + 1], b = A[i + 2] - B[j + 2], a = A[i + 3] - B[j + 3]; return r * r + g * g + b * b + a * a; };
 /** Mittel m und Streuung v der Farben an den Punkten P: [Platz, Gewicht] */
-function unruhe(A, P) { const m = [0, 0, 0, 0]; let s = 0, g = 0; for (const [i, w] of P) { g += w; for (let c = 0; c < 4; c++) m[c] += A[i * 4 + c] * w; } for (let c = 0; c < 4; c++) m[c] /= g || 1; for (const [i, w] of P) for (let c = 0; c < 4; c++) s += w * (A[i * 4 + c] - m[c]) ** 2; return { v: s / (g || 1), m }; }
+export function unruhe(A, P) { const m = [0, 0, 0, 0]; let s = 0, g = 0; for (const [i, w] of P) { g += w; for (let c = 0; c < 4; c++) m[c] += A[i * 4 + c] * w; } for (let c = 0; c < 4; c++) m[c] /= g || 1; for (const [i, w] of P) for (let c = 0; c < 4; c++) s += w * (A[i * 4 + c] - m[c]) ** 2; return { v: s / (g || 1), m }; }
 /** Höchstens n Einträge, gleichmäßig verteilt, aber nicht im Takt eines Musters */
-const duenne = (P, n) => { if (P.length <= n) return P; const o = [], st = P.length / n; for (let i = 0; i < n; i++) o.push(P[Math.min(P.length - 1, Math.floor((i + ((i * 0.618034) % 1)) * st))]); return o; };
+export const duenne = (P, n) => { if (P.length <= n) return P; const o = [], st = P.length / n; for (let i = 0; i < n; i++) o.push(P[Math.min(P.length - 1, Math.floor((i + ((i * 0.618034) % 1)) * st))]); return o; };
 /**
  * Verschiebungen d, für die der Ring um die Lücke zum Ring um die Stelle nebenan passt: erst alle auf einem kleinen Bild, die besten dann fein bis auf Bruchteile eines Bildpunkts.
  * Ergebnis: {k: [{d, v}], v: Fehler im Verhältnis zu dem, den eine beliebige Stelle hätte, einfarbig}
  */
-async function stellen(Z, weitab) {
+export async function stellen(Z, weitab) {
   const { G, atme } = Z, { box: B, gr, mi } = G, rb = clamp(0.35 * mi, 6, 90), alles = Z.da.reduce((b, e) => union(b, e.genau), emptyBox()), F = grow(B, weitab * gr + 40), rand = 0.08 * gr + 2;
   const W = union([Math.max(F[0], alles[0] - rand), Math.max(F[1], alles[1] - rand), Math.min(F[2], alles[2] + rand), Math.min(F[3], alles[3] + rand)], grow(B, rb + 2)), q = Math.min(3, GROB / laengste(W)), w = Math.ceil(breite(W) * q), h = Math.ceil(hoehe(W) * q), N = w * h;
   const A = await bild(Z, W, q, w, h), O = maske(G, q, W[0], W[1], w, h), aus = new Uint8Array(N), leer = new Uint8Array(N); for (let i = 0; i < N; i++) { aus[i] = O[i] ? 0 : 1; leer[i] = A[i * 4 + 3] < 0.03 ? 1 : 0; }

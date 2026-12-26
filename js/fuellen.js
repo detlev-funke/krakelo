@@ -12,6 +12,7 @@ import { rechnet } from './standbild.js';
 import { istNass } from './aquarell.js';
 import { istMuster, mittel } from './muster.js';
 import { MOTIVTEILE } from './format.js';
+import { flickeFarbe, tausche, istAcryl, istWasser } from './farbflicken.js';
 import { ringe, kreise, drin } from './flaeche.js';
 import { rezeptIn, gussMittel } from './gussfuell.js';
 
@@ -20,6 +21,7 @@ function rdp2(p, t) {
   const n = p.length / 2, da = new Uint8Array(n), st = [[0, n - 1]]; da[0] = da[n - 1] = 1; while (st.length) { const [a, b] = st.pop(); let g = t, k = -1; for (let i = a + 1; i < b; i++) { const d = segDist(p[i * 2], p[i * 2 + 1], p[a * 2], p[a * 2 + 1], p[b * 2], p[b * 2 + 1]); if (d > g) { g = d; k = i; } } if (k > 0) { da[k] = 1; st.push([a, k], [k, b]); } }
   const o = []; for (let i = 0; i < n; i++) if (da[i]) o.push(p[i * 2], p[i * 2 + 1]); return o;
 }
+const hat = (e, f) => f(e) || (e.t === 'g' && e.c.some((c) => hat(c, f))), hatGuss = (e) => hat(e, istAcryl);
 /** Liegt das Element ganz im Umriss? T: Welt -> Umriss */
 const innen = (el, T, subs) => { for (const [x, M] of leaves(el)) { const Q = mul(T, M), b = localBox(x), geo = x.t === 's' ? x.p.filter((_, i) => i % 3 < 2) : [b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3]]; for (let i = 0; i < geo.length; i += 2) if (!drin(subs, ...apply(Q, geo[i], geo[i + 1]))) return false; } return true; };
 const farbeVon = (l) => { for (const e of l) for (const [x] of leaves(e)) if (x.f || x.c || x.k) { const c = [x.f, x.c, x.k].find((v) => typeof v === 'string' && v[0] === '#'); if (c) return c; } return null; };
@@ -167,22 +169,40 @@ export class Fuellen {
     const [x, y] = pts, p = rdp2(pts, 0.6), c = [p[0] - x, p[1] - y]; for (let i = 2; i < p.length; i += 2) c.push(...c.slice(-2), p[i] - x, p[i + 1] - y, p[i] - x, p[i + 1] - y); if (c.length < 14) return; c.push(...c.slice(-2), c[0], c[1], c[0], c[1]);
     const auf = { x, y, W, H, cam: { ...cam }, ebene: L.id, doc: app.store.doc, farbe: app.prefs.color, P: structuredClone(this.P) }; this.zahl++; this.reihe = this.reihe.then(() => this.umgebe(auf, [{ c: c.map(rund3), z: true }], true)).catch((e) => { app.cmd.fail(e); }).finally(() => { this.zahl--; });
   }
-  /** Setzt fort, was rings um den Umriss liegt. frei: selbst umfahren, dann darf Inneres ersetzt werden */
+  /** Setzt fort, was rings um den Umriss liegt. frei: selbst umfahren, dann darf Inneres ersetzt werden. alt: voriges Ergebnis (this.um), das eine andere Lösung ablöst */
   async umgebe(auf, subs, frei = false, nr = 0, alt = null) {
-    const S = app.store, da = () => S.doc === auf.doc && S.layers.find((l) => l.id === auf.ebene); let L = da(); if (!L) return; const m = this.lage(auf), T = inv(m), B = ringe(subs).b, { P } = auf, weg = new Set(alt ? [alt] : []);
-    if (frei && P.umraum) for (const e of L.items) { const b = boxOf(T, worldBox(e)); if (b[0] >= B[0] && b[1] >= B[1] && b[2] <= B[2] && b[3] <= B[3] && innen(e, T, subs)) weg.add(e.id); }
-    const quelle = S.layers.filter((l) => visible(l) && (P.quelle !== 'ebene' || l.id === L.id)), items = quelle.flatMap((l) => l.items).filter((e) => !weg.has(e.id)), fertig = this.meldung('Umgebung wird fortgesetzt'); let r;
-    try { const { ergaenze } = await import('./umgebung.js'); r = await ergaenze(items, { m, subs }, { art: P.umart, nr, male: (l, M, w, h) => { const x = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true }), env = { w, h, dpr: 1, assets: (id) => app.image(id), dark: false, leer: true }; for (const e of l) drawEl(x, e, M, env); return x.getImageData(0, 0, w, h); } }); } finally { fertig(); }
-    if (!(L = da()) || L.lock || !L.v || (alt && !L.items.some((e) => e.id === alt))) return;
-    if (r.leer) { if (!alt && weg.size) this.eigen(() => S.commit('Inhalt entfernen', { layers: S.layers.map((q) => (q === L ? { ...q, items: L.items.filter((e) => !weg.has(e.id)) } : q)) })); else app.toast(r.leer); return; }
-    const teile = r.teile.length && { id: uid(), t: 'p', m: [1, 0, 0, 1, 0, 0], subs, f: farbeVon(r.teile) || auf.farbe, k: null, s: 0, fu: { a: 'umgebung', c: r.teile } }, c = [...(teile ? [teile] : []), ...r.ganz]; if (!c.length) return; const id = alt || uid(), el = c.length === 1 ? { ...c[0], id, m: mul(m, c[0].m) } : { id, t: 'g', m, c };
-    let l; if (alt) l = L.items.map((e) => (e.id === alt ? el : e)); else { l = L.items.filter((e) => !weg.has(e.id)); const i = r.unter ? l.findIndex((e) => e.id === r.unter) : -1; l.splice(i < 0 ? l.length : i, 0, el); }
-    this.eigen(() => S.commit('Umgebung fortsetzen', { layers: S.layers.map((q) => (q === L ? { ...q, items: l } : q)) }, 'umgebung' + id)); S.merke(id); this.letzte = null; this.um = { id, auf, subs, frei, nr, zahl: r.varianten, art: r.art }; app.dispatchEvent(new CustomEvent('pref', { detail: 'fuellen' }));
+    const S = app.store, da = () => S.doc === auf.doc && S.layers.find((l) => l.id === auf.ebene); let L = da(); if (!L) return; const m = this.lage(auf), T = inv(m), B = ringe(subs).b, { P } = auf, weg = new Set();
+    // Ausgangslage: ohne das, was die vorige Lösung ergänzt oder geändert hat
+    const vorher = (l) => (!alt ? l.items : l.items.filter((e) => !alt.neu.includes(e.id)).map((e) => alt.ersatz.get(e) || e));
+    if (frei && P.umraum && !alt) for (const e of L.items) { const b = boxOf(T, worldBox(e)); if (b[0] >= B[0] && b[1] >= B[1] && b[2] <= B[2] && b[3] <= B[3] && innen(e, T, subs)) weg.add(e.id); }
+    const quelle = S.layers.filter((l) => visible(l) && (P.quelle !== 'ebene' || l.id === L.id)), alle = quelle.flatMap((l) => vorher(l).filter((e) => !weg.has(e.id)).map((el) => ({ el, frei: !l.lock }))), items = alle.map((e) => e.el), fertig = this.meldung('Umgebung wird fortgesetzt'), entfernt = alt ? alt.entfernt : weg.size > 0; let r, farbe;
+    try { const { ergaenze } = await import('./umgebung.js'); r = await ergaenze(items, { m, subs }, { art: P.umart, nr, male: (l, M, w, h) => { const x = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true }), env = { w, h, dpr: 1, assets: (id) => app.image(id), dark: false, leer: true }; for (const e of l) drawEl(x, e, M, env); return x.getImageData(0, 0, w, h); } });
+      farbe = await this.farbe(alle, { m, subs }, P.umart, !frei, r.leer && !entfernt && (!frei || P.umraum)); } finally { fertig(); }
+    if (!(L = da()) || L.lock || !L.v || (alt && this.umLetzte !== alt)) return; const mehr = farbe.map((l) => l[nr % l.length]);
+    if (r.leer && !mehr.length) { if (weg.size) this.eigen(() => S.commit('Inhalt entfernen', { layers: S.layers.map((q) => (q === L ? { ...q, items: L.items.filter((e) => !weg.has(e.id)) } : q)) })); else app.toast(r.leer); return; }
+    const neu = [], ersatz = new Map(), ebenen = new Map(S.layers.map((l) => [l, vorher(l).filter((e) => l !== L || !weg.has(e.id))]));
+    // Farbe zuerst: Sie ändert vorhandene Elemente oder liegt gleich über dem obersten Guss in der Lücke
+    for (const { tausch, neu: stuecke } of mehr) {
+      if (tausch) for (const [l, it] of ebenen) if (!l.lock) ebenen.set(l, it.map((e) => { const n = tausche(e, tausch); if (n !== e) ersatz.set(n, ersatz.get(e) || e); return n; }));
+      if (stuecke) { let ziel = L, platz = -1; for (const [l, it] of ebenen) if (quelle.includes(l) && !l.lock) it.forEach((e, i) => { if (hatGuss(e) && hits(boxOf(T, worldBox(e)), B)) { ziel = l; platz = i; } }); const it = ebenen.get(ziel).slice(), l = stuecke.map((e) => ({ ...e, id: uid(), m: mul(m, e.m) })); it.splice(platz < 0 ? it.length : platz + 1, 0, ...l); ebenen.set(ziel, it); neu.push(...l.map((e) => e.id)); }
+    }
+    if (!r.leer) {
+      const teile = r.teile.length && { id: uid(), t: 'p', m: [1, 0, 0, 1, 0, 0], subs, f: farbeVon(r.teile) || auf.farbe, k: null, s: 0, fu: { a: 'umgebung', c: r.teile } }, c = [...(teile ? [teile] : []), ...r.ganz];
+      if (c.length) { const id = uid(), el = c.length === 1 ? { ...c[0], id, m: mul(m, c[0].m) } : { id, t: 'g', m, c }, it = ebenen.get(L).slice(), i = r.unter ? it.findIndex((e) => e.id === r.unter) : -1; it.splice(i < 0 ? it.length : i, 0, el); ebenen.set(L, it); neu.push(id); }
+    } if (!neu.length && !ersatz.size) return;
+    const key = alt?.key || 'umgebung' + uid(); this.eigen(() => S.commit('Umgebung fortsetzen', { layers: S.layers.map((q) => ({ ...q, items: ebenen.get(q) })) }, key)); S.merke(neu.at(-1) || [...ersatz.keys()].at(-1).id); this.letzte = null;
+    this.um = { key, auf, subs, frei, nr, neu, ersatz, entfernt, zahl: Math.max(r.leer ? 1 : r.varianten, ...farbe.map((l) => l.length)), art: r.leer ? mehr[0].art : r.art }; app.dispatchEvent(new CustomEvent('pref', { detail: 'fuellen' }));
   }
-  /** Zuletzt Fortgesetztes, solange es noch da ist */
-  get umLetzte() { const u = this.um; return u && app.store.doc === u.auf.doc && app.store.layers.some((l) => l.id === u.auf.ebene && l.items.some((e) => e.id === u.id)) ? u : null; }
+  /** Lösungen für Aquarell und Acryl, je Art eine Liste. ersetzen: Fehlt nirgends etwas, wird ausgetauscht, was in der Stelle liegt */
+  async farbe(alle, gebiet, art, getippt, ersetzen) {
+    const arten = [istWasser, istAcryl].filter((f) => alle.some(({ el }) => hat(el, f))), o = []; if (!arten.length) return o;
+    const male = async (l, M, w, h) => { const { farbbild } = await import('./druck.js'); return farbbild(app, l, M, w, h); };
+    for (const tauschen of ersetzen ? [false, true] : [false]) for (const f of tauschen ? arten.slice().reverse() : arten) { if (tauschen && o.length) break; const l = await flickeFarbe(alle, gebiet, f, { male, getippt, ersetzen: tauschen }), passt = l.filter((x) => x.art === art); if (l.length) o.push(passt.length ? passt : l); } return o;
+  }
+  /** Zuletzt Fortgesetztes, solange es noch unverändert da ist */
+  get umLetzte() { const u = this.um; if (!u || app.store.doc !== u.auf.doc) return null; const da = new Set(), ids = new Set(); for (const l of app.store.layers) for (const e of l.items) { da.add(e); ids.add(e.id); } return u.neu.every((id) => ids.has(id)) && [...u.ersatz.keys()].every((e) => da.has(e)) ? u : null; }
   /** Andere Lösung für die zuletzt gefüllte Stelle. art: neue Art, sonst die nächste Variante */
-  variante(art = null) { const u = this.umLetzte; if (!u) return; if (art) u.auf.P.umart = art; const nr = art ? 0 : (u.nr + 1) % u.zahl; this.zahl++; this.reihe = this.reihe.then(() => this.umgebe(u.auf, u.subs, u.frei, nr, u.id)).catch((e) => { app.cmd.fail(e); }).finally(() => { this.zahl--; }); }
+  variante(art = null) { const u = this.umLetzte; if (!u) return; if (art) u.auf.P.umart = art; const nr = art ? 0 : (u.nr + 1) % u.zahl; this.zahl++; this.reihe = this.reihe.then(() => this.umgebe(u.auf, u.subs, u.frei, nr, u)).catch((e) => { app.cmd.fail(e); }).finally(() => { this.zahl--; }); }
 
   eigen(f) { this.selbst = true; try { f(); } finally { this.selbst = false; } }
   sagOffen(P) {
