@@ -59,6 +59,7 @@ export class Tools {
     const pan = this.space || (!knopf && (e.button === 1 || this.tool === 'hand')) || (e.pointerType === 'touch' && !this.fingerDraws() && !['auswahl', 'text', 'pipette', 'fuellen'].includes(this.tool) && !this.app.preview);
     if (pan) { this.mode = { t: 'pan', id: e.pointerId }; view.canvas.style.cursor = 'grabbing'; return; }
     if (e.button === 2 && e.pointerType !== 'pen') { app.dispatchEvent(new CustomEvent('menu', { detail: { x: e.clientX, y: e.clientY, world: view.toWorld(x, y) } })); return; }
+    if (app.preview?.pick) { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); return; }
     if (app.preview?.crank) { this.mode = { t: 'crank', id: e.pointerId, a: this.crankAngle(x, y) }; return; }
     if (app.preview) { this.mode = { t: 'movegen', id: e.pointerId, x, y }; return; }
     if (tool === 'stift') this.startStroke(e, x, y); else if (tool === 'acryl') this.startAcryl(e, x, y);
@@ -119,7 +120,7 @@ export class Tools {
     else if (m.um) { this.fuellen.umfahre(m.pts); view.request(); }
     else if (m.t === 'lasso' || m.t === 'rect') this.endSelect(m, x, y, e);
     else if (m.t === 'xf') this.endTransform(m);
-    else if (m.t === 'pick') { app.set('tool', this.prevTool || 'stift'); }
+    else if (m.t === 'pick') { if (app.preview) app.preview.pick?.fertig(); else app.set('tool', this.prevTool || 'stift'); }
     else if (m.t === 'fuell') this.fuellen.tippe(m.x, m.y);
     else if (m.t === 'symc') { app.symSchritt(null, m.alt); app.set('sym', app.prefs.sym); app.set('tool', 'stift'); }
     else if (m.t === 'text') app.dispatchEvent(new CustomEvent('text', { detail: { world: view.toWorld(x, y) } }));
@@ -309,7 +310,7 @@ export class Tools {
   }
   pick(x, y) {
     const v = this.view, d = v.dpr, q = v.ctx.getImageData(clamp(Math.round(x * d), 0, v.canvas.width - 1), clamp(Math.round(y * d), 0, v.canvas.height - 1), 1, 1).data;
-    this.app.set('color', rgbToHex(q[0], q[1], q[2]));
+    const c = rgbToHex(q[0], q[1], q[2]), p = this.app.preview?.pick; if (p) p.farbe(c); else this.app.set('color', c);
   }
 
   // ---------- Radieren ----------

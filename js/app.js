@@ -1,5 +1,6 @@
 // Gemeinsamer Anwendungszustand und Einstellungen.
 import { BRUSHES } from './brushes.js';
+import { SYMMETRIES } from './generators.js';
 const KEY = 'krakelo.prefs';
 const base = {
   tool: 'stift', brush: 'feder', color: '#1f2a6b', sizes: Object.fromEntries(BRUSHES.map((b) => [b.id, b.size])), opacity: 1,
@@ -30,7 +31,9 @@ export const app = new (class extends EventTarget {
     try { localStorage.setItem(KEY, JSON.stringify(p)); this.merken(); } catch { /* Speicher voll oder gesperrt */ }
   }
   /** Vor jeder Änderung an der Symmetrie aufrufen: macht sie rückgängig machbar. alt: Stand davor, key fasst einen Reglerzug zusammen */
-  symSchritt(key, alt = this.prefs.sym) { this.store.einstellung('Symmetrie ändern', { ...alt }, () => ({ ...this.prefs.sym }), (v) => this.set('sym', { ...v }), key); }
+  symSchritt(key, alt = this.prefs.sym) { this.store.einstellung('Symmetrie ändern', 'sym', { ...alt }, key); }
+  /** Setzt die Symmetrie aus dem Verlauf. Der kann aus einer fremden Datei stammen */
+  setSym(v) { const s = { ...base.sym }; for (const k in s) if (k === 'art' ? Object.hasOwn(SYMMETRIES, v?.art) : Number.isFinite(v?.[k])) s[k] = v[k]; s.n = Math.min(64, Math.max(1, Math.round(s.n))); s.tiefe = Math.min(12, Math.max(1, Math.round(s.tiefe))); this.set('sym', s); }
   get size() { return this.prefs.sizes[this.prefs.brush]; }
   setSize(v) { this.prefs.sizes[this.prefs.brush] = v; this.save(); this.dispatchEvent(new CustomEvent('pref', { detail: 'size' })); }
   setColor(c) {

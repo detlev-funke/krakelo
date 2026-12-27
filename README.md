@@ -9,6 +9,7 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - Radieren als Spur (auch nur ein Teil der Strichbreite), durchtrennen oder ganze Striche; der Knopf am Stift radiert mit jedem Werkzeug
 - **Vektorstriche** mit sieben Stufen (Auto, Roh bis Minimal, Form) und Glätteregler. Die Stufe gilt beim Zeichnen oder nachträglich, weil die Rohdaten erhalten bleiben.
 - **13 Stifte und Pinsel**, Aquarell mit Mischteller, physikalisch gerechnet: Strömung, Kapillarwirkung im Papier, Diffusion, Verdunstung mit dunklem Saum, Körnung, Ablagern und Anlösen, Mischung nach Kubelka-Munk. Acryl gießen und mischen: Farbe verdrängt Farbe, dazu Ziehen, Kämmen, Rühren, Kippen, Zellen und Schichtbecher
+- **Verlauf:** Rückgängig ohne Obergrenze, auch nach dem Schließen. Die Verlaufstafel springt zu jedem Schritt, und wer von dort weiterzeichnet, behält das Bisherige als andere Fassung. Gespeicherte Dateien enthalten den Verlauf, geteilte nur auf Wunsch.
 - **Flächen füllen:** antippen genügt. Die Grenze liegt bei Farbe, Kanten oder Linien mit einstellbarem Schwellwert, Lücken in der Linie lassen sich schließen. Gefüllt wird einfarbig, mit Verlauf, sieben Mustern oder einem eigenen Motiv, alles als Vektor. Dazu kommen Aquarell mit dunklem Saum und Acryl als Marmor, Ringe oder Zellen, das sich danach weiter ziehen lässt. Alles ist nachträglich regelbar
 - **Umgebung fortsetzen:** eine Lücke umfahren, und Krakelo ergänzt darin die Muster, Linien und Farbflächen ringsum, auch Aquarell und Acryl. Rein vektorbasiert, bei mehreren Lösungen wählbar
 - **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
@@ -42,7 +43,8 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/vectorize.js` | Glätten, Kurven einpassen, Formen erkennen |
 | `js/livestrich.js` | Der entstehende Strich: nur die Spitze rechnen und malen |
 | `js/brushes.js`, `js/scene.js` | Pinselgeometrie, Zeichnen, Treffertest, Radieren |
-| `js/model.js` | unveränderliches Dokumentmodell, Rückgängig |
+| `js/model.js` | unveränderliches Dokumentmodell |
+| `js/verlauf.js` | Rückgängig: Schritte als Unterschiede, Ablage, andere Fassungen |
 | `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |
 | `js/acryl.js`, `js/rund.js`, `js/acrylgl.js` | Acryl: Rückverfolgung, kleinster Krümmungsradius, Vorschau auf der Grafikeinheit |
 | `js/radwerk.js`, `js/radzeug.js` | Spirograph für Acryl: Bahn in Fäden und Züge auflösen, Vorschau und Kurbel |

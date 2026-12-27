@@ -14,17 +14,27 @@ export const FORMAT = 1;
 const FAR = 1e9, DEEP = 200;
 /** Mehr Elemente hat kein Füllmotiv */
 export const MOTIVTEILE = 2000;
-/** Dokument -> einfaches Objekt. Geteilte Geometrien (Ornamente, Kopien) stehen nur einmal in "geo". */
-export function pack(doc) {
-  const geo = [], idx = new Map(), ref = (a) => { let i = idx.get(a); if (i == null) { i = geo.length; idx.set(a, i); geo.push(a); } return i; }, used = new Set();
-  const el = (e) => {
-    const { id, ...o } = e; if (e.fu?.c) o.fu = { ...e.fu, c: e.fu.c.map(el) }; if (e.t === 's') o.p = ref(e.p); else if (e.t === 'p') o.subs = ref(e.subs); else if (e.t === 'a' && (e.form || e.um)) o[e.form ? 'form' : 'um'] = ref(e.form || e.um); else if (e.t === 'g') o.c = e.c.map(el); else if (e.t === 'i') used.add(e.a); if (e.fl) o.fl = e.fl.map(({ s, d }) => ({ s: ref(s), d }));
-    return o;
+/** Packt Elemente: ref(Geometrie) liefert ihren Platz in "geo", bild(Kennung) meldet benutzte Bilder */
+export function packer(ref, bild) {
+  const el = ({ id, ...e }) => { for (const k in e) if (e[k] !== null && typeof e[k] === 'object' || k === 'a') e[k] = feld(e, k, e[k]); return e; };
+  const feld = (e, k, v) => {
+    if (!v) return v; const t = e.t; if ((k === 'p' && t === 's') || (k === 'subs' && t === 'p') || (t === 'a' && (k === 'form' || k === 'um'))) return ref(v);
+    if (k === 'fu' && v.c) return { ...v, c: v.c.map(el) }; if (k === 'c' && t === 'g') return v.map(el); if (k === 'a' && t === 'i') bild?.(v); if (k === 'fl') return v.map(({ s, d }) => ({ s: ref(s), d })); return v;
   };
-  const layers = doc.layers.map((l) => ({ ...l, items: l.items.map(el) }));
-  return { id: doc.id, name: doc.name, created: doc.created, modified: doc.modified, paper: doc.paper, cam: doc.cam, layers, geo, assets: Object.fromEntries(Object.entries(doc.assets).filter(([k]) => used.has(k))) };
+  el.feld = feld; return el;
 }
-export const stringify = (docs) => JSON.stringify({ format: 'krakelo', version: FORMAT, docs: docs.map(pack) });
+/** Kennungen aller Bilder, die in den Ebenen vorkommen */
+export function bilderIn(layers) { const da = new Set(), geh = (e) => { if (e.t === 'i') da.add(e.a); else if (e.t === 'g') e.c.forEach(geh); e.fu?.c?.forEach(geh); }; for (const l of layers) l.items.forEach(geh); return da; }
+/**
+ * Dokument -> einfaches Objekt. Geteilte Geometrien (Ornamente, Kopien) stehen nur einmal in "geo".
+ * Ein Verlauf {pos, s} kommt mit, wenn er im Dokument steht. bilder: auch solche behalten, die nur noch der Verlauf braucht
+ */
+export function pack(doc, { bilder = false } = {}) {
+  const geo = [], idx = new Map(), used = new Set(), v = doc.verlauf?.s.length ? doc.verlauf : null;
+  const el = packer((a) => { let i = idx.get(a); if (i == null) { i = geo.length; idx.set(a, i); geo.push(a); } return i; }, (a) => used.add(a)), layers = doc.layers.map((l) => ({ ...l, items: l.items.map(el) }));
+  return { id: doc.id, name: doc.name, created: doc.created, modified: doc.modified, paper: doc.paper, cam: doc.cam, layers, geo, assets: bilder || v ? doc.assets : Object.fromEntries(Object.entries(doc.assets).filter(([k]) => used.has(k))), ...(v && { verlauf: { pos: v.pos, s: v.s.map((j) => JSON.parse(j)) } }) };
+}
+export const stringify = (docs, opt) => JSON.stringify({ format: 'krakelo', version: FORMAT, docs: docs.map((d) => pack(d, opt)) });
 
 const ok = (v) => Number.isFinite(v) && Math.abs(v) <= FAR;
 const num = (v, d, a = -1e15, b = 1e15) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
@@ -32,10 +42,10 @@ const str = (v, d, n = 200) => (typeof v === 'string' ? v.slice(0, n) : d);
 const col = (v, d) => (isHex(v) ? v.toLowerCase() : d);
 const PAPERS = ['blank', 'kariert', 'liniert', 'punkte', 'aquarell'], BL = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'];
 const KEY = /^[\w-]{1,40}$/;
-export function unpack(d) {
-  if (!d || typeof d !== 'object' || !Array.isArray(d.layers)) throw new Error('Keine gültige Krakelo-Datei.');
-  const rawGeo = Array.isArray(d.geo) ? d.geo : [], cache = new Map(), assets = {};
-  for (const [k, a] of Object.entries(d.assets || {})) if (KEY.test(k) && k !== '__proto__' && typeof a?.src === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(a.src)) assets[k] = { src: a.src, w: num(a.w, 1, 1, 1e5), h: num(a.h, 1, 1, 1e5) };
+const papier = (p) => ({ k: PAPERS.includes(p?.k) ? p.k : 'blank', c: col(p?.c, '#ffffff') });
+/** Prüft Elemente aus fremden Daten. g: Liste der geteilten Geometrien, assets: vorhandene Bilder */
+export function leser(g, assets) {
+  const rawGeo = Array.isArray(g) ? g : [], cache = new Map();
   /** Punktliste oder Index darauf. Gleicher Index ergibt dasselbe Array, damit Kopien ihre Geometrie weiter teilen. */
   const geo = (v, kind) => {
     if (Array.isArray(v)) return kind(v);
@@ -83,12 +93,22 @@ export function unpack(d) {
       default: return null;
     }
   };
-  const layers = d.layers.slice(0, 500).map((l, i) => ({ id: uid(), n: str(l?.n, 'Ebene ' + (i + 1), 120), v: l?.v !== false, o: num(l?.o, 1, 0, 1), lock: !!l?.lock, b: BL.includes(l?.b) ? l.b : 'normal', items: (Array.isArray(l?.items) ? l.items : []).map((e) => el(e)).filter(Boolean) }));
+  /** items: schon geprüfte Elemente */
+  const ebene = (l, i, items) => ({ id: uid(), n: str(l?.n, 'Ebene ' + (i + 1), 120), v: l?.v !== false, o: num(l?.o, 1, 0, 1), lock: !!l?.lock, b: BL.includes(l?.b) ? l.b : 'normal', items: items || (Array.isArray(l?.items) ? l.items : []).map((e) => el(e)).filter(Boolean) });
+  return { el: (e) => el(e), ebene, papier };
+}
+export function unpack(d) {
+  if (!d || typeof d !== 'object' || !Array.isArray(d.layers)) throw new Error('Keine gültige Krakelo-Datei.');
+  const assets = {};
+  for (const [k, a] of Object.entries(d.assets || {})) if (KEY.test(k) && k !== '__proto__' && typeof a?.src === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(a.src)) assets[k] = { src: a.src, w: num(a.w, 1, 1, 1e5), h: num(a.h, 1, 1, 1e5) };
+  const { ebene } = leser(d.geo, assets), layers = d.layers.slice(0, 500).map((l, i) => ebene(l, i));
   if (!layers.length) throw new Error('Die Datei enthält keine Ebenen.');
   return {
     id: KEY.test(d.id) && typeof d.id === 'string' ? d.id : uid(), name: str(d.name, '', 120).trim() || 'Ohne Titel', created: num(d.created, Date.now(), 0, Date.now()), modified: num(d.modified, Date.now(), 0, Date.now()),
-    paper: { k: PAPERS.includes(d.paper?.k) ? d.paper.k : 'blank', c: col(d.paper?.c, '#ffffff') }, layers, assets,
+    paper: papier(d.paper), layers, assets,
     cam: { x: num(d.cam?.x, 0), y: num(d.cam?.y, 0), z: num(d.cam?.z, 1, 1e-7, 1e10) },
+    // Schritte bleiben Text und werden erst geprüft, wenn man zu ihnen zurückgeht (verlauf.js)
+    ...(Array.isArray(d.verlauf?.s) && d.verlauf.s.length && { verlauf: { pos: Math.round(num(d.verlauf.pos, 0, 0, d.verlauf.s.length)), s: d.verlauf.s.map((q) => JSON.stringify(q)) } }),
   };
 }
 /** Text einer .krakelo-Datei -> Dokumente */

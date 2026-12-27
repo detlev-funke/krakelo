@@ -16,6 +16,8 @@ export const RADGRENZE = 9000;
 export const RADARTEN = { giessen: 'Gießen', ziehen: 'Ziehen', beides: 'Beides' };
 export const RADWERK = { art: 'giessen', rate: 100, leer: 0, wechsel: 1, b: 5, kraft: 0.8, r2: 36, d2: 0.6 };
 /** Radius des Fadens bei mittlerem Tempo, Maß der Figur: Die Farbmenge je Strecke ist sein Quadrat */
+/** Ausflussrate, bei der ein Faden diesen Radius hat, höchstens der übliche */
+export const rateFuer = (r) => Math.max(5, Math.min(100, Math.round((r / 1.6) ** 2 * 100)));
 export const fadenRadius = (rate) => 1.6 * Math.sqrt(rate / 100);
 const klemm = (v, a, b) => Math.min(b, Math.max(a, v));
 

@@ -33,7 +33,7 @@ const suchen = async (p) => { await p.evaluate(() => document.querySelectorAll('
 const version = async (p) => { await befehl(p, 'Einstellungen'); const t = await p.locator('dialog[open] .note', { hasText: 'Version' }).first().textContent(); await p.keyboard.press('Escape'); return t; };
 const strich = async (p, y = 300) => { await p.mouse.move(300, y); await p.mouse.down(); for (let i = 1; i < 12; i++) await p.mouse.move(300 + i * 20, y + (i % 3) * 9); await p.mouse.up(); };
 /** Zahl der Elemente im zuletzt gespeicherten Scribble */
-const gespeichert = (p) => p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('krakelo'); r.onsuccess = () => { const q = r.result.transaction('data').objectStore('data').getAll(); q.onsuccess = () => { r.result.close(); ok(q.result.map((j) => JSON.parse(j).docs[0].layers.reduce((n, l) => n + l.items.length, 0))); }; }; }));
+const gespeichert = (p) => p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('krakelo'); r.onsuccess = () => { const q = r.result.transaction('data').objectStore('data').getAll(); q.onsuccess = () => { r.result.close(); ok(q.result.map((j) => JSON.parse(j)).filter((j) => j.docs).map((j) => j.docs[0].layers.reduce((n, l) => n + l.items.length, 0))); }; }; }));
 const BEREIT = /neue Version.*bereit/i;
 
 describe('PWA', { concurrency: 3 }, () => {

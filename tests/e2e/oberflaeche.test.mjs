@@ -5,7 +5,7 @@ import { mitApp } from './helfer.mjs';
 import { GENERATORS, LSYS, SYMMETRIES, defaults, generate, cleanGen, spiroAt, symmetry } from '../../js/generators.js';
 
 const GROESSEN = { Schreibtisch: [1280, 800], iPhone: [390, 844], quer: [844, 390], Tablet: [820, 1180], klein: [360, 640], winzig: [320, 568] };
-const TAFELN = ['pinsel', 'farbe', 'glaette', 'ebenen', 'papier', 'w-ornament', 'w-teller', 'gen-spiro'];
+const TAFELN = ['pinsel', 'farbe', 'glaette', 'ebenen', 'papier', 'verlauf', 'w-ornament', 'w-teller', 'gen-spiro'];
 const DOCKS = ['stift', 'radierer', 'auswahl', 'alles', 'hand', 'text', 'pipette', 'symmetrie'];
 const befehl = (app, id) => app((q) => window.krakelo.run(q), id);
 

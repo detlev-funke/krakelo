@@ -10,7 +10,8 @@ import * as D from './dialogs.js';
 import { DebugRec } from './debugrec.js';
 import { Updater } from './update.js';
 import { storage, channel } from './storage.js';
-import { parse, stringify, fromLink } from './format.js';
+import { parse, stringify, fromLink, bilderIn } from './format.js';
+import { ablegen } from './verlauf.js';
 import * as standbild from './standbild.js';
 import { kannThreads, beiArbeit, arbeit } from './werk.js';
 import { vorbereiten } from './acryl.js';
@@ -50,7 +51,7 @@ const tab = uid(), S = () => app.store;
 /** Bilder eines Dokuments laden, unabhängig davon, welches gerade offen ist */
 const pictures = async (doc) => {
   const m = new Map();
-  await Promise.all(Object.entries(doc.assets).map(async ([id, a]) => { const c = app.assets.get(id); if (c?.width) { m.set(id, c); return; } const im = new Image(); im.src = a.src; try { await im.decode(); m.set(id, im); } catch { /* unlesbar: bleibt leer */ } }));
+  await Promise.all([...bilderIn(doc.layers)].filter((id) => doc.assets[id]).map(async (id) => { const a = doc.assets[id], c = app.assets.get(id); if (c?.width) { m.set(id, c); return; } const im = new Image(); im.src = a.src; try { await im.decode(); m.set(id, im); } catch { /* unlesbar: bleibt leer */ } }));
   return (id) => m.get(id) || null;
 };
 /** ruhig: in Häppchen, und undefined, falls derweil gezeichnet wird */
@@ -68,29 +69,40 @@ const unsaved = () => (S().dirty || S().doc.altesBild) && (S().doc.saved || S().
 /** nebenbei: Das Speichern war nicht verlangt und darf keinen Strich stören. Ist trotzdem keine Zeit mehr, bleibt erst einmal das alte Vorschaubild */
 const save = async (nebenbei) => {
   clearTimeout(timer); const doc = S().doc; if (!unsaved()) { since = 0; return true; }
-  const seit = since, eilt = nebenbei && app.tools.beschaeftigt(); since = 0; S().dirty = false;
+  const V = S().verlauf, seit = since, eilt = nebenbei && app.tools.beschaeftigt(); since = 0; S().dirty = false;
   try {
     const st = await storage();
     if (eilt) doc.altesBild = true;
     else if (doc.modified !== doc.stand || !doc.thumb || doc.altesBild) { const t = await thumb(doc, nebenbei); if (t === undefined) { if (S().doc === doc) { S().dirty = true; since = seit; later(); return true; } } else { doc.thumb = t; doc.altesBild = false; } }
     // Ab hier ohne Unterbrechung: Inhalt, Zeit und Name gehören zusammen
-    const at = doc.modified, view = doc.saved && at === doc.stand, put = (o) => st.put(metaOf(doc, doc.thumb), stringify([doc]), o);
+    const at = doc.modified, view = doc.saved && at === doc.stand, put = async (o, alles) => {
+      const leg = async () => { const verlauf = V.offen(alles), rev = await st.put(metaOf(doc, doc.thumb), stringify([doc], { bilder: !V.aus }), { ...o, verlauf }); verlauf.fertig(); return rev; };
+      // Kein Platz mehr: lieber die Zeichnung ohne Verlauf sichern als gar nicht
+      try { return await leg(); } catch (e) { if (e.name !== 'QuotaExceededError' || V.aus) throw e; V.aus = true; const rev = await leg(); app.toast('Der Speicherplatz ist voll. Die Zeichnung ist gesichert, aber Rückgängig gilt nur noch, bis du sie schließt.'); return rev; }
+    };
     try { doc.rev = await put({ base: doc.rev ?? null, ...(view ? { rev: doc.rev } : {}) }); }
     catch (e) {
       if (e.name !== 'Konflikt') throw e;
       if (view) { refresh(); return true; } // Nur der Bildausschnitt ist anders: die neuere Fassung bleibt unberührt
-      if (e.weg) doc.rev = await put(); // anderswo gelöscht, hier weitergezeichnet
-      else { doc.id = uid(); doc.name = `${doc.name.slice(0, 100)} (2. Fenster)`; doc.rev = await put(); ui.syncHead(); app.toast('Dieses Scribble wurde auch in einem anderen Fenster geändert. Deine Fassung liegt jetzt als eigene Kopie vor.'); }
+      if (e.weg) doc.rev = await put({}, true); // anderswo gelöscht, hier weitergezeichnet
+      else { doc.id = uid(); doc.name = `${doc.name.slice(0, 100)} (2. Fenster)`; doc.rev = await put({}, true); ui.syncHead(); app.toast('Dieses Scribble wurde auch in einem anderen Fenster geändert. Deine Fassung liegt jetzt als eigene Kopie vor.'); }
     }
     doc.saved = true; doc.stand = at; app.prefs.lastDoc = doc.id; app.save(); try { if (JSON.parse(localStorage.getItem(NOT))?.id === doc.id) localStorage.removeItem(NOT); } catch { /* egal */ } if (!view) channel?.postMessage({ saved: doc.id, tab }); standbild.merke(app); if (doc.altesBild && S().doc === doc) later();
     return true;
   } catch (e) { if (S().doc === doc) S().dirty = true; app.debug.add('FEHLER', 'Speichern: ' + e); app.toast('Speichern fehlgeschlagen. Sichere das Scribble als Datei.', ['Sichern', () => app.cmd.run('speichern')]); return false; }
 };
 // Beim Verlassen der Seite bricht der Browser laufendes Speichern ab. Offenes kommt deshalb sofort in den localStorage und beim nächsten Start zurück
-const NOT = 'krakelo.notfall', notfall = () => { const d = S().doc; if (d.modified === d.stand || !(d.saved || d.keep || d.layers.some((l) => l.items.length))) return; try { localStorage.setItem(NOT, JSON.stringify({ id: d.id, rev: d.rev ?? null, json: stringify([d]) })); } catch { /* zu groß: dann bleibt es beim gewöhnlichen Speichern */ } };
+const NOT = 'krakelo.notfall', notfall = () => { const d = S().doc; if (d.modified === d.stand || !(d.saved || d.keep || d.layers.some((l) => l.items.length))) return; const V = S().verlauf, n = { id: d.id, rev: d.rev ?? null }; let v; try { v = V.offen(false, true); } catch { /* dann ohne */ }
+  // Zu groß? Dann ohne die neuen Schritte, sonst bleibt es beim gewöhnlichen Speichern
+  for (const o of [v && !V.aus && { v }, {}]) if (o) try { localStorage.setItem(NOT, JSON.stringify({ ...n, json: stringify([d], { bilder: !V.aus }), ...o })); return; } catch { /* weiter */ } };
 const gerettet = async () => {
   let n; try { n = JSON.parse(localStorage.getItem(NOT)); } catch { /* unlesbar */ } if (!n) return null; const [d] = parse(n.json), alt = await load(n.id).catch(() => null);
-  if (alt && alt.modified >= d.modified) { localStorage.removeItem(NOT); return null; } return Object.assign(d, { id: n.id, keep: true, ...(alt && { saved: true, rev: n.rev, stand: alt.modified }) });
+  if (alt && alt.modified >= d.modified) { localStorage.removeItem(NOT); return null; } 
+  const v = n.v, da = alt?.verlauf?.s || [], s = da.slice(0, v?.n); if (v) for (const [i, j] of v.neu) s[i] = j;
+  // Die Schritte seit dem letzten Speichern liegen bei. Fehlen sie, wird daraus ein einziger
+  if (v && (alt ? alt.rev === n.rev : n.rev === null) && s.length === v.n && !s.includes(undefined)) d.verlauf = { pos: v.pos, s, fest: Math.min(da.length, v.n, ...v.neu.map(([i]) => i)) };
+  else if (alt) { const T = new Store(alt); T.commit('Wiederhergestellt', { layers: d.layers, paper: d.paper }); d.assets = { ...alt.assets, ...d.assets }; d.verlauf = T.verlauf.mit(); }
+  return Object.assign(d, { id: n.id, keep: true, ...(alt && { saved: true, rev: n.rev, stand: alt.modified }) });
 };
 /** Legt das offene Scribble ab; false, wenn das nicht gelang */
 app.saveNow = () => (saving = saving.then(() => save()));
@@ -109,7 +121,7 @@ const settled = async () => {
 /** Wechsel nacheinander ausführen, damit der letzte Klick gewinnt */
 const queue = (f) => { const p = switching.then(f); switching = p.catch(() => {}); return p; };
 const show = (doc) => { app.preview?.cancel(); app.assets.clear(); app.store.load(doc); app.view.cam = { ...doc.cam }; app.view.live = null; app.view.hidden = null; app.view.redraw(); ui.syncZoom(); };
-const load = async (id) => { const r = await (await storage()).load(id); if (!r) return null; const [d] = parse(r.json); return Object.assign(d, { id, saved: true, rev: r.rev, stand: d.modified }); };
+const load = async (id) => { const r = await (await storage()).load(id); if (!r) return null; const [d] = parse(r.json); return Object.assign(d, { id, saved: true, rev: r.rev, stand: d.modified, verlauf: r.verlauf }); };
 /** Übernimmt eine neuere Fassung aus einem anderen Fenster, solange hier nichts Eigenes offen ist */
 const refresh = () => queue(async () => {
   const doc = S().doc; if (!doc.saved) return; const d = await load(doc.id).catch(() => null);
@@ -131,7 +143,7 @@ app.importDocs = (docs) => queue(async () => {
   if (!docs?.length) throw new Error('Die Datei enthält keine Scribbles.');
   const st = await storage(), have = new Set((await st.list()).map((m) => m.id));
   for (const d of docs) { if (have.has(d.id) || d.id === S().doc.id) d.id = uid(); have.add(d.id); }
-  for (const d of docs.slice(1)) await st.put(metaOf(d, await thumb(d)), stringify([d]));
+  for (const d of docs.slice(1)) await ablegen(st, metaOf(d, await thumb(d)), d);
   await settled(); show(docs[0]); docs[0].keep = true; S().dirty = true; await app.saveNow(); app.toast(docs.length > 1 ? `${docs.length} Scribbles importiert.` : `„${docs[0].name}“ geöffnet.`);
 });
 /** Öffnet Dateien der Reihe nach; eine unlesbare hält die übrigen nicht auf */
@@ -207,12 +219,14 @@ function commands() {
   const C = (app.cmd = new Commands(app)), S = app.store, v = app.view, has = { when: () => S.sel.size > 0 }, many = { when: () => S.sel.size > 1, need: 'Dafür mindestens zwei Elemente auswählen.' };
   const tool = (t) => () => { if (app.preview) app.preview.cancel(); if ((['ornament', 'teller'].includes(ui.open) && t !== 'stift') || (ui.open === 'fuellen' && t !== 'auswahl')) ui.close(); app.set('tool', t); };
   C.add('palette', 'Befehlspalette', 'Allgemein', ['Mod+K', 'Mod+Shift+P'], () => C.palette(), { hidden: true });
-  C.add('undo', 'Rückgängig', 'Bearbeiten', 'Mod+Z', () => { if (app.preview) { app.preview.undo(); return; } const l = S.undo(); if (!l) app.toast('Nichts mehr rückgängig zu machen.'); }, { repeat: true });
+  C.add('undo', 'Rückgängig', 'Bearbeiten', 'Mod+Z', () => { if (app.preview) { app.preview.undo(); return; } const l = S.undo(); if (l === null) app.toast('Nichts mehr rückgängig zu machen.'); }, { repeat: true });
+  C.add('verlauf', 'Verlauf', 'Ansicht', 'U', () => ui.toggle('verlauf'), { words: 'historie schritte zurückgehen rückgängig zeitleiste undo' });
+  C.add('verlaufweg', 'Verlauf löschen', 'Bearbeiten', null, async () => { const n = S.verlauf.zahl; if (!n) { app.toast('Es gibt noch keinen Verlauf.'); return; } if (!(await ask('Verlauf löschen?', `${n === 1 ? 'Ein Schritt wird' : `${n.toLocaleString('de')} Schritte werden`} endgültig vergessen. Das Bild bleibt, wie es ist, lässt sich aber nicht mehr zurücknehmen.`, 'Löschen', true))) return; S.ohneVerlauf(); await app.saveNow(); app.toast('Der Verlauf ist gelöscht.'); }, { words: 'rückgängig schritte historie undo vergessen speicherplatz' });
   C.add('redo', 'Wiederholen', 'Bearbeiten', ['Mod+Shift+Z', 'Mod+Y'], () => { if (app.preview) app.preview.redo(); else S.redo(); }, { repeat: true });
   C.add('w-stift', 'Zeichnen', 'Werkzeug', ['P', 'B'], tool('stift'), { words: 'stift pinsel' }); C.add('w-radierer', 'Radieren', 'Werkzeug', 'E', tool('radierer'), { words: 'löschen' });
   C.add('w-fuellen', 'Fläche füllen', 'Werkzeug', 'K', () => { if (app.prefs.tool === 'fuellen') { ui.toggle('fuellen'); return; } const auf = ui.open === 'fuellen'; tool('fuellen')(); if (auf) ui.panel('fuellen'); }, { words: 'farbe eimer kübel muster verlauf schraffur aquarell acryl marmor' }); C.add('fuelltafel', 'Inhalt und Grenze der Füllung', 'Ansicht', 'Shift+K', () => ui.toggle('fuellen'), { words: 'muster verlauf schwellwert lücken' }); C.add('umgebung', 'Umgebung fortsetzen', 'Werkzeug', null, () => { tool('fuellen')(); app.prefs.fuellen.inhalt = 'umgebung'; app.set('fuellen', app.prefs.fuellen); }, { words: 'inhaltsbasiert füllen lücke ergänzen reparieren muster linien' }); C.add('fuellmotiv', 'Auswahl als Füllmotiv', 'Auswahl', null, () => app.tools.fuellen.motivAusAuswahl(), { ...has, words: 'kachel muster fläche' });
   C.add('w-auswahl', 'Auswählen', 'Werkzeug', 'V', tool('auswahl'), { words: 'lasso markieren selektieren' }); C.add('w-hand', 'Blatt verschieben', 'Werkzeug', 'H', tool('hand'));
-  C.add('w-text', 'Text setzen', 'Werkzeug', 'T', tool('text')); C.add('pipette', 'Farbe aufnehmen', 'Werkzeug', 'I', () => { app.tools.prevTool = app.prefs.tool === 'pipette' ? 'stift' : app.prefs.tool; app.set('tool', 'pipette'); }, { words: 'pipette' });
+  C.add('w-text', 'Text setzen', 'Werkzeug', 'T', tool('text')); C.add('pipette', 'Farbe aufnehmen', 'Werkzeug', 'I', () => { if (app.preview) { app.preview.nimm(); return; } app.tools.prevTool = app.prefs.tool === 'pipette' ? 'stift' : app.prefs.tool; app.set('tool', 'pipette'); }, { words: 'pipette' });
   C.add('w-bild', 'Bild einfügen', 'Einfügen', 'Mod+Shift+I', async () => { const f = await pickFile('image/*', true); if (f.length) await app.openFiles(f); }, { words: 'foto' });
   C.add('w-ornament', 'Ornamente und Fraktale', 'Werkzeug', 'O', () => ui.toggle('ornament'), { words: 'symmetrie kaleidoskop spirograph' }); C.add('w-acryl', 'Acryl gießen und mischen', 'Werkzeug', 'Y', () => { if (app.prefs.tool === 'acryl' && ui.open === 'acryl') { ui.close(); return; } app.set('tool', 'acryl'); if (ui.open !== 'acryl') ui.panel('acryl'); }, { words: 'pouring marmorieren fließen rühren' }); C.add('acrylzellen', 'Acryl: Zellen aufsteigen lassen', 'Acryl', null, () => app.tools.zellen(), { words: 'blasen silikon' });
   const symAn = { when: () => app.prefs.sym.art !== 'aus', need: 'Es ist keine Symmetrie eingeschaltet.' };
@@ -230,7 +244,7 @@ function commands() {
     const id = l[app.prefs.tool === 'auswahl' && S.sel.size === 1 ? (l.indexOf([...S.sel][0]) + 1) % l.length : 0]; app.set('tool', 'auswahl'); S.select([id]);
     const b = boxOfAll(S.selected()), [x0, y0] = v.toScreen(b[0], b[1]), [x1, y1] = v.toScreen(b[2], b[3]); if (x1 < 0 || y1 < 0 || x0 > v.W || y0 > v.H) v.setCam({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 });
   }, { words: 'zuletzt gezeichnet voriger strich markieren', repeat: true });
-  C.add('nichts', 'Auswahl aufheben', 'Auswahl', 'Escape', () => { if (app.preview) app.preview.cancel(); else if (app.tools.mode) app.tools.cancel(); else if (S.sel.size) S.select([]); else if (ui.open) ui.close(); });
+  C.add('nichts', 'Auswahl aufheben', 'Auswahl', 'Escape', () => { if (app.preview?.pick) app.preview.nimm(null); else if (app.preview) app.preview.cancel(); else if (app.tools.mode) app.tools.cancel(); else if (S.sel.size) S.select([]); else if (ui.open) ui.close(); });
   C.add('kopieren', 'Kopieren', 'Bearbeiten', 'Mod+C', () => { app.copy(); app.toast('Kopiert.'); }, has); C.add('ausschneiden', 'Ausschneiden', 'Bearbeiten', 'Mod+X', () => { app.copy(true); S.removeSel(); }, has);
   C.add('einfuegen', 'Einfügen', 'Bearbeiten', 'Mod+V', async (at) => {
     let pic = null, t = null;
@@ -266,7 +280,7 @@ function commands() {
   C.add('zen', 'Oberfläche ausblenden', 'Ansicht', 'Shift+Z', () => document.body.classList.toggle('zen'), { words: 'vollbild zen' }); C.add('vollbild', 'Vollbild', 'Ansicht', 'F', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()), { when: () => !!document.documentElement.requestFullscreen, need: 'Dieser Browser erlaubt kein Vollbild.' });
   C.add('neu', 'Neues Gekrakel', 'Datei', 'Mod+Alt+N', () => app.newDoc()); C.add('galerie', 'Alle Scribbles', 'Datei', 'Mod+Shift+O', () => D.gallery()); C.add('umbenennen', 'Umbenennen', 'Datei', 'F2', async () => { const n = await askText('Scribble umbenennen', S.doc.name); if (n?.trim()) app.renameDoc(n.trim()); });
   C.add('oeffnen', 'Datei öffnen …', 'Datei', 'Mod+O', async () => { const f = await pickFile('', true); if (f.length) await app.openFiles(f); }, { words: 'import krakelo laden' });
-  C.add('speichern', 'Als .krakelo speichern', 'Datei', 'Mod+S', async () => { await app.saveNow(); const f = await makeFile(app, 'krakelo'); if (window.showSaveFilePicker) { try { const q = await showSaveFilePicker({ suggestedName: f.name, types: [{ description: 'Krakelo-Datei', accept: { 'application/x-krakelo+json': ['.krakelo'] } }] }), w = await q.createWritable(); await w.write(f); await w.close(); app.toast('Gespeichert.'); return; } catch (e) { if (e.name === 'AbortError') return; } } download(f); }, { words: 'export json sichern' });
+  C.add('speichern', 'Als .krakelo speichern', 'Datei', 'Mod+S', async () => { await app.saveNow(); const f = await makeFile(app, 'krakelo', { verlauf: true }); if (window.showSaveFilePicker) { try { const q = await showSaveFilePicker({ suggestedName: f.name, types: [{ description: 'Krakelo-Datei', accept: { 'application/x-krakelo+json': ['.krakelo'] } }] }), w = await q.createWritable(); await w.write(f); await w.close(); app.toast('Gespeichert.'); return; } catch (e) { if (e.name === 'AbortError') return; } } download(f); }, { words: 'export json sichern' });
   C.add('exportpng', 'Als PNG exportieren', 'Datei', null, async () => download(await makeFile(app, 'png'))); C.add('exportsvg', 'Als SVG exportieren', 'Datei', null, async () => download(await makeFile(app, 'svg'))); C.add('teilen', 'Teilen', 'Datei', 'Mod+E', () => D.share(), { words: 'export senden drucken poster din a4 a3 dpi' }); C.add('sicherung', 'Alle Scribbles sichern', 'Datei', null, () => D.backup());
   C.add('einstellungen', 'Einstellungen', 'Allgemein', 'Mod+,', () => D.settings(), { words: 'tastenkürzel shortcuts' }); C.add('theorie', 'Theorie-Handbuch', 'Allgemein', null, () => { window.open('./theorie.html', '_blank', 'noopener'); }, { words: 'hilfe anleitung manual formeln physik mathematik' }); C.add('fehlerbericht', 'Fehler melden', 'Allgemein', 'Mod+Shift+B', () => D.bugReport(), { words: 'bug debug aufzeichnung' });
   C.add('update', 'Nach Updates suchen', 'Allgemein', null, async () => { const s = await app.updater.check(); if (s === 'bereit') updateDa(); else app.toast(D.updateText(s) || 'Fertig.'); });
@@ -278,8 +292,9 @@ let install = null; addEventListener('beforeinstallprompt', (e) => { e.preventDe
 let warmUhr = 0; const warm = () => { if (app.prefs.tool !== 'acryl' || warmUhr) return; warmUhr = setTimeout(vorbereiten, 60); };
 async function boot() {
   theme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { theme(); ui.dock(); });
-  app.store = new Store(newDoc()); const S = app.store; app.view = new View(document.getElementById('blatt'), app); app.debug = new DebugRec(app); app.updater = new Updater(); app.tools = new Tools(app); commands(); ui.init();
+  app.store = new Store(newDoc()); const S = app.store; S.einsteller = { sym: { hol: () => ({ ...app.prefs.sym }), setz: (v) => app.setSym(v) } }; app.view = new View(document.getElementById('blatt'), app); app.debug = new DebugRec(app); app.updater = new Updater(); app.tools = new Tools(app); commands(); ui.init();
   if (['pipette', 'symmetrie'].includes(app.prefs.tool)) app.set('tool', 'stift'); app.tools.updateCursor();
+  S.addEventListener('kaputt', (e) => { app.debug.add('FEHLER', 'Verlauf: ' + e.detail); app.toast('Weiter zurück geht es nicht, der ältere Verlauf ist beschädigt.'); });
   S.addEventListener('change', ({ detail: d }) => { if (d.added) app.view.append(d.added); else if (!app.quiet) app.view.redraw(); app.debug.add('änderung', d.label); later(); });
   S.addEventListener('layers', () => app.view.redraw()); S.addEventListener('select', () => app.view.request()); app.view.addEventListener('cam', later);
   app.addEventListener('pref', ({ detail: k }) => { if (k === 'theme') { theme(); ui.dock(); } if (k === 'debug') app.prefs.debug ? app.debug.start() : app.debug.stop(); if (k === 'tool') { warm(); app.debug.add('werkzeug', app.prefs.tool); if (app.prefs.tool !== 'auswahl' && S.sel.size) S.select([]); } });

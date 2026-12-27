@@ -10,14 +10,15 @@ import { drawEl, localBox } from './scene.js';
 import { leaves } from './model.js';
 import { renderTo, docBox } from './view.js';
 import { grow, isEmpty, uid, mul, translate, rng } from './geom.js';
-import { GENERATORS, genOf, defaults, cleanGen, spiroAt, umlaeufe, SYMMETRIES, mitAchse } from './generators.js';
+import { GENERATORS, genOf, defaults, cleanGen, spiroAt, strichFuer, umlaeufe, SYMMETRIES, mitAchse } from './generators.js';
 import { glyphStrokes, GLYPHS } from './recognize.js';
 import { pretty } from './commands.js';
 import { INHALTE, istMuster, ausTeilen } from './muster.js';
 import { GRENZEN, giess } from './fuellen.js';
 import { GUSSARTEN, rezeptIn } from './gussfuell.js';
 import { Radzeug, radNeu, radIn, radAus } from './radzeug.js';
-import { RADARTEN } from './radwerk.js';
+import { RADARTEN, rateFuer } from './radwerk.js';
+import { kopf, zweige } from './verlauf.js';
 
 const $ = (id) => document.getElementById(id);
 export const SWATCHES = ['#1f2a6b', '#000000', '#5b6275', '#ffffff', '#d23c32', '#f08a24', '#f6cf2d', '#5fa83b', '#0f7f6d', '#2f8fd6', '#2f55d4', '#7a45c2', '#cf3f8f', '#f4a6b7', '#a8dcc6', '#8a5a33'];
@@ -86,7 +87,8 @@ export const ui = {
     const C = app.cmd, root = $('ui');
     const name = h('button', { id: 'titel', title: 'Umbenennen', onclick: () => C.run('umbenennen') });
     const undo = btn('undo', 'Rückgängig', () => C.run('undo')), redo = btn('redo', 'Wiederholen', () => C.run('redo'));
-    this.els = { name, undo, redo };
+    // Lange drücken oder Rechtsklick zeigt alle Schritte
+    for (const b of [undo, redo]) b.addEventListener('contextmenu', (e) => { e.preventDefault(); if (this.open !== 'verlauf') C.run('verlauf'); }); this.els = { name, undo, redo };
     add(root, [
       h('div', { id: 'kopf', class: 'bar' }, h('button', { class: 'marke', 'aria-label': 'Krakelo: alle Scribbles', 'data-kurz': 'galerie', onclick: () => C.run('galerie') }, wordmark()), name),
       h('div', { id: 'aktion', class: 'bar' }, undo, redo, btn('suche', '', () => C.run('palette'), { 'data-kurz': 'palette' }), btn('ebenen', '', () => C.run('ebenen'), { id: 'b-ebenen', 'data-kurz': 'ebenen' }), btn('teilen', '', () => C.run('teilen'), { 'data-kurz': 'teilen' }), btn('mehr', 'Menü', (e) => this.mainMenu(e.currentTarget), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' })),
@@ -98,7 +100,7 @@ export const ui = {
     ]);
     const S = app.store;
     const neu = (...ids) => { if (!this.lock && ids.includes(this.open)) this.panel(this.open, true); };
-    S.addEventListener('change', () => { this.syncHead(); neu('ebenen', 'farbe', 'glaette', 'papier'); if (app.prefs.tool === 'fuellen' && app.prefs.fuellen.inhalt === 'umgebung') this.dock(); if (S.sel.size && !this.lock) { neu('fuellen'); this.dock(); } });
+    S.addEventListener('change', () => { this.syncHead(); neu('ebenen', 'farbe', 'glaette', 'papier', 'verlauf'); if (app.prefs.tool === 'fuellen' && app.prefs.fuellen.inhalt === 'umgebung') this.dock(); if (S.sel.size && !this.lock) { neu('fuellen'); this.dock(); } });
     S.addEventListener('layers', () => neu('ebenen'));
     S.addEventListener('load', () => { this.syncHead(); this.dock(); if (this.open) this.panel(this.open, true); });
     S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette', 'fuellen'); });
@@ -142,7 +144,8 @@ export const ui = {
     const D = $('dock'), P = app.prefs, C = app.cmd, S = app.store, sel = S.sel.size && P.tool === 'auswahl';
     const cmd = (id, ic, label) => btn(ic, C.hint(id) || label, () => C.run(id), { class: 'bef' });
     const letzter = (t) => btn('letzter', t ? C.hint('letzter').replace('Letzten Strich auswählen', t) : C.hint('letzter'), () => C.run('letzter'), { id: 'b-letzter', class: 'bef', disabled: !S.zuletzt().length });
-    if (app.preview) { fill(D, tbtn(app.preview.edit ? 'Übernehmen' : 'Einfügen', () => app.preview.done(), { icon: 'ok', class: 'pri' }), tbtn('Abbrechen', () => app.preview.cancel())); return; }
+    if (app.preview?.pick) { const p = app.preview.pick; fill(D, h('span', { class: 'dot', style: `background:${p.c}` }), h('p', { class: 'note', style: 'padding:0 10px' }, `${p.name}: Farbe antippen`), tbtn('Abbrechen', () => app.preview.nimm(null))); return; }
+    if (app.preview) { fill(D, app.preview.ziel() && btn('pipette', C.hint('pipette'), () => C.run('pipette'), { id: 'b-pipette' }), tbtn(app.preview.edit ? 'Übernehmen' : 'Einfügen', () => app.preview.done(), { icon: 'ok', class: 'pri' }), tbtn('Abbrechen', () => app.preview.cancel())); return; }
     if (sel) {
       const s = this.selStroke(), n = S.sel.size;
       fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe der Auswahl', title: 'Farbe', style: `background:${this.selColor()}`, onclick: () => this.toggle('farbe') }), s && this.glattBtn(s.l, s.g), btn('fuellen', app.tools.fuellen.gewaehlt().length ? 'Inhalt der Fläche' : 'Als Füllmotiv nehmen', () => this.toggle('fuellen'), { class: 'bef' }), h('span', { class: 'sep bef' }),
@@ -185,7 +188,7 @@ export const ui = {
     if (drin) [...document.querySelectorAll('#ui button')].find((b) => (b.id && b.id === this.von?.id) || b.getAttribute('aria-label') === (this.von?.name || ''))?.focus({ preventScroll: true });
   },
   panel(id, keep) {
-    const p = $('panel'), titles = { pinsel: 'Stifte und Pinsel', farbe: 'Farbe', glaette: 'Vektorstufe und Glätte', ebenen: 'Ebenen', ornament: 'Ornamente und Fraktale', teller: 'Aquarell-Mischteller', acryl: 'Acryl gießen und mischen', papier: 'Papier', fuellen: 'Flächen füllen' };
+    const p = $('panel'), titles = { pinsel: 'Stifte und Pinsel', farbe: 'Farbe', glaette: 'Vektorstufe und Glätte', ebenen: 'Ebenen', ornament: 'Ornamente und Fraktale', teller: 'Aquarell-Mischteller', acryl: 'Acryl gießen und mischen', papier: 'Papier', fuellen: 'Flächen füllen', verlauf: 'Verlauf' };
     if (app.preview && id !== 'ornament') app.preview.cancel();
     const top = keep ? p.querySelector('.body')?.scrollTop : 0, a = document.activeElement; if (!keep && !p.contains(a)) this.von = { id: a?.id, name: a?.getAttribute?.('aria-label') }; this.open = id; document.body.classList.add('tafel'); document.body.classList.toggle('teller', id === 'teller'); p.hidden = false; p.className = id === 'teller' ? 'halb' : '';
     const body = h('div', { class: 'body' }); p.setAttribute('aria-label', titles[id]);
@@ -220,6 +223,28 @@ export const ui = {
   p_papier() {
     const p = app.store.doc.paper; const i = h('input', { type: 'color', value: p.c, 'aria-label': 'Papierfarbe' }); i.addEventListener('input', () => this.still(() => app.store.setPaper({ c: i.value }, 'papier')));
     return [seg('Muster', [['kariert', 'Kariert'], ['liniert', 'Liniert'], ['punkte', 'Punkte'], ['blank', 'Blanko'], ['aquarell', 'Aquarell']], p.k, (k) => app.store.setPaper({ k })), h('div', { class: 'sw' }, [['#ffffff', 'Weiß'], ['#fbf7ea', 'Creme'], ['#f0f4fa', 'Hellblau'], ['#e9f3ea', 'Hellgrün'], ['#f7e6e6', 'Rosé'], ['#d9c7a3', 'Packpapier'], ['#26304a', 'Nachtblau'], ['#14161d', 'Tafelschwarz']].map(([c, n]) => h('button', { type: 'button', style: `background-color:${c}`, 'aria-label': 'Papier ' + n, title: n, 'aria-pressed': String(c === p.c), onclick: () => app.store.setPaper({ c }) }))), h('div', { class: 'farbe' }, i, h('span', { class: 'note' }, 'Eigene Papierfarbe'))];
+  },
+
+  // ---------- Verlauf ----------
+  p_verlauf() {
+    const S = app.store, V = S.verlauf, H = 44, box = h('div', { class: 'vl', tabindex: '-1', role: 'group', 'aria-label': 'Schritte, der neueste zuerst' }), innen = h('div'), info = h('p', { class: 'note', role: 'status' }), Z = [];
+    const zeit = (t) => { if (!t) return ''; const d = new Date(t), uhr = d.toLocaleTimeString('de', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? uhr : `${d.toLocaleDateString('de', { day: 'numeric', month: 'short' })} ${uhr}`; };
+    const zahl = (n) => n.toLocaleString('de') + (n === 1 ? ' Schritt' : ' Schritte'), zeile = () => Z.findIndex((q) => q.i === V.pos && q.k == null);
+    const lies = () => { Z.length = 0; for (let i = V.zahl; i >= 0; i--) { zweige(V.bei(i)).forEach((z, k) => Z.push({ i, k, n: z.length, t: kopf(z.at(-1)).t })); Z.push({ i }); } innen.style.height = Z.length * H + 'px'; };
+    // Nur die sichtbaren Zeilen stehen wirklich da, auch bei Tausenden von Schritten
+    const male = () => {
+      const a = Math.max(0, Math.floor(box.scrollTop / H) - 6), b = Math.min(Z.length, a + Math.ceil((box.clientHeight || 400) / H) + 12), hier = V.pos, wo = document.activeElement?.closest?.('.vl button')?.dataset.z;
+      fill(innen, Z.slice(a, b).map(({ i, k, n, t }, j) => {
+        const s = V.bei(i), ast = k != null, id = ast ? `${i}/${k}` : String(i), was = ast ? `Andere Fassung (${n.toLocaleString('de')})` : i ? kopf(s).label : 'Anfang';
+        return h('button', { type: 'button', style: `top:${(a + j) * H}px`, 'data-z': id, class: ast ? 'ast' : i > hier ? 'spaeter' : '', 'aria-current': !ast && i === hier ? 'step' : null, 'aria-label': ast ? `Andere Fassung mit ${zahl(n)}` : null, title: ast ? `Andere Fassung mit ${zahl(n)}, begonnen nach Schritt ${i}` : null, onclick: () => { if (ast) S.andereFassung(i, k); else S.gehe(i); } }, ast ? icon('vektor') : h('i', {}, String(i)), h('span', {}, was), h('small', {}, zeit(ast ? t : i ? s.t : 0)));
+      })); if (wo != null) innen.querySelector(`[data-z="${wo}"]`)?.focus({ preventScroll: true });
+    };
+    const sage = () => { info.textContent = V.zahl ? `Schritt ${V.pos.toLocaleString('de')} von ${V.zahl.toLocaleString('de')}` : 'Noch keine Schritte. Alles, was du tust, erscheint hier.'; }, stand = () => { sage(); const y = zeile() * H; if (y < box.scrollTop || y + H > box.scrollTop + box.clientHeight) box.scrollTop = y - box.clientHeight / 2 + H / 2; male(); };
+    const regler = V.zahl > 0 && slider('Zeitleiste', { min: 0, max: V.zahl, value: V.pos, on: (v) => { this.still(() => S.gehe(Math.round(v))); stand(); } });
+    box.append(innen); box.addEventListener('scroll', male, { passive: true });
+    box.addEventListener('keydown', (e) => { const d = { ArrowUp: 1, ArrowDown: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const i = V.pos + d; if (i < 0 || i > V.zahl) return; S.gehe(i); $('panel').querySelector('.vl [aria-current]')?.focus({ preventScroll: true }); });
+    lies(); sage(); const alt = this.vlTop; requestAnimationFrame(() => { if (!box.isConnected) return; if (alt?.V === V) box.scrollTop = alt.y; stand(); }); box.addEventListener('scroll', () => { this.vlTop = { V, y: box.scrollTop }; }, { passive: true });
+    return [info, regler, V.zahl > 0 && box, V.zahl > 0 && h('p', { class: 'note' }, 'Tippe auf einen Schritt, um dorthin zu springen. Zeichnest du dort weiter, bleibt das Bisherige als andere Fassung erhalten.'), V.zahl > 0 && h('div', { class: 'row' }, tbtn('Verlauf löschen', () => app.cmd.run('verlaufweg'), { icon: 'weg' }))];
   },
 
   // ---------- Ebenen ----------
@@ -361,8 +386,8 @@ export const ui = {
     const dicht = h('p', { class: 'note' }), hinweis = () => { const u = pr.rad?.zug, g = pr.rad?.guss, T = []; if (g && g[0] < g[1]) T.push(`Der Becher gießt ${g[0]} von ${g[1]} Umläufen.`); if (u && u[0] < u[1]) T.push(`Das Stäbchen zieht ${u[0]} von ${u[1]} Umläufen, mehr würde die Farbe zerreiben. Ein schmaleres Stäbchen oder weniger Zugkraft erlaubt mehr.`); dicht.hidden = !T.length; dicht.textContent = 'Diese Figur ist sehr dicht. ' + T.join(' '); };
     if (gi) {
       const F = ac.farben, name = (c) => FARBTOEPFE.find((f) => f[0] === c)?.[1] || NAMEN[c] || c, neu = (farben) => { set({ farben }); again(); };
-      out.push(h('h3', {}, 'Gießen'), S('Ausflussrate', 'rate', { min: 5, max: 1000, log: true, fmt: (v) => Math.round(v) + ' %' }), S('Becher leert sich', 'leer', { min: 0, max: 100, ...hundert, fmt: (v) => (+v ? 'um ' + v + ' %' : 'nicht') }),
-        h('div', { class: 'napf acryl', role: 'group', 'aria-label': 'Farben zum Gießen' }, FARBTOEPFE.map(([c, n]) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': n, title: n, 'aria-pressed': String(F.includes(c)), onclick: () => { if (F.length < 8) neu(pr.frisch ? [...F, c] : [c]); pr.frisch = true; } }))),
+      out.push(h('h3', {}, 'Gießen'), pr.rate = slider('Ausflussrate', { min: 5, max: 1000, log: true, value: ac.rate, fmt: (v) => Math.round(v) + ' %', on: (v) => { pr.rateFest = true; set({ rate: v }); } }), S('Becher leert sich', 'leer', { min: 0, max: 100, ...hundert, fmt: (v) => (+v ? 'um ' + v + ' %' : 'nicht') }),
+        h('div', { class: 'napf acryl', role: 'group', 'aria-label': 'Farben zum Gießen' }, FARBTOEPFE.map(([c, n]) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': n, title: n, 'aria-pressed': String(F.includes(c)), onclick: () => { pr.dazu(c); again(); } })), btn('pipette', app.cmd.hint('pipette'), () => pr.nimm('ac'))),
         h('div', { class: 'becher', role: 'group', 'aria-label': 'Farben im Becher' }, F.map((c, i) => h('button', { type: 'button', style: `background:${c}`, 'aria-label': `${name(c)} aus dem Becher nehmen`, title: F.length > 1 ? `${name(c)} herausnehmen` : name(c), disabled: F.length < 2, onclick: () => neu(F.filter((_, k) => k !== i)) }))),
         h('p', { class: 'note' }, F.length > 1 ? 'Die Farben fließen nacheinander. Tippe auf eine im Becher, um sie herauszunehmen.' : 'Tippe weitere Farben an, dann wechselt der Faden unterwegs die Farbe.'), F.length > 1 && S('Farbfolge wiederholen', 'wechsel', { min: 1, max: 24, fmt: (v) => v + ' ×' }));
     }
@@ -377,12 +402,25 @@ export const ui = {
     const rad = () => (pr.rad ||= new Radzeug(guss ? edit : null)), ohneRad = () => { if (!pr.rad) return; pr.rad.verdeckt(null); pr.rad.ende(); pr.rad = null; };
     const show = () => { if (pr.el.ac) v.live = { items: rad().zeige(pr.el, !!(pr.crank || pr.spielt)) }; else { ohneRad(); v.live = { items: [[pr.el]] }; } pr.hinweis?.(); v.request(); }; pr.show = show;
     // Jede Änderung am Muster lässt sich zurücknehmen. Ein Zug am Regler oder auf dem Blatt zählt als ein Schritt
-    pr.davor = []; pr.danach = []; const loslassen = () => { pr.key = null; }, neu = (key, el) => { const t = performance.now(); if (key !== pr.key || t - pr.at > 1200 && !pr.haelt) { pr.davor.push(pr.el); if (pr.davor.length > 200) pr.davor.shift(); } pr.key = key; pr.at = t; pr.danach = []; pr.el = el; show(); this.syncHead(); };
+    pr.davor = []; pr.danach = []; const loslassen = () => { pr.key = null; }, neu = (key, el) => { const t = performance.now(); if (key !== pr.key || t - pr.at > 1200 && !pr.haelt) { pr.davor.push(pr.el); } pr.key = key; pr.at = t; pr.danach = []; pr.el = el; show(); this.syncHead(); };
     const druck = () => { pr.haelt = true; pr.key = null; }, los = () => { pr.haelt = false; loslassen(); }; addEventListener('pointerdown', druck, true); addEventListener('pointerup', los, true); addEventListener('pointercancel', los, true);
-    const hin = (von, nach) => { const e = von.pop(); if (!e) return false; nach.push(pr.el); pr.el = e; pr.key = null; pr.spielt = null; pr.crank = null; show(); if (this.open === 'ornament') this.panel('ornament', true); this.syncHead(); return true; };
+    const hin = (von, nach) => { const e = von.pop(); if (!e) return false; nach.push(pr.el); pr.el = e; pr.key = null; pr.spielt = null; pr.crank = null; pr.pick = null; show(); if (this.open === 'ornament') this.panel('ornament', true); this.dock(); this.syncHead(); return true; };
     pr.neu = (el, key = null) => neu(key || 'w' + Math.random(), el); pr.undo = () => { if (!hin(pr.davor, pr.danach)) { pr.cancel(); app.toast(edit ? 'Bearbeiten beendet, das Muster ist wie vorher.' : 'Muster verworfen.'); } }; pr.redo = () => hin(pr.danach, pr.davor);
-    pr.set = (g) => neu('g' + Object.keys(g), { ...pr.el, gen: { ...pr.el.gen, ...g } }); pr.patch = (o) => neu('p' + Object.keys(o), { ...pr.el, ...o });
+    // Solange niemand die Linienstärke verstellt, richtet sie sich nach der Figur: je dichter, desto feiner
+    const passend = (e) => {
+      if (edit || e.gen.kind !== 'spiro') return e; const px = 1 / Math.hypot(e.m[0], e.m[1]) / v.cam.z;
+      return { ...e, ...(!pr.dickeFest && { s: Math.max(Math.min(1.3, strichFuer(e.gen, 0.14)), 0.6 * px) }), ...(e.ac && !pr.rateFest && { ac: { ...e.ac, rate: rateFuer(Math.max(strichFuer(e.gen, 0.3) / 2, 0.8 * px)) } }) };
+    };
+    pr.set = (g) => { const e = { ...pr.el, gen: { ...pr.el.gen, ...g } }; neu('g' + Object.keys(g), 't' in g && Object.keys(g).length === 1 ? e : passend(e)); pr.dicke?.set(pr.el.s * Math.hypot(pr.el.m[0], pr.el.m[1]) * v.cam.z); if (pr.el.ac) pr.rate?.set(pr.el.ac.rate); }; pr.patch = (o) => neu('p' + Object.keys(o), { ...pr.el, ...o });
     pr.move = (dx, dy) => { neu('m', { ...pr.el, m: mul(translate(dx, dy), pr.el.m) }); };
+    // Pipette: Der nächste Druck auf das Blatt nimmt eine Farbe auf, statt die Figur zu verschieben. was: Linie (k), Füllung (f) oder Farbfaden (ac)
+    pr.ziel = () => { const e = pr.el; return e.ac ? (e.ac.art === 'ziehen' ? null : 'ac') : e.k || !e.f ? 'k' : 'f'; };
+    pr.nimm = (was = pr.ziel()) => {
+      if (!was) { pr.pick = null; if (was !== null || pr.el.ac?.art === 'ziehen') app.toast('Das Stäbchen zieht nur und braucht keine Farbe.'); this.dock(); v.request(); return; }
+      pr.pick = { name: { k: 'Linie', f: 'Füllung', ac: 'Farbfaden' }[was], c: was === 'ac' ? pr.el.ac.farben.at(-1) : pr.el[was] || P.color, farbe: (c) => { pr.pick.c = c; this.dock(); }, fertig: () => { const { c } = pr.pick; pr.pick = null; pr.key = null; app.setColor(c); if (was === 'ac') { if (pr.el.ac) pr.dazu(c); } else if (!pr.el.ac) pr.patch({ [was]: c }); if (this.open === 'ornament') this.panel('ornament', true); this.dock(); } }; this.dock(); v.request();
+    };
+    // Die erste gewählte Farbe ersetzt die mitgebrachten, weitere kommen in den Becher
+    pr.dazu = (c) => { const F = pr.el.ac.farben; if (F.length < 8 || !pr.frisch) pr.neu({ ...pr.el, ac: { ...pr.el.ac, farben: pr.frisch ? [...F, c] : [c] } }, 'afarben'); pr.frisch = true; };
     const end = () => { pr.rad?.ende(); pr.rad = null; v.live = null; v.hidden = null; app.preview = null; removeEventListener('pointerdown', druck, true); removeEventListener('pointerup', los, true); removeEventListener('pointercancel', los, true); this.syncHead(); v.redraw(); if (this.open === 'ornament') this.panel('ornament', true); this.dock(); };
     pr.cancel = end; pr.done = () => {
       const e = pr.el, L = app.store.layer; if (isEmpty(localBox(e))) { app.toast('Dieses Muster enthält keine Linien.'); return; }
@@ -390,12 +428,12 @@ export const ui = {
       if (e.ac) { pr.crank = pr.spielt = null; if (rad().uebernimm(e)) { const auf = this.open === 'ornament'; end(); app.set('tool', 'acryl'); if (auf) this.panel('acryl'); } return; }
       if (edit) app.store.edit('Ornament ändern', (q) => (q.id === edit.id ? e : q)); else app.store.add([e], genOf(e.gen.kind).name); end(); app.store.select([e.id]); app.set('tool', 'auswahl');
     };
-    pr.overlay = (x) => { if ((pr.crank || pr.spielt) && pr.el.gen.kind === 'spiro') { if (pr.rad) this.gears(x, { ...pr.el, gen: pr.rad.raeder() }, pr.el.gen); else this.gears(x, pr.el); } };
+    pr.overlay = (x) => { if (!pr.pick && (pr.crank || pr.spielt) && pr.el.gen.kind === 'spiro') { if (pr.rad) this.gears(x, { ...pr.el, gen: pr.rad.raeder() }, pr.el.gen); else this.gears(x, pr.el); } };
     app.preview = pr; if (edit && !guss) { v.hidden = new Set([edit.id]); v.redraw(); } this.panel('ornament'); this.dock();
     // Muster in den freien Teil des Blatts legen, nicht unter die Tafel
     const [x0, y0, x1, y1] = this.frei(), [mx, my] = v.toWorld((x0 + x1) / 2 - (v.left || 0), (y0 + y1) / 2 - (v.top || 0));
     if (edit) { const [sx, sy] = v.toScreen(edit.m[4], edit.m[5]); if (sx < x0 || sx > x1 || sy < y0 || sy > y1) v.setCam({ x: v.cam.x + edit.m[4] - mx, y: v.cam.y + edit.m[5] - my }); }
-    else { const k = (0.42 * Math.max(120, Math.min(x1 - x0, y1 - y0, 760))) / 100 / z; pr.el = { ...pr.el, m: [k, 0, 0, k, mx, my], s: Math.max(0.05, app.size / k / z) }; this.panel('ornament', true); }
+    else { const k = (0.42 * Math.max(120, Math.min(x1 - x0, y1 - y0, 760))) / 100 / z; pr.el = { ...pr.el, m: [k, 0, 0, k, mx, my], s: (pr.stift = Math.max(0.05, app.size / k / z)) }; pr.el = passend(pr.el); this.panel('ornament', true); } pr.passend = passend;
     show(); if (pr.el.ac) this.panel('ornament', true);
   },
   /** Zahnräder zum gezeichneten Teil: rechnet im Maß des Musters, damit auch gedrehte und gespiegelte passen */
@@ -410,8 +448,8 @@ export const ui = {
   genForm() {
     const pr = app.preview, G = genOf(pr.el.gen.kind), q = pr.el.gen, again = () => this.panel('ornament', true), out = [];
     const ac = pr.el.ac, wahl = G.id === 'spiro' && (!pr.edit || pr.edit.t === 'a');
-    if (wahl) out.push(seg('Zeichnen mit', [...(pr.edit ? [] : [['linie', 'Linie']]), ...Object.entries(RADARTEN)], ac?.art || 'linie', (v) => { const { ac: alt, ...ohne } = pr.el; pr.crank = pr.spielt = null; pr.neu(v === 'linie' ? ohne : { ...ohne, ac: alt ? { ...alt, art: v } : radNeu(v) }); again(); }), ac && h('p', { class: 'note' }, { giessen: 'Die Zahnräder führen den Becher und legen Farbfäden. In langsamen Bögen fließt mehr heraus, auf schnellen Strecken weniger.', ziehen: 'Die Zahnräder führen ein Stäbchen durch die nasse Farbe unter der Figur.', beides: 'Erst werden Fäden gegossen, dann zieht das Stäbchen auf einer zweiten Bahn hindurch.' }[ac.art]));
-    if (!pr.edit || pr.edit.t !== 'a') out.push(select('Muster', Object.fromEntries(GENERATORS.map((g) => [g.id, g.name])), G.id, (v) => { pr.crank = pr.spielt = null; const { ac: _, ...ohne } = pr.el; pr.neu({ ...(v === 'spiro' ? pr.el : ohne), gen: { kind: v, ...defaults(v) } }); again(); }));
+    if (wahl) out.push(seg('Zeichnen mit', [...(pr.edit ? [] : [['linie', 'Linie']]), ...Object.entries(RADARTEN)], ac?.art || 'linie', (v) => { const { ac: alt, ...ohne } = pr.el; pr.crank = pr.spielt = null; pr.neu(pr.passend(v === 'linie' ? ohne : { ...ohne, ac: alt ? { ...alt, art: v } : radNeu(v) })); pr.pick = null; again(); this.dock(); }), ac && h('p', { class: 'note' }, { giessen: 'Die Zahnräder führen den Becher und legen Farbfäden. In langsamen Bögen fließt mehr heraus, auf schnellen Strecken weniger.', ziehen: 'Die Zahnräder führen ein Stäbchen durch die nasse Farbe unter der Figur.', beides: 'Erst werden Fäden gegossen, dann zieht das Stäbchen auf einer zweiten Bahn hindurch.' }[ac.art]));
+    if (!pr.edit || pr.edit.t !== 'a') out.push(select('Muster', Object.fromEntries(GENERATORS.map((g) => [g.id, g.name])), G.id, (v) => { pr.crank = pr.spielt = null; const { ac: _, ...ohne } = pr.el; pr.neu(pr.passend({ ...(v === 'spiro' ? pr.el : ohne), gen: { kind: v, ...defaults(v) }, ...(!pr.dickeFest && { s: pr.stift }) })); again(); }));
     if (G.hint) out.push(h('p', { class: 'note' }, G.hint));
     for (const p of G.params) {
       if (p.only && !p.only(q)) continue;
@@ -429,7 +467,7 @@ export const ui = {
     })));
     const w = Math.hypot(pr.el.m[0], pr.el.m[1]) * app.view.cam.z;
     if (ac) { out.push(...this.radForm(pr, w)); return out; }
-    out.push(slider('Linienstärke', { min: 0.2, max: 40, value: Math.min(40, Math.max(0.2, pr.el.s * w)), log: true, on: (v) => pr.patch({ s: v / w }) }), h('div', { class: 'farbe' }, ...[['k', 'Linie'], ['f', 'Füllung']].map(([k, n]) => { const i = h('input', { type: 'color', value: pr.el[k] || (k === 'f' ? '#a9bcff' : '#1f2a6b'), 'aria-label': n }), t = h('input', { type: 'checkbox', 'aria-label': n + ' an' }); t.checked = !!pr.el[k]; const f = () => pr.patch({ [k]: t.checked ? i.value : null }); i.addEventListener('input', () => { t.checked = true; f(); }); t.addEventListener('change', f); return h('label', { class: 'row', style: 'gap:6px' }, t, n, i); })), h('p', { class: 'note' }, 'Auf dem Blatt ziehen, um das Muster zu verschieben.'));
+    out.push(pr.dicke = slider('Linienstärke', { fmt: (v) => (+v).toLocaleString('de', { maximumFractionDigits: +v < 10 ? 1 : 0 }), min: 0.2, max: 40, value: Math.min(40, Math.max(0.2, pr.el.s * w)), log: true, on: (v) => { pr.dickeFest = true; pr.patch({ s: v / w }); } }), h('div', { class: 'farbe', style: 'flex-wrap:wrap' }, ...[['k', 'Linie'], ['f', 'Füllung']].map(([k, n]) => { const i = h('input', { type: 'color', value: pr.el[k] || (k === 'f' ? '#a9bcff' : '#1f2a6b'), 'aria-label': n }), t = h('input', { type: 'checkbox', 'aria-label': n + ' an' }); t.checked = !!pr.el[k]; const f = () => pr.patch({ [k]: t.checked ? i.value : null }); i.addEventListener('input', () => { t.checked = true; f(); }); t.addEventListener('change', f); return h('div', { class: 'row', style: 'gap:6px' }, h('label', { class: 'row', style: 'gap:6px' }, t, n, i), btn('pipette', `${n}: Farbe vom Blatt aufnehmen`, () => pr.nimm(k))); })), h('p', { class: 'note' }, 'Auf dem Blatt ziehen, um das Muster zu verschieben.'));
     return out;
   },
 
@@ -446,7 +484,7 @@ export const ui = {
   },
   mainMenu(b) {
     if (this.menuZu) { this.menuZu(); return; } const r = b.getBoundingClientRect(); b.focus({ preventScroll: true });
-    this.menu(r.right, r.bottom + 6, [['plus', 'neu'], ['stift', 'umbenennen'], ['galerie', 'galerie'], ['ordner', 'oeffnen'], ['datei', 'speichern'], null, ['papier', 'papier'], ['vektor', 'vektorisieren'], ['schrift', 'transkribieren'], ['auge', 'zen'], null, ['zahnrad', 'einstellungen'], ['buch', 'theorie'], ['aktual', 'update'], ['plus', 'installieren'], ['kaefer', 'fehlerbericht']], b);
+    this.menu(r.right, r.bottom + 6, [['plus', 'neu'], ['stift', 'umbenennen'], ['galerie', 'galerie'], ['ordner', 'oeffnen'], ['datei', 'speichern'], null, ['verlauf', 'verlauf'], ['papier', 'papier'], ['vektor', 'vektorisieren'], ['schrift', 'transkribieren'], ['auge', 'zen'], null, ['zahnrad', 'einstellungen'], ['buch', 'theorie'], ['aktual', 'update'], ['plus', 'installieren'], ['kaefer', 'fehlerbericht']], b);
   },
-  contextMenu(x, y) { this.menu(x, y, app.store.sel.size ? [['kopie', 'kopieren'], ['zu', 'ausschneiden'], ['einf', 'einfuegen'], ['doppelt', 'duplizieren'], null, ['gruppe', 'gruppieren'], ['loesen', 'aufloesen'], ['fuellen', 'fuellmotiv'], ['vorn', 'vorn'], ['hinten', 'hinten'], null, ['formen', 'formen'], ['schrift', 'transkribieren'], ['vektor', 'instriche'], null, ['weg', 'loeschen', null, 'red']] : [['letzter', 'letzter'], ['einf', 'einfuegen'], ['auswahl', 'alles'], ['undo', 'undo'], ['redo', 'redo'], null, ['bild', 'w-bild'], ['papier', 'papier'], ['suche', 'palette']]); },
+  contextMenu(x, y) { this.menu(x, y, app.store.sel.size ? [['kopie', 'kopieren'], ['zu', 'ausschneiden'], ['einf', 'einfuegen'], ['doppelt', 'duplizieren'], null, ['gruppe', 'gruppieren'], ['loesen', 'aufloesen'], ['fuellen', 'fuellmotiv'], ['vorn', 'vorn'], ['hinten', 'hinten'], null, ['formen', 'formen'], ['schrift', 'transkribieren'], ['vektor', 'instriche'], null, ['weg', 'loeschen', null, 'red']] : [['letzter', 'letzter'], ['einf', 'einfuegen'], ['auswahl', 'alles'], ['undo', 'undo'], ['redo', 'redo'], ['verlauf', 'verlauf'], null, ['bild', 'w-bild'], ['papier', 'papier'], ['suche', 'palette']]); },
 };

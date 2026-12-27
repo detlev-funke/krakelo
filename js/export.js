@@ -92,11 +92,11 @@ export async function toPNG(app, layers = app.store.layers, { bg = true, px, sig
 export const fileName = (n) => n.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 80) || 'krakelo';
 
 export const KINDS = { png: 'Bild (PNG)', svg: 'Vektor (SVG)', krakelo: 'Krakelo-Datei' };
-export async function makeFile(app, kind, { layers, bg = true, signal } = {}) {
+export async function makeFile(app, kind, { layers, bg = true, signal, verlauf = false } = {}) {
   const doc = app.store.doc, n = fileName(doc.name);
   if (kind === 'png') return new File([await toPNG(app, layers, { bg, signal })], n + '.png', { type: 'image/png' });
   if (kind === 'svg') return new File([toSVG(doc, layers, { bg })], n + '.svg', { type: 'image/svg+xml' });
-  return new File([stringify([layers ? { ...doc, layers } : doc])], n + '.krakelo', { type: 'application/json' });
+  return new File([stringify([{ ...doc, ...(layers && { layers }), ...(verlauf && { verlauf: app.store.verlauf.mit() }) }])], n + '.krakelo', { type: 'application/json' });
 }
 /** Druckdatei. mass: {blatt} oder {breite} in cm, dazu dpi. opt: {bg, signal, fort} */
 export async function makeDruck(app, mass, { layers = app.store.layers, ...opt } = {}) {

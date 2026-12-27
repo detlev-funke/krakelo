@@ -22,6 +22,8 @@ export const LSYS = {
   eigen: { name: 'Eigene Regeln', axiom: 'F', rules: { F: 'F+F-F-F+F' }, angle: 90, depth: 3, max: 8 },
 };
 
+/** So breit muss die Linie eines Spirographen sein (im Maß der Figur, Radius 100), damit sie den Anteil teil der Scheibe deckt und Zwischenräume bleiben */
+export const strichFuer = (gen, teil) => { let l = 0; for (const { pts: p } of generate({ ...gen, t: 1 })) for (let i = 2; i < p.length; i += 2) l += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); return (Math.PI * 1e4 * teil) / (l || 1); };
 /** Umläufe des Rades um den Ring, bis sich die Linie schließt */
 export const umlaeufe = (q) => (q.r | 0) / gcd(q.R | 0, q.r | 0);
 const stift = (q, l) => (q.r | 0) * Math.max(0.01, q.d - l * q.versatz);

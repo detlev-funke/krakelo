@@ -8,6 +8,7 @@ import { rechenbar, nassDruck, beckenVon } from './aquarell.js';
 import { acrylDruck } from './acryl.js';
 import { streiche, kannThreads } from './werk.js';
 import { vergissKorn } from './korn.js';
+import { bilderIn } from './format.js';
 import { pngSchreiber } from './png.js';
 
 /** Blattformate in Millimetern, Hochformat */
@@ -99,7 +100,7 @@ class Maler {
   }
   ende() { this.takt.ende(); this.pfuetzen.clear(); if (this.neben) this.neben.width = 0; if (!--maler) { streiche('druck'); vergissKorn(); } }
 }
-const bilderDa = (app) => Promise.all(Object.keys(app.store.doc.assets).map((id) => app.imageReady(id).catch(() => {})));
+const bilderDa = (app) => Promise.all([...bilderIn(app.store.doc.layers)].map((id) => app.imageReady(id).catch(() => {})));
 
 /** Das ganze Bild auf einer Zeichenfläche: Bildschirmgröße und Vorschau */
 export async function maleGanz(app, plan, layers, opt) {

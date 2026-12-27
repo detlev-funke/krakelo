@@ -4,6 +4,7 @@ import { app } from './app.js';
 import { ui } from './ui.js';
 import { storage } from './storage.js';
 import { FORMAT, parse, stringify, toLink } from './format.js';
+import { ablegen, fuerDatei } from './verlauf.js';
 import { KINDS, makeFile, makeDruck, toPNG, shareable, download, fileName } from './export.js';
 import { BLAETTER, planDruck, abgebrochen } from './druck.js';
 import { leaves, mapLeaves } from './model.js';
@@ -35,8 +36,8 @@ export async function gallery() {
       return h('div', { class: 'card' + (m.id === app.store.doc.id ? ' cur' : '') }, h('button', { type: 'button', class: 'bild', 'aria-label': `${m.name} öffnen`, onclick: safe(async () => { d.close(); await app.openId(m.id); }) }, im),
         h('div', { class: 'fuss' }, h('div', {}, h('b', { title: m.name }, m.name), h('small', {}, when(m.modified))), btn('mehr', `Aktionen für ${m.name}`, (e) => { const r = e.currentTarget.getBoundingClientRect(); ui.menu(r.right - 220, r.bottom, [
           ['stift', act(async () => { const n = await askText('Scribble umbenennen', m.name); if (n?.trim()) await rename(st, m.id, n.trim()); }), 'Umbenennen'],
-          ['doppelt', act(async () => { const [x] = parse(await st.get(m.id)); x.id = uid(); x.name = `${x.name.slice(0, 114)} Kopie`; x.created = x.modified = Date.now(); await st.put({ id: x.id, name: x.name, created: x.created, modified: x.modified, thumb: m.thumb }, stringify([x])); }), 'Duplizieren'],
-          ['datei', safe(async () => { download(new Blob([await st.get(m.id)], { type: 'application/json' }), fileName(m.name) + '.krakelo'); }), 'Als .krakelo speichern'], null,
+          ['doppelt', act(async () => { const r = await st.load(m.id), [x] = parse(r.json); x.verlauf = r.verlauf; x.id = uid(); x.name = `${x.name.slice(0, 114)} Kopie`; x.created = x.modified = Date.now(); await ablegen(st, { id: x.id, name: x.name, created: x.created, modified: x.modified, thumb: m.thumb }, x); }), 'Duplizieren'],
+          ['datei', safe(async () => { download(new Blob([alsText(fuerDatei(await st.load(m.id)))], { type: 'application/json' }), fileName(m.name) + '.krakelo'); }), 'Als .krakelo speichern'], null,
           ['weg', act(async () => { if (await ask('Scribble löschen?', `„${m.name}“ wird von diesem Gerät gelöscht. Das lässt sich nicht rückgängig machen.`, 'Löschen', true)) await app.deleteId(m.id); }), 'Löschen', 'red'],
         ]); })));
     }));
@@ -45,18 +46,19 @@ export async function gallery() {
 }
 async function rename(st, id, name) {
   if (id === app.store.doc.id) { app.renameDoc(name); await app.saveNow(); return; }
-  const [x] = parse(await st.get(id)); x.name = name; const m = (await st.list()).find((q) => q.id === id); await st.put({ ...m, name }, stringify([x]));
+  const [x] = parse(await st.get(id)); x.name = name; const m = (await st.list()).find((q) => q.id === id); await st.put({ ...m, name }, stringify([x], { bilder: true }));
 }
+const alsText = (docs) => JSON.stringify({ format: 'krakelo', version: FORMAT, docs });
 export async function backup() {
-  await app.saveNow(); const st = await storage(), docs = []; for (const m of await st.list()) { const j = await st.get(m.id); if (j) docs.push(...JSON.parse(j).docs); }
+  await app.saveNow(); const st = await storage(), docs = []; for (const m of await st.list()) { const r = await st.load(m.id); if (r) docs.push(...fuerDatei(r)); }
   if (!docs.length) { app.toast('Es gibt noch keine Scribbles zum Sichern.'); return; }
-  download(new Blob([JSON.stringify({ format: 'krakelo', version: FORMAT, docs })], { type: 'application/json' }), `krakelo-sicherung-${new Date().toISOString().slice(0, 10)}.krakelo`); app.toast(`${count(docs.length, 'Scribble', 'Scribbles')} gesichert.`);
+  download(new Blob([alsText(docs)], { type: 'application/json' }), `krakelo-sicherung-${new Date().toISOString().slice(0, 10)}.krakelo`); app.toast(`${count(docs.length, 'Scribble', 'Scribbles')} gesichert.`);
 }
 
 // ---------- Teilen ----------
 const komma = (v, n = 1) => v.toLocaleString('de', { maximumFractionDigits: n }), groesse = (n) => (n > 1e6 ? komma(n / 1e6) + ' MB' : Math.ceil(n / 1000) + ' KB');
 export function share() {
-  let kind = 'png', bg = true, only = false, file = null, n = 0, format = 'schirm', dpi = 300, breite = 50, halt = null, uhr = 0; const hasSel = app.store.sel.size > 0;
+  let kind = 'png', bg = true, only = false, schritte = false, file = null, n = 0, format = 'schirm', dpi = 300, breite = 50, halt = null, uhr = 0; const hasSel = app.store.sel.size > 0;
   const info = h('p', { class: 'note', role: 'status' }), img = h('img', { class: 'vorschau', alt: 'Vorschau', style: 'max-height:34dvh;background:none' }), sys = tbtn('Teilen …', go, { icon: 'teilen', class: 'pri' }), cop = tbtn('Kopieren', copy, { icon: 'kopie' }), dl = tbtn('Herunterladen', () => file && download(file), { icon: 'datei' });
   const layers = () => { if (!only) return app.store.layers; const s = app.store.sel; return app.store.layers.map((l) => ({ ...l, items: l.items.filter((e) => s.has(e.id)) })); };
   // Druckgrößen entstehen erst auf Knopfdruck, denn das dauert. Bis dahin stehen hier die Maße und eine kleine Vorschau des Blatts
@@ -69,7 +71,7 @@ export function share() {
   const da = (f) => { file = f; const s = shareable(f); vis(sys, s); sys.file = s; vis(dl, true); dl.className = 'tb' + (s ? '' : ' pri'); vis(cop, kind !== 'krakelo' && !druck()); sys.disabled = cop.disabled = dl.disabled = false; return s; };
   const prep = async (warte = 0) => { // Datei vorab erzeugen: iOS erlaubt das Teilen nur unmittelbar nach dem Tippen
     const k = ++n, D = druck(); file = null; halt?.abort(); halt = new AbortController(); clearTimeout(uhr); sys.disabled = cop.disabled = dl.disabled = true; vis(lauf, false); vis(link, true); vis(mach, D); vis(wahl, kind === 'png'); vis(fein, D); vis(weiteZeile, D && format === 'frei'); img.classList.toggle('blatt', D); if (D) for (const b of [sys, cop, dl]) vis(b, false);
-    const opt = { layers: layers(), bg, signal: halt.signal };
+    const opt = { layers: layers(), bg, signal: halt.signal, verlauf: schritte && !only };
     try {
       if (D) {
         const { w, h: H, cm, fehler } = planDruck(opt.layers, mass()), M = (w * H) / 1e6; mach.disabled = !!fehler; info.textContent = fehler || `${komma(cm[0])}\u00a0×\u00a0${komma(cm[1])}\u00a0cm · ${w}\u00a0×\u00a0${H}\u00a0Bildpunkte (${komma(M, M < 10 ? 1 : 0)} Millionen)${M > 60 ? ' · Das kann auf dem Handy einige Minuten dauern.' : ''}`; if (!(cm[0] > 0)) return;
@@ -86,6 +88,7 @@ export function share() {
     catch (e) { if (k !== n) return; vis(lauf, false); vis(link, true); vis(mach, true); if (!abgebrochen(e)) info.textContent = `Das Druckbild ist nicht gelungen: ${e.message}`; }
   }
   const paper = toggle('Papier mit ausgeben', bg, (v) => { bg = v; prep(); });
+  const mitV = toggle('Verlauf mitgeben', schritte, (v) => { schritte = v; prep(); }, 'Auch Gelöschtes lässt sich dann wieder hervorholen'); vis(mitV, false);
   async function go() { try { await navigator.share({ files: [sys.file], title: app.store.doc.name }); d.close(); } catch (e) { if (e.name !== 'AbortError') { info.textContent = 'Das Teilenmenü hat die Datei abgelehnt. Bitte herunterladen.'; } } }
   async function copy() { try { if (kind === 'svg') await navigator.clipboard.writeText(await file.text()); else await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); app.toast(kind === 'svg' ? 'SVG-Code kopiert.' : 'Bild kopiert.'); } catch { info.textContent = 'Der Browser erlaubt das Kopieren hier nicht. Bitte herunterladen.'; } }
   const link = tbtn('Als Link teilen', async () => {
@@ -94,7 +97,7 @@ export function share() {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { try { await navigator.share({ title: app.store.doc.name, url: u }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(u); app.toast('Link kopiert. Die Zeichnung steckt komplett im Link.'); } catch { await askText('Link zum Kopieren', u, 'Fertig'); }
   }, { icon: 'link' });
-  const d = dialog('Teilen', '', seg('Format', Object.entries(KINDS), kind, (v) => { kind = v; vis(paper, v !== 'krakelo'); prep(); }), img, h('div', { class: 'wahl' }, wahl, weiteZeile, fein, paper, hasSel && toggle('Nur die Auswahl', only, (v) => { only = v; prep(); })), info, lauf, h('div', { class: 'row' }, mach, sys, cop, dl, link)); vis(sys, false); d.addEventListener('close', () => { n++; halt?.abort(); URL.revokeObjectURL(img.src); }); prep();
+  const d = dialog('Teilen', '', seg('Format', Object.entries(KINDS), kind, (v) => { kind = v; vis(paper, v !== 'krakelo'); vis(mitV, v === 'krakelo' && !only && app.store.verlauf.zahl > 0); prep(); }), img, h('div', { class: 'wahl' }, wahl, weiteZeile, fein, paper, mitV, hasSel && toggle('Nur die Auswahl', only, (v) => { only = v; vis(mitV, kind === 'krakelo' && !v); prep(); })), info, lauf, h('div', { class: 'row' }, mach, sys, cop, dl, link)); vis(sys, false); d.addEventListener('close', () => { n++; halt?.abort(); URL.revokeObjectURL(img.src); }); prep();
 }
 
 // ---------- Bild vektorisieren ----------

@@ -2,6 +2,8 @@
 // Elementtypen: s Strich · p Pfad · f Generator · i Bild · t Text · g Gruppe
 import { mul, inv, apply, scaleOf, uid, I } from './geom.js';
 import { flickenFuer } from './aquarell.js';
+import { Verlauf } from './verlauf.js';
+import { bilderIn } from './format.js';
 
 export const newLayer = (n = 'Ebene 1') => ({ id: uid(), n, v: true, o: 1, lock: false, b: 'normal', items: [] });
 export const newDoc = (name = 'Neues Gekrakel') => ({
@@ -23,41 +25,56 @@ export function* leaves(el, m = I) {
 export const reId = (el) => (el.t === 'g' ? { ...el, id: uid(), c: el.c.map(reId) } : { ...el, id: uid() });
 
 export class Store extends EventTarget {
+  /** Einstellungen, deren Änderung ein Schritt sein kann: Name -> {hol, setz} */
+  einsteller = {};
   constructor(doc) { super(); this.load(doc); }
   load(doc) {
-    this.doc = doc; this.undoStack = []; this.redoStack = []; this.sel = new Set(); this.folge = [];
+    this.doc = doc; this.verlauf = new Verlauf(doc); this.sel = new Set(); this.folge = [];
     this.active = doc.layers[doc.layers.length - 1].id; this.dirty = false; this.key = null;
     this.emit('load');
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+  get undoStack() { return this.verlauf.undo; }
+  get redoStack() { return this.verlauf.redo; }
+  get active() { return this.verlauf.aktiv; }
+  set active(id) { this.verlauf.aktiv = id; }
   get layers() { return this.doc.layers; }
   get layer() { return this.layers.find((l) => l.id === this.active) || this.layers[this.layers.length - 1]; }
 
   /** Neuer Zustand. key fasst schnelle Folgeänderungen (z. B. Regler) zu einem Schritt zusammen. */
   commit(label, { layers = this.doc.layers, paper = this.doc.paper }, key = null, info = {}) {
-    if (!(key && key === this.key)) {
-      this.undoStack.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label });
-      if (this.undoStack.length > 300) this.undoStack.shift();
-    }
-    this.key = key; this.redoStack = [];
+    if (key && key === this.key) this.verlauf.weiter(); else this.verlauf.neu(label);
+    this.key = key;
     this.doc.layers = layers; this.doc.paper = paper;
     this.touch(); this.emit('change', { label, ...info });
   }
-  /** Merkt eine Einstellung (z. B. die Symmetrie) als Schritt. wert: Stand davor, hol und setz lesen und schreiben sie */
-  einstellung(label, wert, hol, setz, key = null) {
-    if (key && key === this.key) return; this.undoStack.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label, wert, hol, setz }); if (this.undoStack.length > 300) this.undoStack.shift();
-    this.key = key; this.redoStack = []; this.emit('change', { label, added: [] });
+  /** Merkt eine Einstellung (z. B. die Symmetrie) als Schritt. name: siehe einsteller, vor: Stand davor */
+  einstellung(label, name, vor, key = null) {
+    if (key && key === this.key) return; this.verlauf.neu(label, { s: name, vor });
+    this.key = key; this.dirty = true; this.emit('change', { label, added: [] });
   }
   touch() { this.doc.modified = Date.now(); this.dirty = true; }
-  #swap(from, to) {
-    const s = from.pop(); if (!s) return null;
-    to.push({ layers: this.doc.layers, paper: this.doc.paper, active: this.active, label: s.label, ...(s.setz && { hol: s.hol, setz: s.setz, wert: s.hol() }) }); s.setz?.(s.wert);
-    this.doc.layers = s.layers; this.doc.paper = s.paper; this.key = null;
-    if (s.layers.some((l) => l.id === s.active)) this.active = s.active; else this.active = s.layers[s.layers.length - 1].id;
-    this.prune(); this.touch(); this.emit('change', { label: s.label }); return s.label;
+  /** Ein Schritt zurück (vor) oder nach vorn, ohne Bescheid zu sagen. Ergebnis: Name des Schritts, null wenn es keinen gibt, '' wenn er unlesbar ist */
+  #tausch(vor) {
+    const V = this.verlauf, [from, to] = vor ? [V.undo, V.redo] : [V.redo, V.undo], e = from.at(-1); if (!e) return null;
+    // Lässt sich ein Schritt nicht lesen, sind auch alle dahinter unbrauchbar
+    try { V.hol(e, vor); } catch (x) { from.length = 0; this.dirty = true; this.emit('kaputt', x); return ''; }
+    from.pop(); const s = e.sch, E = this.einsteller[s.s]; to.push({ ...V.stand, sch: s }); if (E) { V.merke(s, vor ? 'nach' : 'vor', E.hol()); E.setz(s[vor ? 'vor' : 'nach']); }
+    this.doc.layers = e.layers; this.doc.paper = e.paper; this.active = e.layers.some((l) => l.id === e.active) ? e.active : e.layers[e.layers.length - 1].id; return s.label;
   }
-  undo() { return this.#swap(this.undoStack, this.redoStack); }
-  redo() { return this.#swap(this.redoStack, this.undoStack); }
+  #swap(vor) { const n = this.#tausch(vor); if (n === null) return n; this.key = null; this.prune(); this.touch(); this.emit('change', { label: n || 'Verlauf' }); return n; }
+  /** Springt zum Stand nach i Schritten */
+  gehe(i) {
+    const V = this.verlauf, vor = i < V.pos; let n = 0; if (i === V.pos) return false; V.packe();
+    while (V.pos !== i && this.#tausch(vor)) if (++n % 50 === 0) { V.lass(V.undo); V.lass(V.redo); }
+    this.key = null; this.prune(); this.touch(); this.emit('change', { label: 'Verlauf' }); return true;
+  }
+  /** Holt die andere Fassung k, die am Stand i begann, und zeigt ihr Ende */
+  andereFassung(i, k) { const V = this.verlauf; this.gehe(i); if (V.pos !== i) return; const n = V.wechsle(k); if (n) this.gehe(i + n); }
+  undo() { return this.#swap(true); }
+  redo() { return this.#swap(false); }
+  /** Vergisst alle Schritte und die Bilder, die nur noch sie gebraucht haben */
+  ohneVerlauf() { const a = this.active; this.verlauf = new Verlauf(this.doc); this.verlauf.aktiv = this.doc.layers.some((l) => l.id === a) ? a : this.doc.layers.at(-1).id; this.key = null; const da = bilderIn(this.layers); this.doc.assets = Object.fromEntries(Object.entries(this.doc.assets).filter(([k]) => da.has(k))); this.touch(); this.emit('change', { label: 'Verlauf löschen', added: [] }); }
 
   // ---------- Elemente ----------
   /** Merkt sich, woran zuletzt gezeichnet wurde */
