@@ -128,3 +128,14 @@ test('Ein spitz zulaufender Spalt endet auch klein gezeigt an einem Stück und z
   }
   assert.deepEqual(zahl, [2, 2, 2, 2, 2, 2]);
 });
+
+test('Vermengt passen Kacheln ohne Naht zusammen, auch wo der Übergang weiter reicht als die Kachel breit ist', () => {
+  const z = rng(3), ops = []; for (let i = 0; i < 12; i++) ops.push([0, z() * 160, z() * 160, 15 + z() * 25, [R, G, B][i % 3]]); for (let i = 0; i < 40; i++) ops.push([1, 20 + i * 3, 60 + 20 * Math.sin(i / 9), 5, 1, 12]);
+  const k = 1.5, n = 240, bild = (mi, kr, b) => { const g = acrylRoh({ ...el(ops), mi, kr }, b, k, 24); let r; do r = g.next(); while (!r.done); return r.value; };
+  for (const [mi, kr] of [[0.2, 0], [0.45, 2], [0.7, 0], [1, 2]]) {
+    const ganz = bild(mi, kr, [0, 0, 160, 160]), hart = bild(0.12, kr, [0, 0, 160, 160]); let max = 0, weich = 0;
+    for (let Y = 0; Y < n; Y += 80) for (let X = 0; X < n; X += 80) { const t = bild(mi, kr, [X / k, Y / k, (X + 80) / k, (Y + 80) / k]); for (let y = 0; y < 80; y++) for (let x = 0; x < 80; x++) for (let c = 0; c < 4; c++) max = Math.max(max, Math.abs(t.o[(y * 80 + x) * 4 + c] - ganz.o[((Y + y) * n + X + x) * 4 + c])); }
+    for (let i = 0; i < n * n; i++) { assert.equal(ganz.o[i * 4 + 3], hart.o[i * 4 + 3], 'Der Umriss bleibt'); if (Math.abs(ganz.o[i * 4] - hart.o[i * 4]) > 12) weich++; }
+    assert.ok(max <= 4, `mi ${mi}: Naht mit ${max} Stufen`); assert.ok(weich > 500, `mi ${mi}: vermengt`);
+  }
+});

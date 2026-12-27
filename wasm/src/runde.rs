@@ -13,9 +13,9 @@ pub extern "C" fn rundplatz(n: usize, b: usize) -> usize {
 }
 
 /// f: c Felder mit den Anteilen der Farben, danach die Deckung (wird zum Anteil des Papiers), je b · h Zahlen. g, m: Glockenkurve der
-/// Farben, g2, m2: die des Wulstes. halt, frei, steil: siehe rund.js. wulst, rein, klasse: je b · h Ausgaben
+/// Farben, g2, m2: die des Wulstes. halt, frei, steil: siehe rund.js. wulst, rein: je b · h Ausgaben
 #[no_mangle]
-pub unsafe extern "C" fn runde(f: *mut f32, c: usize, b: usize, h: usize, g: *const f32, m: usize, g2: *const f32, m2: usize, halt: i32, frei: i32, steil: f32, wulst: *mut f32, rein: *mut i16, klasse: *mut i16, platz: *mut u8) {
+pub unsafe extern "C" fn runde(f: *mut f32, c: usize, b: usize, h: usize, g: *const f32, m: usize, g2: *const f32, m2: usize, halt: i32, frei: i32, steil: f32, wulst: *mut f32, rein: *mut i16, platz: *mut u8) {
     let n = b * h;
     let feld = |l: usize| f.add(l * n);
     let t = platz as *mut f32;
@@ -32,7 +32,7 @@ pub unsafe extern "C" fn runde(f: *mut f32, c: usize, b: usize, h: usize, g: *co
     for l in 0..=c {
         auslaeufer(f, c, n, b, h, l, halt, frei, marke, reihe);
     }
-    entscheide(f, c, n, steil, wulst, rein, klasse);
+    entscheide(f, c, n, steil, wulst, rein);
     verwische(wulst, b, h, g2, m2, t, z);
 }
 
@@ -111,9 +111,8 @@ unsafe fn gib_ab(f: *mut f32, c: usize, n: usize, l: usize, j: usize, a: f64) {
     }
 }
 
-/// Größter und zweitgrößter Anteil je Zelle: daraus der Wulst am Rand, die Farbe fürs breite Vermengen (klasse, -1: keine) und
-/// die Nummer + 1 des Feldes, dem die Zelle so gut wie ganz gehört (rein)
-unsafe fn entscheide(f: *const f32, c: usize, n: usize, steil: f32, wulst: *mut f32, rein: *mut i16, klasse: *mut i16) {
+/// Größter und zweitgrößter Anteil je Zelle: daraus der Wulst am Rand und die Nummer + 1 des Feldes, dem die Zelle so gut wie ganz gehört (rein)
+unsafe fn entscheide(f: *const f32, c: usize, n: usize, steil: f32, wulst: *mut f32, rein: *mut i16) {
     let mut j = 0;
     while j < n {
         let eins = f32x4_splat(-1.0);
@@ -122,26 +121,21 @@ unsafe fn entscheide(f: *const f32, c: usize, n: usize, steil: f32, wulst: *mut 
         for l in 0..c {
             nimm(viere(f.add(l * n), j, n), l, &mut m, &mut e, &mut q, &mut r);
         }
-        let farbe = q;
         let p = viere(f.add(c * n), j, n);
         nimm(p, c, &mut m, &mut e, &mut q, &mut r);
         let papier = i32x4_eq(q, i32x4_splat(c as i32));
         let a = f32x4_sub(f32x4_splat(0.5), f32x4_mul(f32x4_sub(p, v128_bitselect(e, m, papier)), f32x4_splat(steil)));
         let a = f32x4_pmin(f32x4_pmax(a, f32x4_splat(0.0)), f32x4_splat(1.0));
-        let k = v128_bitselect(farbe, i32x4_splat(-1), f32x4_gt(a, f32x4_splat(0.0)));
         if j + 4 <= n {
             v128_store(wulst.add(j) as *mut v128, a);
             v128_store64_lane::<0>(i16x8_narrow_i32x4(r, r), rein.add(j) as *mut u64);
-            v128_store64_lane::<0>(i16x8_narrow_i32x4(k, k), klasse.add(j) as *mut u64);
         } else {
-            let (mut x, mut y, mut z) = ([0f32; 4], [0i32; 4], [0i32; 4]);
+            let (mut x, mut y) = ([0f32; 4], [0i32; 4]);
             v128_store(x.as_mut_ptr() as *mut v128, a);
             v128_store(y.as_mut_ptr() as *mut v128, r);
-            v128_store(z.as_mut_ptr() as *mut v128, k);
             for i in 0..n - j {
                 *wulst.add(j + i) = x[i];
                 *rein.add(j + i) = y[i] as i16;
-                *klasse.add(j + i) = z[i] as i16;
             }
         }
         j += 4;

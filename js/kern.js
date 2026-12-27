@@ -45,13 +45,13 @@ export function verwischeKern(f, W, H, g) {
 }
 /**
  * Schritt 3 in rund.js: F Farbfelder und die Deckung, g und g2 Glockenkurven ab der Mitte. Schreibt die fertigen Anteile nach F und P.
- * Ergebnis: {wulst, rein, klasse}
+ * Ergebnis: {wulst, rein}
  */
 export function rundeKern(F, deck, P, W, H, g, g2, halt, frei, steil) {
-  if (!K) return null; const N = W * H, C = F.length, p = lege([(C + 1) * N * 4, Float32Array.from(g), Float32Array.from(g2), N * 4, N * 2, N * 2, K.rundplatz(N, W)]); if (!p) return null;
+  if (!K) return null; const N = W * H, C = F.length, p = lege([(C + 1) * N * 4, Float32Array.from(g), Float32Array.from(g2), N * 4, N * 2, K.rundplatz(N, W)]); if (!p) return null;
   const A = [...F, P], sicht = (l) => f32(p[0] + l * N * 4, N); F.forEach((f, l) => sicht(l).set(f)); sicht(C).set(deck);
-  K.runde(p[0], C, W, H, p[1], g.length - 1, p[2], g2.length - 1, halt, frei, steil, p[3], p[4], p[5], p[6]);
-  A.forEach((f, l) => f.set(sicht(l))); return { wulst: f32(p[3], N).slice(), rein: new Int16Array(B, p[4], N).slice(), klasse: new Int16Array(B, p[5], N).slice() };
+  K.runde(p[0], C, W, H, p[1], g.length - 1, p[2], g2.length - 1, halt, frei, steil, p[3], p[4], p[5]);
+  A.forEach((f, l) => f.set(sicht(l))); return { wulst: f32(p[3], N).slice(), rein: new Int16Array(B, p[4], N).slice() };
 }
 /** Gleitender Mittelwert über 2r + 1 Zellen, siehe weich() in acryl.js */
 export function weichKern(f, W, H, r) {

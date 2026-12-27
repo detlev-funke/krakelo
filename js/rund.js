@@ -5,10 +5,9 @@
 // Abgetastet wird auf einem festen Raster, das am Guss hängt. Darum passen Kacheln und Zoomstufen zusammen, und tief
 // hineingezoomt kostet ein Bild kaum mehr als die Bildpunkte selbst.
 import { clamp } from './geom.js';
-import { acrylstoff, schicht, kodiert } from './color.js';
 import { baue, Sieb } from './spur.js';
 import { zellen, verwischeKern, rundeKern } from './kern.js';
-import { SPALT, quadrate, freiraum, uebergang, ton } from './acryl.js';
+import { SPALT, quadrate, freiraum, ton } from './acryl.js';
 
 /** So groß muss der Anteil in der Mitte sein, damit ein freier Fleck stehen bleibt. Das ist genau ab dem Radius FLECK · Breite der Glocke der Fall */
 const KLAR = 0.68, FLECK = Math.sqrt(-2 * Math.log(1 - KLAR)), glocke = (el) => (el.kr || 0) / FLECK, WULST = 1.8;
@@ -16,7 +15,7 @@ const KLAR = 0.68, FLECK = Math.sqrt(-2 * Math.log(1 - KLAR)), glocke = (el) => 
 export const rundet = (el, k) => glocke(el) * k >= 0.6;
 /** So weit reicht der Einfluss der Umgebung, in lokalen Einheiten */
 export const reichweite = (el, k) => { const g = glocke(el), s = schritt(g, k); return 2 * SPALT + innen(el, g, s); };
-const innen = (el, g, s) => 2.6 * WULST + 3 * g + (4 + halt(g, s)) * s + 2.5 * uebergang(el);
+const innen = (el, g, s) => 2.6 * WULST + 3 * g + (4 + halt(g, s)) * s;
 /** So viele Zellen weit darf ein dünner Ausläufer über eine kräftige Stelle hinausreichen */
 const halt = (g, s) => Math.round((5 * g) / s) + 1;
 /** Rasterzellen für eine Kachel mit w × h Bildpunkten: zum Schätzen der Dauer */
@@ -24,9 +23,9 @@ export const rundZellen = (el, k, w, h) => { const s = schritt(glocke(el), k), m
 const schritt = (g, k) => { let s = Math.min(g, 0.5); while (s * 2 <= g && s * 2 * k <= 1) s *= 2; return s; };
 
 /** Glockenkurve der Breite r Zellen: Gewichte ab der Mitte */
-const gewichte = (r) => { const g = Float64Array.from({ length: Math.ceil(3 * r) + 1 }, (_, i) => Math.exp((-i * i) / (2 * r * r))); let s = 0; for (let i = 0; i < g.length; i++) s += i ? 2 * g[i] : g[i]; return g.map((v) => v / s); };
+export const gewichte = (r) => { const g = Float64Array.from({ length: Math.ceil(3 * r) + 1 }, (_, i) => Math.exp((-i * i) / (2 * r * r))); let s = 0; for (let i = 0; i < g.length; i++) s += i ? 2 * g[i] : g[i]; return g.map((v) => v / s); };
 /** Verwischt f erst längs, dann quer. Rand: Wert der letzten Zelle */
-function verwische(f, W, H, r, t) {
+export function verwische(f, W, H, r, t) {
   const G = gewichte(r), K = verwischeKern(f, W, H, G); if (K) { f.set(K); return f; }
   const m = G.length - 1, g = Float64Array.from({ length: 2 * m + 1 }, (_, i) => G[Math.abs(i - m)]);
   const gang = (a, b, n, dn, l, dl) => { for (let q = 0; q < l; q++) { const o = q * dl; let gleich = m, alt = a[o]; for (let i = 1; i < m && i < n; i++) if (a[o + i * dn] !== alt) gleich = 0;
@@ -40,7 +39,7 @@ function spline(t, o, i) {
 }
 /**
  * Schritt 3 ohne Rechenkern (sonst rundeKern() in kern.js). F: Anteile der Farben, P bekommt den des Papiers, alle verwischt.
- * Ergebnis je Zelle: wulst (gehört sie Farbe, verwischt), rein (Nummer + 1 des Feldes, dem sie so gut wie ganz gehört), klasse (Farbe fürs Vermengen oder -1)
+ * Ergebnis je Zelle: wulst (gehört sie Farbe, verwischt), rein (Nummer + 1 des Feldes, dem sie so gut wie ganz gehört)
  */
 function* entscheide(F, deck, P, W, H, r, r2, HALT, FREI, steil, t) {
   const N = W * H, C = F.length, A = [...F, P]; for (let j = 0; j < N; j++) P[j] = 1 - deck[j]; for (const f of A) { verwische(f, W, H, r, t); yield; }
@@ -55,21 +54,21 @@ function* entscheide(F, deck, P, W, H, r, r2, HALT, FREI, steil, t) {
     for (const j of rand) m[j] = 3; for (let e = 1; e < HALT && rand.length; e++) { const neu = [], a = 0.3 * clamp((e + 1 - FREI) / (HALT - FREI), 0, 1); for (const j of rand) for (const q of [j - 1, j + 1, j - W, j + W, j - W - 1, j - W + 1, j + W - 1, j + W + 1]) if (m[q] === 1) { m[q] = 3; neu.push(q); ab(f, q, a * clamp((f[q] - 0.38) / 0.08, 0, 1)); } rand = neu; }
     for (let j = 0; j < N; j++) if (m[j] === 1) ab(f, j, f[j] * clamp((f[j] - 0.38) / 0.08, 0, 1)); yield;
   }
-  // Zuordnung nach dem Schwellwert: für den Wulst am Rand und für breites Vermengen
-  const wulst = new Float32Array(N), klasse = new Int16Array(N).fill(-1), rein = new Int16Array(N);
+  // Zuordnung nach dem Schwellwert: für den Wulst am Rand
+  const wulst = new Float32Array(N), rein = new Int16Array(N);
   for (let j = 0; j < N; j++) {
-    let m = -1, e = -1, q = 0, i = 0; for (let l = 0; l <= C; l++) { const v = A[l][j]; if (v > m) { e = m; m = v; q = l; if (l < C) i = l; } else if (v > e) e = v; if (v > 0.999) rein[j] = l + 1; }
-    const p = P[j], a = clamp(0.5 - (q === C ? p - e : p - m) * steil, 0, 1); wulst[j] = a; if (a > 0) klasse[j] = i;
+    let m = -1, e = -1, q = 0; for (let l = 0; l <= C; l++) { const v = A[l][j]; if (v > m) { e = m; m = v; q = l; } else if (v > e) e = v; if (v > 0.999) rein[j] = l + 1; }
+    const p = P[j], a = clamp(0.5 - (q === C ? p - e : p - m) * steil, 0, 1); wulst[j] = a;
   } yield;
-  verwische(wulst, W, H, r2, t); return { wulst, rein, klasse };
+  verwische(wulst, W, H, r2, t); return { wulst, rein };
 }
 const art = new Int32Array(64);
 
 /** Rechnet den Ausschnitt b mit k Bildpunkten je Einheit, in Happen. Ergebnis wie acrylRoh() */
 export function* rundRoh(el, b, k) {
-  const { z, n, farben } = el.spur || baue(el.ops), w = Math.max(1, Math.ceil((b[2] - b[0]) * k - 1e-6)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k - 1e-6)), g = glocke(el), s = schritt(g, k), u = uebergang(el), M = reichweite(el, k);
+  const { z, n, farben } = el.spur || baue(el.ops), w = Math.max(1, Math.ceil((b[2] - b[0]) * k - 1e-6)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k - 1e-6)), g = glocke(el), s = schritt(g, k), M = reichweite(el, k);
   // Auch die Blöcke unten liegen für alle Ausschnitte gleich, sonst fänden benachbarte Kacheln an haarfeinen Stellen Verschiedenes
-  const i0 = Math.floor((b[0] - M) / s / 8) * 8, j0 = Math.floor((b[1] - M) / s / 8) * 8, W = Math.ceil((b[2] + M) / s) - i0, H = Math.ceil((b[3] + M) / s) - j0, N = W * H, X0 = i0 * s, Y0 = j0 * s, o = new Uint8ClampedArray(w * h * 4), aus = { o, w, h, x: b[0], y: b[1], k, b };
+  const i0 = Math.floor((b[0] - M) / s / 8) * 8, j0 = Math.floor((b[1] - M) / s / 8) * 8, W = Math.ceil((b[2] + M) / s) - i0, H = Math.ceil((b[3] + M) / s) - j0, N = W * H, X0 = i0 * s, Y0 = j0 * s, o = new Uint8ClampedArray(w * h * 4), kl = new Int16Array(w * h).fill(-1), li = new Int8Array(w * h), aus = { o, kl, li, w, h, x: b[0], y: b[1], k, b };
   // 1. Welche Farbe liegt wo? Erst Blöcke von 8 × 8 Zellen, bei Grenzen immer kleinere, zuletzt einzelne Proben je Zelle.
   //    feld[l]: Anteil der Farbe l an jeder Zelle, der Rest ist Papier. Außerhalb des Gusses ist nichts zu suchen
   const voll = el.voll, a0 = voll ? clamp(Math.floor((voll[0] - X0) / s), 0, W) : 0, a1 = voll ? clamp(Math.ceil((voll[2] - X0) / s), 0, W) : W, c0 = voll ? clamp(Math.floor((voll[1] - Y0) / s), 0, H) : 0, c1 = voll ? clamp(Math.ceil((voll[3] - Y0) / s), 0, H) : H, nur = new Sieb(z, n, X0, Y0, 1 / s, W, H);
@@ -107,17 +106,14 @@ export function* rundRoh(el, b, k) {
   }
   // 3. Verwischen und je Zelle entscheiden, welche Fläche sie bekommt. Zelle und Spline verwischen selbst schon ein wenig, das wird abgezogen
   const P = new Float32Array(N), A = [...F, P], r = Math.sqrt(Math.max(0.09, (g / s) ** 2 - 5 / 12)), r2 = Math.sqrt(Math.max(0.09, (WULST / s) ** 2 - 1 / 3)), HALT = halt(g, s), FREI = Math.ceil((1.6 * g) / s) + 1, steil = 1.2533 * (g / s);
-  const { wulst, rein, klasse } = rundeKern(F, deck, P, W, H, gewichte(r), gewichte(r2), HALT, FREI, steil) || (yield* entscheide(F, deck, P, W, H, r, r2, HALT, FREI, steil, t)); yield;
-  const breit = u > s * 0.4, misch = breit ? F.map(() => new Float32Array(N)) : null;
-  if (breit) { for (let j = 0; j < N; j++) if (klasse[j] >= 0) misch[klasse[j]][j] = 1; for (const f of misch) { verwische(f, W, H, Math.sqrt(Math.max(0.09, ((0.816 * u) / s) ** 2 - 1 / 3)), t); yield; } }
+  const { wulst, rein } = rundeKern(F, deck, P, W, H, gewichte(r), gewichte(r2), HALT, FREI, steil) || (yield* entscheide(F, deck, P, W, H, r, r2, HALT, FREI, steil, t)); yield;
   // 4. Bildpunkte. Je Rasterfeld wird erst geprüft, ob dort überhaupt eine Grenze liegen kann
-  const T = [...L.map((l) => ton(farben[l])), [0, 0, 0]], S = L.map((l) => acrylstoff(farben[l])), px = u * k, hart = 1 - clamp((px - 0.4) / 1.2, 0, 1), rampe = breit ? 1 : Math.max(1, 2.5 * px), nenn = 1.2533 * g * k, rand = rampe * 0.75, ci = new Int32Array(w), wx = new Float64Array(w * 8), wy = new Float64Array(8);
+  const T = [...L.map((l) => ton(farben[l])), [0, 0, 0]], nenn = 1.2533 * g * k, ci = new Int32Array(w), wx = new Float64Array(w * 8), wy = new Float64Array(8);
   for (let x = 0; x < w; x++) { const q = (b[0] + (x + 0.5) / k) / s - i0 - 0.5, i = Math.floor(q); ci[x] = i; spline(q - i, wx, x * 8); }
-  const V = new Float64Array(C + 1), da = new Int32Array(C + 1), zeile = new Float64Array((C + 1) * 8), licht = new Float64Array(8), gew = new Float64Array(C * 8), mit = new Int32Array(C), farbe = new Float64Array(3), hoehe = 1.4 / s;
+  const V = new Float64Array(C + 1), da = new Int32Array(C + 1), zeile = new Float64Array((C + 1) * 8), licht = new Float64Array(8), farbe = new Float64Array(3), hoehe = 1.4 / s;
   /** Je Spalte der vier Stützwerte: Wert (a … a+3) und Steigung quer dazu (a+4 … a+7) in dieser Zeile */
   const reihe = (f, q, o, a) => { for (let c = 0; c < 4; c++) { const p = q + c, A = f[p], B = f[p + W], C = f[p + 2 * W], D = f[p + 3 * W]; o[a + c] = wy[0] * A + wy[1] * B + wy[2] * C + wy[3] * D; o[a + 4 + c] = wy[4] * A + wy[5] * B + wy[6] * C + wy[7] * D; } };
-  const wert = (o, a, p) => o[a] * wx[p] + o[a + 1] * wx[p + 1] + o[a + 2] * wx[p + 2] + o[a + 3] * wx[p + 3], hoch = (f, E) => { let v = -1; for (let e = 0; e < 4; e++) for (let c = 0, q = E + e * W; c < 4; c++, q++) if (f[q] > v) v = f[q]; return v; };
-  const pigmente = (n, anteil) => { let g = 0, st = 0, a = 0, b = 0, c = 0; for (let e = 0; e < n; e++) { const m = anteil(e), f = S[mit[e]]; g += m; st += f.S * m; a += f.K[0] * m; b += f.K[1] * m; c += f.K[2] * m; } st /= g; farbe[0] = kodiert(schicht(a / g, st)[0]); farbe[1] = kodiert(schicht(b / g, st)[0]); farbe[2] = kodiert(schicht(c / g, st)[0]); return farbe; };
+  const wert = (o, a, p) => o[a] * wx[p] + o[a + 1] * wx[p + 1] + o[a + 2] * wx[p + 2] + o[a + 3] * wx[p + 3];
   // Wo drei Flächen zusammenstoßen, entscheiden 16 Proben im Bildpunkt
   const sx = new Float64Array(8), sy = new Float64Array(8), eck = (x, y, zahl) => {
     let r = 0, g = 0, l = 0, m = 0; for (let e = 0; e < 16; e++) {
@@ -136,20 +132,18 @@ export function* rundRoh(el, b, k) {
       if (klar && best === C) { x = ende; continue; }
       let hell = false; for (let e = 0; e < 4 && !hell; e++) for (let c = 0; c < 4; c++) if (Math.abs(wulst[E + e * W + c] - wulst[E]) > 1e-4) { hell = true; break; } if (hell) reihe(wulst, E, licht, 0);
       if (!klar) for (let e = 0; e < zahl; e++) reihe(A[da[e]], E, zeile, da[e] * 8);
-      let nm = 0; if (breit) for (let l = 0; l < C; l++) if (hoch(misch[l], E) > 1e-4) { reihe(misch[l], E, gew, nm * 8); mit[nm++] = l; }
       for (; x < ende; x++) {
         const p = x * 8; let l1 = best, l2 = -1, a = 1, d = 0, alpha = 1, c = null; // a: Anteil der Fläche l1 am Bildpunkt, der Rest gehört l2. d: Abstand zur Grenze
         if (!klar) {
           let v1 = -1, v2 = -1, v3 = -1; for (let e = 0; e < zahl; e++) { const l = da[e], v = wert(zeile, l * 8, p); if (v > v1) { v3 = v2; v2 = v1; l2 = l1; v1 = v; l1 = l; } else if (v > v2) { v3 = v2; v2 = v; l2 = l; } else if (v > v3) v3 = v; }
-          if (v2 >= 0 && (v1 - v2) * nenn < rand) {
+          if (v2 >= 0 && (v1 - v2) * nenn < 0.75) {
             const p1 = l1 * 8, p2 = l2 * 8; d = ((v1 - v2) * s * k) / Math.max(1e-9, Math.hypot(wert(zeile, p1, p + 4) - wert(zeile, p2, p + 4), wert(zeile, p1 + 4, p) - wert(zeile, p2 + 4, p))); a = Math.min(1, 0.5 + d);
-            if (a < 1 && v3 >= 0 && (v1 - v3) * nenn < 0.75) { alpha = eck(x, y, zahl); c = farbe; l2 = -1; } else if (l1 === C) { alpha = 1 - a; l1 = l2; l2 = -1; } else if (l2 === C) { alpha = a; l2 = -1; }
+            if (a < 1 && v3 >= 0 && (v1 - v3) * nenn < 0.75) { alpha = eck(x, y, zahl); c = farbe; if (l1 === C) l1 = l2; l2 = -1; } else if (l1 === C) { alpha = 1 - a; l1 = l2; l2 = -1; } else if (l2 === C) { alpha = a; l2 = -1; }
           } else { l2 = -1; if (l1 === C) alpha = 0; }
           if (alpha <= 0) continue;
         }
-        if (breit && nm) c = pigmente(nm, (e) => wert(gew, e * 8, p) + 1e-9);
-        else if (l2 >= 0 && !c) { c = farbe; if (hart < 1) { const m = Math.min(1, 0.5 + d / rampe); mit[0] = l1; mit[1] = l2; pigmente(2, (e) => (e ? 1 - m : m)); } for (let e = 0; e < 3; e++) { const v = T[l1][e] * a + T[l2][e] * (1 - a); farbe[e] = hart < 1 ? farbe[e] + (v - farbe[e]) * hart : v; } }
-        c ||= T[l1]; const l = hell ? clamp((wert(licht, 0, p + 4) + wert(licht, 4, p)) * hoehe, -0.3, 0.3) : 0, j = (y * w + x) * 4;
+        if (l2 >= 0 && !c) { c = farbe; for (let e = 0; e < 3; e++) farbe[e] = T[l1][e] * a + T[l2][e] * (1 - a); }
+        c ||= T[l1]; const l = hell ? clamp((wert(licht, 0, p + 4) + wert(licht, 4, p)) * hoehe, -0.3, 0.3) : 0, i = y * w + x, j = i * 4; kl[i] = L[l1]; li[i] = Math.round(l * 400);
         for (let e = 0; e < 3; e++) { const v = c[e]; o[j + e] = 255 * (l > 0 ? v + (1 - v) * l : v * (1 + l)); } o[j + 3] = 255 * alpha;
       }
     }

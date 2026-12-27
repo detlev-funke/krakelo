@@ -24,8 +24,10 @@ function aus() { tot = true; for (const t of threads || []) t.w.terminate(); thr
 export const viele = () => kannThreads() && (haupt?.app?.store.layers.reduce((n, l) => n + l.items.length, 0) || 0) > 40;
 export const kannThreads = () => !tot && typeof Worker === 'function' && starten().length > 0;
 function ende({ nr: n, r, fehler }) {
-  for (const [k, a] of liste) if (a.nr === n) { if (fehler) { console.warn('Farbbild:', fehler); a.daten = null; a.nr = 0; break; } fort(k, true); if (a.nach(r) !== false) haupt?.redrawSoon(); break; } los();
+  for (const [k, a] of liste) if (a.nr === n) { if (fehler) { console.warn('Farbbild:', fehler); a.daten = null; a.nr = 0; break; } fort(k, true); zeig(a.nach(r)); break; } los();
 }
+/** Was nach() zurückgibt: false lässt die Ansicht in Ruhe, 'gleich' zeichnet sofort neu, sonst wird gesammelt */
+const zeig = (w) => { if (w === 'gleich') haupt?.redraw(); else if (w !== false) haupt?.redrawSoon(); };
 /** daten: {art, …} für werker.js oder null, wenn nur der Hauptthread es kann. gen(): dieselbe Rechnung in Happen. nach(Ergebnis). last: geschätzte Dauer in ms */
 export function bestelle(k, von, daten, gen, nach, last = 20) {
   const a = liste.get(k); if (a) { if (imBild || a.bild === Infinity) a.bild = Math.max(a.bild, bild); return; }
@@ -40,10 +42,11 @@ function schritt() {
   uhr = 0; for (const [k, a] of liste) if (a.bild < bild && !a.nr) fort(k); let hier = null; const frei = kannThreads();
   for (const a of liste.values()) {
     if (a.nr) continue; if (!frei || !a.daten) { hier ||= a; continue; }
-    const t = threads.reduce((m, w) => (w.offen < m.offen ? w : m)); if (t.offen > 1) { if (hier) break; continue; } a.nr = ++nr; t.offen++; t.w.postMessage({ nr: a.nr, ...a.daten });
+    // lager: Große Eingaben (roh) behält ein Thread, damit sie bei der nächsten Änderung nicht noch einmal kopiert werden
+    const l = a.daten.lager, t = (l && threads.find((w) => w.hat === l && w.offen < 2)) || threads.reduce((m, w) => (w.offen < m.offen ? w : m)); if (t.offen > 1) { if (hier) break; continue; } a.nr = ++nr; t.offen++; const { roh, ...rest } = a.daten; t.w.postMessage({ nr: a.nr, ...(l && t.hat === l ? rest : a.daten) }); if (l) t.hat = l;
   }
   if (!hier) return; const t = performance.now();
-  while (performance.now() - t < 12) { hier.g ||= hier.gen(); const r = hier.g.next(); if (!r.done) continue; for (const [k, a] of liste) if (a === hier) fort(k, true); if (hier.nach(r.value) !== false) haupt?.redrawSoon(); break; } los();
+  while (performance.now() - t < 12) { hier.g ||= hier.gen(); const r = hier.g.next(); if (!r.done) continue; for (const [k, a] of liste) if (a === hier) fort(k, true); zeig(hier.nach(r.value)); break; } los();
 }
 export const offen = (von) => zahl[von] || 0;
 /** Entfernt alle Aufträge, deren Name so beginnt */

@@ -158,6 +158,24 @@ describe('Acryl', { concurrency: 3 }, () => {
     console.log('Vorschau tief', anders); assert.ok(anders < 1500, `${anders} Bildpunkte anders`);
   }));
 
+  it('Ein anderes Vermengen rechnet die Formen nicht neu und zeigt dasselbe Bild wie in der Ausgabe', mit(async ({ app, fertig }) => {
+    await app(() => {
+      const F = ['#d23c32', '#2746b8', '#f7e017', '#1488c4'], ops = []; for (let i = 0; i < 24; i++) ops.push([0, 150 * Math.sin(i * 2.1), 110 * Math.cos(i * 3.3), 34, F[i % 4]]); for (let i = 0; i < 160; i++) ops.push([1, 160 * Math.sin(i / 9), 120 * Math.cos(i / 13), 5, 4, 14]);
+      S.load({ ...S.doc, layers: [{ ...S.doc.layers[0], items: [{ id: 'a', t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0.7, kr: 0.6, ops }] }] }); window.krakelo.view.setCam({ x: 0, y: 0, z: 2 }, false);
+      window.auftraege = {}; const P = Worker.prototype, echt = P.postMessage; P.postMessage = function (d, ...a) { window.auftraege[d.art] = (window.auftraege[d.art] || 0) + 1; if (d.art === 'mengen' && !d.roh) window.auftraege.gemerkt = 1; return echt.call(this, d, ...a); };
+    });
+    // Fertig ist es, wenn auch nach dem nächsten Bild nichts mehr bestellt ist
+    const ruhe = async () => { for (let i = 0; i < 3; i++) await fertig(); }; await ruhe(); assert.ok(await app(() => window.auftraege.acryl > 0));
+    for (const [mi, z] of [[0.9, 2], [0.3, 2], [0.6, 2], [0.6, 6]]) {
+      await app(() => { window.auftraege = {}; }); await app(([mi, z]) => { S.edit('Vermengen', (e) => (e.t === 'a' ? { ...e, mi } : e)); window.krakelo.view.setCam({ x: 0, y: 0, z }, false); }, [mi, z]); await ruhe();
+      const r = await app(() => {
+        const V = window.krakelo.view, el = S.layer.items[0]; V.redraw(); V.frame(); const { width: w, height: h } = V.canvas, a = V.ctx.getImageData(0, 0, w, h).data, c = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); A.zeichneAcryl(x, { ...el, ops: el.ops.slice() }, V.matrix(V.dpr), { w, h, dpr: V.dpr }, 1); const b = x.getImageData(0, 0, w, h).data;
+        let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 16) n++; return { anders: n / (w * h), ...window.auftraege };
+      });
+      console.log('Vermengen', mi, z, JSON.stringify(r)); if (z === 2) assert.ok(!r.acryl, 'Formen neu gerechnet'); assert.ok(r.anders < 0.004, `mi ${mi}, Zoom ${z}: ${r.anders}`);
+    }
+  }));
+
   it('Weit gezogene feine Fäden bleiben schon in der Vorschau durchgehend und zerfallen nicht zu Punkten', mit(async ({ app }) => {
     const r = await app(async () => {
       GL.ohneGL(false); GL.kannGL(); const F = ['#f7e017', '#d23c32', '#2746b8', '#f7e017', '#d23c32', '#2746b8', '#f7e017'], I = [1, 0, 0, 1, 0, 0], ringe = F.map((f, i) => [0, 0, 0, 170 - i * 24, f]), ops = ringe.slice(); const ort = (t) => [-60 + 95 * t, 60 - 200 * Math.sin(Math.PI * t) - 50 * t]; for (let i = 0; i < 80; i++) { const [x, y] = ort(i / 80), [u, v] = ort((i + 1) / 80); ops.push([1, x, y, u - x, v - y, 14]); }

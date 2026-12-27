@@ -286,7 +286,7 @@
 
 <h3>Wulst und Vermengen</h3>
 <p>Am Rand steht dicke Farbe leicht erhaben. Dafür wird die Deckung ein wenig verwischt und ihr Gefälle als Schräge gelesen. Licht kommt von links oben, höchstens 30 % heller oder dunkler. Das ist eine Zeichnung der Dicke, keine Rechnung mit Höhen.</p>
-<p>„Vermengen“ verwischt die Grenzen zwischen den Farben. Gemischt wird dabei wie in Abschnitt 3 über Absorption und Streuung, aus Blau und Gelb wird an der Grenze also Grün. Die Reichweite wächst erst langsam und dann schnell, bei Regler <math><mi>V</mi></math> (0 bis 1) ist sie <math><mrow><mn>16</mn><msup><mi>V</mi><mn>1,5</mn></msup></mrow></math> Einheiten.</p>
+<p>„Vermengen“ verwischt die Grenzen zwischen den Farben. Gemischt wird dabei wie in Abschnitt 3 über Absorption und Streuung, aus Blau und Gelb wird an der Grenze also Grün. Die Reichweite wächst erst langsam und dann schnell, bei Regler <math><mi>V</mi></math> (0 bis 1) ist sie <math><mrow><mn>16</mn><msup><mi>V</mi><mn>1,5</mn></msup></mrow></math> Einheiten. Umriss und Glanz bleiben, wie sie sind.</p>
 
 <div class="tun">
 <h3>Was die Regler tun</h3>
@@ -532,7 +532,7 @@
 </figure>
 
 <h3>Mehrere Threads und Grafikeinheit</h3>
-<p>Die Rückverfolgung eines Bildpunkts braucht kein Ergebnis von anderen Bildpunkten. Deshalb können mehrere Prozessorkerne zugleich rechnen, höchstens sechs, und einer bleibt für die Bedienung frei. Nur Zulaufen, Wulst, Runden und Vermengen schauen auf Nachbarn. Dafür rechnet jede Kachel einen Rand mit, der wieder abgeschnitten wird, und die Kacheln passen ohne Naht zusammen. Ist das Runden aus oder nicht zu sehen, darf auch die Grafikeinheit rechnen, wenn sie schneller ist. Während eines Handgriffs siehst du eine Vorschau, danach folgt das genaue Bild.</p>
+<p>Die Rückverfolgung eines Bildpunkts braucht kein Ergebnis von anderen Bildpunkten. Deshalb können mehrere Prozessorkerne zugleich rechnen, höchstens sechs, und einer bleibt für die Bedienung frei. Nur Zulaufen, Wulst, Runden und Vermengen schauen auf Nachbarn. Dafür rechnet jede Kachel einen Rand mit, der wieder abgeschnitten wird, und die Kacheln passen ohne Naht zusammen. Ist das Runden aus oder nicht zu sehen, darf auch die Grafikeinheit rechnen, wenn sie schneller ist. Während eines Handgriffs siehst du eine Vorschau, danach folgt das genaue Bild. Krakelo merkt sich, welche Farbe an welchem Bildpunkt liegt. Ein anderer Wert für „Vermengen“ mischt nur noch diese Farben und muss keinen Handgriff neu zurückverfolgen.</p>
 
 <h3>Rechenkern mit SIMD</h3>
 <p>Die aufwendigsten Schleifen stehen in einem kleinen Rechenkern in Rust, der als WebAssembly im Browser läuft. Ein Befehl rechnet dort auf 128 Bit zugleich: zwei Zahlen mit 16 Stellen oder vier mit 7 Stellen. Die Rückverfolgung im Acryl nimmt die genauen, denn sonst würden tief vergrößerte Kanten ungenau. Aquarell, Verwischen und das Vorbereiten von Bildern kommen mit den kurzen aus. Kennt ein Browser das nicht, rechnet Krakelo mit denselben Verfahren in JavaScript, nur langsamer.</p>
