@@ -188,13 +188,21 @@ function fuelle(leer, hat, w, h, kanaele, lies, setze) {
   }
   return von;
 }
-/** Wie weit jeder Bildpunkt zugelaufen ist, 0–1. D: Deckung. ganz: Der Ausschnitt enthält den ganzen Guss */
-function* zugelaufen(z, n, b, k, w, h, D, ganz) {
-  const g = Math.min(k, 12 / SPALT), R = Math.max(1.5, SPALT * g), o = new Float32Array(w * h);
+/** Wie weit jeder Bildpunkt zugelaufen ist, 0–1. D: Deckung. enge: kleinster Papierkreis in Bildpunkten. ganz: Der Ausschnitt enthält den ganzen Guss */
+function* zugelaufen(z, n, b, k, w, h, D, ganz, enge = 1.5) {
+  // Klein gezeigt ist der Papierkreis nur ein, zwei Bildpunkte groß. Dann wird feiner gesucht, sonst zerfiele das Ende eines Spalts zu Punkten
+  const g0 = Math.min(k, 12 / SPALT), R0 = Math.max(enge, SPALT * g0), fein = clamp(Math.ceil(4.5 / R0), 1, 3), g = g0 * fein, R = R0 * fein, o = new Float32Array(w * h);
   if (ganz && g === k) { const f = freiraum(D.map((v) => (v >= 0.5 ? 1 : 0)), w, h, R); yield; for (let j = 0; j < o.length; j++) o[j] = clamp(f[j] - R - 1, 0, 1); return o; }
   // Ausschnitt: Der Rand zählt mit, sonst hinge das Zulaufen davon ab, was gerade zu sehen ist
   const m = (g < k ? 4.4 : 0) + 2 * SPALT + 3 / g, X = Math.floor((b[0] - m) * g) / g, Y = Math.floor((b[1] - m) * g) / g, W = Math.ceil((b[2] + m - X) * g) + 1, H = Math.ceil((b[3] + m - Y) * g) + 1, F = new Uint8Array(W * H);
-  const nur = new Sieb(z, n, X, Y, g, W, H); for (let y = 0; y < H; y++) {
+  const nur = new Sieb(z, n, X, Y, g, W, H); if (fein > 1) {
+    // Erst grob, dann genau nur in der Nähe von Rändern zum Papier: Überall sonst ändert das feine Raster nichts
+    const U = Math.ceil(W / fein) + 1, V = Math.ceil(H / fein) + 1, C = new Uint8Array(U * V), nah = new Uint8Array(U * V), e = 2;
+    for (let y = 0; y < V; y += 24) { const y2 = Math.min(V, y + 24), r = raster(z, n, X + 0.5 / g0, Y + 0.5 / g0, 1 / g0, U, y, y2); if (r) for (let i = 0; i < r.length; i++) C[y * U + i] = r[i] >= 0 ? 1 : 0; else for (let v = y; v < y2; v++) for (let u = 0; u < U; u++) { const s = nur.bei(Math.min(W - 1, u * fein + 1), Math.min(H - 1, v * fein + 1)); C[v * U + u] = zurueck(s.z, s.n, X + (u + 0.5) / g0, Y + (v + 0.5) / g0) >= 0 ? 1 : 0; } yield; }
+    for (let v = 0; v < V; v++) for (let u = 0; u < U; u++) { const i = v * U + u; if ((u + 1 < U && C[i] !== C[i + 1]) || (v + 1 < V && C[i] !== C[i + U])) for (let q = Math.max(0, v - e); q <= Math.min(V - 1, v + 1 + e); q++) nah.fill(1, q * U + Math.max(0, u - e), q * U + Math.min(U, u + 2 + e)); }
+    const xy = []; for (let y = 0; y < H; y++) { const v = ((y / fein) | 0) * U; for (let x = 0; x < W; x++) { const i = v + ((x / fein) | 0); if (nah[i]) xy.push(x, y); else F[y * W + x] = C[i]; } } yield;
+    for (let i = 0; i < xy.length; i += 2) { const x = xy[i], y = xy[i + 1], s = nur.bei(x, y); F[y * W + x] = zurueck(s.z, s.n, X + (x + 0.5) / g, Y + (y + 0.5) / g) >= 0 ? 1 : 0; if (i % 4000 === 0) yield; }
+  } else for (let y = 0; y < H; y++) {
     if (y % 24 === 0) { const y2 = Math.min(H, y + 24), r = raster(z, n, X + 0.5 / g, Y + 0.5 / g, 1 / g, W, y, y2); if (r) { for (let i = 0; i < r.length; i++) F[y * W + i] = r[i] >= 0 ? 1 : 0; y = y2 - 1; yield; continue; } }
     for (let x = 0; x < W; x++) { const s = nur.bei(x, y); F[y * W + x] = zurueck(s.z, s.n, X + (x + 0.5) / g, Y + (y + 0.5) / g) >= 0 ? 1 : 0; } if (y % 4 === 3) yield; }
   const f = freiraum(F, W, H, R); yield; const L = g < k ? new Float32Array(W * H) : null; if (L) { for (let j = 0; j < L.length; j++) L[j] = Math.max(F[j], clamp(f[j] - R - 1, 0, 1)); weich(L, W, H, 2.2 * g, new Float32Array(W * H)); o.licht = new Float32Array(w * h); yield; }
@@ -239,7 +247,7 @@ export function* acrylRoh(el, b, k, rand = 0) {
     if (von % 200 === 0) yield;
   }
   for (let y = 0, j = 0; y < h; y++) for (let x = 0; x < w; x++, j++) if (!fein[j]) gib(j, id[(y >> 1) * W + (x >> 1)], 1); yield;
-  const zu = yield* zugelaufen(z, n, b, k, w, h, D, !el.spur && enthaelt(b, acrylBox(el))), leer = [], hat = new Uint8Array(N); yield;
+  const zu = yield* zugelaufen(z, n, b, k, w, h, D, !el.spur && enthaelt(b, acrylBox(el)), el.enge), leer = [], hat = new Uint8Array(N); yield;
   for (let j = 0; j < N; j++) { if (D[j] > 0) hat[j] = 1; else if (zu[j]) leer.push(j); }
   if (leer.length) { const G = D.slice(), alle = [...feld, ...licht], von = fuelle(leer, hat, w, h, alle.length, (q, i) => alle[i][q] / G[q], (j, i, v) => { alle[i][j] = v; }); for (const j of leer) if (von[j] < 0) zu[j] = 0; yield; }
   // Ein haarfeiner Spalt gehört beiden Farben daneben: Sein Anteil am Bildpunkt wird aus der Umgebung gefüllt, sonst gäbe es Stufen
@@ -334,12 +342,17 @@ function besorge(el, name, b, k, gl, rest) {
     if (zeit < B.js) { const e = durch(genauGL(el.ops, S.b, k, ton, SPALT, false, !S.m)); if (e) { B.art = 'gl'; setzeGL(B, e, S.m); return B.fertig(); } }
     B.art = 'js'; for (const t of B.offen.slice()) setze(B, t, durch(acrylRoh(t.el, t.b, k, t.rand))); return B.fertig();
   }
+  // Dauert es länger, kommt zuerst ein kleineres, aber sauber geglättetes Bild vom Ganzen: So stehen neben fertigen Kacheln keine groben Klötze
+  if (B.alles && !B.vor && Math.min(zeit, B.js) > 120) {
+    const { z, n, farben } = baue(el.ops), kv = Math.min(k / 1.5, Math.sqrt(1.6e5 / flaeche(b))), q = { art: 'acryl', el: { spur: { z, n, farben }, mi: el.mi, kr: el.kr, voll: acrylBox(el), enge: Math.max(0.6, (1.5 * kv) / k) }, b, k: kv, rand: 0 }; if ([...stufen(el.ops).values()].some((e) => e.k > kv * 0.8 && enthaelt(e.b, b, 1 / kv))) B.vor = true;
+    else { B.vor = false; bestelle(id + ',vor', 'acryl', q, () => acrylRoh(q.el, b, kv), (r) => { B.vor = true; if (imBau.get(el.ops)?.get(name) === B) lege(el.ops, 'vor', alsBild(r), b); }, B.js * (kv / k)); }
+  }
   if (B.art === 'gl' ? zeit < Infinity : B.art !== 'js' && zeit < (kannThreads() ? B.js / 3 : B.js)) { bestelle(id, 'acryl', null, () => genauGL(el.ops, S.b, k, ton, SPALT, true, !S.m), (e) => { if (!e) return; B.art = 'gl'; setzeGL(B, e, S.m); B.fertig(); }, zeit); return null; }
   B.art = 'js'; for (const t of B.offen) bestelle(id + ',' + t.X + ',' + t.Y, 'acryl', { art: 'acryl', el: t.el, b: t.b, k, rand: t.rand }, () => acrylRoh(t.el, t.b, k, t.rand), (r) => { setze(B, t, r); if (!B.offen.length) B.fertig(); else if (performance.now() - B.t < 250) return false; B.t = performance.now(); }, t.last); return null;
 }
 /** Weiche, in Sekundenbruchteilen gerechnete Andeutung, bis das richtige Bild da ist */
 function skizze(el, K, fein) {
-  const b = acrylBox(el), k = Math.min(K, Math.sqrt((fein ? clamp(1e5 / (aufwand(el.ops, flach(el.ops).length, b) + 1), 1600, 1e4) : 500) / flaeche(b))), w = Math.max(1, Math.ceil((b[2] - b[0]) * k)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k)), { z, n, farben } = baue(el.ops), s = new Sieb(z, n, b[0], b[1], k, w, h), o = new Uint8ClampedArray(w * h * 4), F = farben.map((c) => ton(c).map((v) => v * 255));
+  const b = acrylBox(el), k = Math.min(K, Math.sqrt((fein ? clamp((kannKern() ? 2.5e5 : 1e5) / (aufwand(el.ops, flach(el.ops).length, b) + 1), 1600, kannKern() ? 2.5e4 : 1e4) : 500) / flaeche(b))), w = Math.max(1, Math.ceil((b[2] - b[0]) * k)), h = Math.max(1, Math.ceil((b[3] - b[1]) * k)), { z, n, farben } = baue(el.ops), s = new Sieb(z, n, b[0], b[1], k, w, h), o = new Uint8ClampedArray(w * h * 4), F = farben.map((c) => ton(c).map((v) => v * 255));
   const E = raster(z, n, b[0] + 0.25 / k, b[1] + 0.25 / k, 0.5 / k, 2 * w, 0, 2 * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = E ? null : s.bei(x, y), j = (y * w + x) * 4; let R = 0, G = 0, B = 0, a = 0; for (let e = 0; e < 4; e++) { const i = E ? E[(2 * y + (e >> 1)) * 2 * w + 2 * x + (e & 1)] : zurueck(c.z, c.n, b[0] + (x + 0.25 + (e & 1) * 0.5) / k, b[1] + (y + 0.25 + (e >> 1) * 0.5) / k); if (i >= 0) { const f = F[i]; R += f[0]; G += f[1]; B += f[2]; a++; } } if (a) { o[j] = R / a; o[j + 1] = G / a; o[j + 2] = B / a; o[j + 3] = (255 * a) / 4; } }
   return lege(el.ops, 'skizze', alsBild({ o, w, h, x: b[0], y: b[1], k }), b);
@@ -399,19 +412,21 @@ export function zeichneAcryl(ctx, el, S, env, a) {
   }
   bilder.forEach(nutze);
   ctx.globalAlpha = a; ctx.imageSmoothingQuality = 'high';
+  // Eins zu eins und auf ganze Gerätepixel gelegt bleibt ein Bild scharf
+  const genau = (T) => { if (Math.abs(T[0] - 1) < 1e-4 && Math.abs(T[3] - 1) < 1e-4 && !T[1] && !T[2]) { T[0] = T[3] = 1; T[4] = Math.round(T[4]); T[5] = Math.round(T[5]); } return T; }; let drauf = null;
   // Fertige Kacheln eines großen Gusses erscheinen gleich, der Rest folgt
-  if (bau?.da.length && !bau.alt) {
-    const T = mul(S, [1 / bau.k, 0, 0, 1 / bau.k, bau.x, bau.y]), { width: w, height: h } = bau.cv, q = 1 / scaleOf(T); ctx.save(); ctx.setTransform(...T); ctx.drawImage(el.weg ? ohne({ cv: bau.cv, k: bau.k, x: bau.x, y: bau.y }, el.weg) : bau.cv, 0, 0);
-    ctx.beginPath(); ctx.rect(-1e4 * q, -1e4 * q, w + 2e4 * q, h + 2e4 * q); for (const t of bau.da) ctx.rect(t.X, t.Y, t.w, t.h); ctx.clip('evenodd');
-  } else bau = null;
+  if (bau?.da.length && !bau.alt && bau.vor !== false) {
+    const T = genau(mul(S, [1 / bau.k, 0, 0, 1 / bau.k, bau.x, bau.y])), { width: w, height: h } = bau.cv, q = 1 / scaleOf(T), r = Math.min(1.5 * q, KANTE / 8); ctx.save(); ctx.setTransform(...T);
+    // Das Gröbere reicht einen Bildpunkt unter die fertigen Kacheln, sonst schiene an ihrem Rand Papier durch
+    ctx.beginPath(); ctx.rect(-1e4 * q, -1e4 * q, w + 2e4 * q, h + 2e4 * q); for (const t of bau.da) ctx.rect(t.X + r, t.Y + r, Math.max(0, t.w - 2 * r), Math.max(0, t.h - 2 * r)); ctx.clip('evenodd');
+    drauf = () => { ctx.restore(); ctx.setTransform(...T); ctx.drawImage(el.weg ? ohne({ cv: bau.cv, k: bau.k, x: bau.x, y: bau.y }, el.weg) : bau.cv, 0, 0); };
+  }
   if (solange) { einstweilen(ctx, solange, S, env, a); ctx.globalAlpha = a; }
   bilder.forEach((e, i) => {
-    const T = mul(S, [1 / e.k, 0, 0, 1 / e.k, e.x, e.y]), feiner = bilder.slice(i + 1); if (feiner.length) { // Wo ein feineres Bild liegt, bleibt das gröbere weg
+    const T = genau(mul(S, [1 / e.k, 0, 0, 1 / e.k, e.x, e.y])), feiner = bilder.slice(i + 1); if (feiner.length) { // Wo ein feineres Bild liegt, bleibt das gröbere weg
       ctx.save(); ctx.setTransform(...S); const r = 1 / K; for (const q of feiner) { ctx.beginPath(); ctx.rect(voll[0] - 1e3 * r, voll[1] - 1e3 * r, voll[2] - voll[0] + 2e3 * r, voll[3] - voll[1] + 2e3 * r); ctx.rect(q.b[0] + r, q.b[1] + r, Math.max(0, q.b[2] - q.b[0] - 2 * r), Math.max(0, q.b[3] - q.b[1] - 2 * r)); ctx.clip('evenodd'); } }
-    // Eins zu eins und auf ganze Gerätepixel gelegt bleibt das Bild scharf
-    if (Math.abs(T[0] - 1) < 1e-4 && Math.abs(T[3] - 1) < 1e-4 && !T[1] && !T[2]) { T[0] = T[3] = 1; T[4] = Math.round(T[4]); T[5] = Math.round(T[5]); }
     ctx.setTransform(...T); ctx.drawImage(el.weg ? ohne(e, el.weg) : e.cv, 0, 0); if (feiner.length) ctx.restore();
-  }); if (bau) ctx.restore(); ctx.globalAlpha = 1;
+  }); drauf?.(); ctx.globalAlpha = 1;
 }
 function ohne(e, weg) {
   if (e.weg === weg) return e.rest; const c = Object.assign(document.createElement('canvas'), { width: e.cv.width, height: e.cv.height }), x = c.getContext('2d'); x.drawImage(e.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.setTransform(e.k, 0, 0, e.k, -e.x * e.k, -e.y * e.k);

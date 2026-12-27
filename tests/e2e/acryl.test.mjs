@@ -157,6 +157,19 @@ describe('Acryl', { concurrency: 3 }, () => {
     const lies = () => app(() => { const V = window.krakelo.view; V.redraw(); V.frame(); return [...V.ctx.getImageData(100, 100, 1080, 600).data]; }), vor = await lies(); await page.mouse.up(); await fertig(); const nach = await lies(); let anders = 0; for (let i = 0; i < vor.length; i += 4) if (Math.abs(vor[i] - nach[i]) + Math.abs(vor[i + 1] - nach[i + 1]) + Math.abs(vor[i + 2] - nach[i + 2]) > 150) anders++;
     console.log('Vorschau tief', anders); assert.ok(anders < 1500, `${anders} Bildpunkte anders`);
   }));
+
+  it('Weit gezogene feine Fäden bleiben schon in der Vorschau durchgehend und zerfallen nicht zu Punkten', mit(async ({ app }) => {
+    const r = await app(async () => {
+      GL.ohneGL(false); GL.kannGL(); const F = ['#f7e017', '#d23c32', '#2746b8', '#f7e017', '#d23c32', '#2746b8', '#f7e017'], I = [1, 0, 0, 1, 0, 0], ringe = F.map((f, i) => [0, 0, 0, 170 - i * 24, f]), ops = ringe.slice(); const ort = (t) => [-60 + 95 * t, 60 - 200 * Math.sin(Math.PI * t) - 50 * t]; for (let i = 0; i < 80; i++) { const [x, y] = ort(i / 80), [u, v] = ort((i + 1) / 80); ops.push([1, x, y, u - x, v - y, 14]); }
+      const h = new A.Handgriff({ id: 'a', t: 'a', m: I, mi: 0, kr: 0, ops: ringe }, { ...window.krakelo.prefs.acryl, kr: 0 }, I); for (let i = ringe.length; i < ops.length; i++) { h.ops.push(ops[i]); if (i % 2 === 0 || i === ops.length - 1) h.live('x', 2); }
+      const zeig = (e) => { const c = Object.assign(document.createElement('canvas'), { width: 800, height: 800 }), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 800, 800); x.setTransform(2 / e.k, 0, 0, 2 / e.k, 400 + e.x * 2, 400 + e.y * 2); x.drawImage(e.cv, 0, 0); return x.getImageData(0, 0, 800, 800).data; };
+      const roh = A.acrylRoh({ t: 'a', m: I, mi: 0, kr: 0, ops }, [-200, -200, 200, 200], 2); let q; do q = roh.next(); while (!q.done); const cv = Object.assign(document.createElement('canvas'), { width: q.value.w, height: q.value.h }); cv.getContext('2d').putImageData(new ImageData(q.value.o, q.value.w, q.value.h), 0, 0);
+      // Punkte: Entlang des Zugs springt die Farbe von Zeile zu Zeile hin und her
+      const flimmern = (d) => { let n = 0; for (let y = 200; y < 700; y++) for (let x = 200; x < 600; x++) for (let e = 0; e < 3; e++) { const i = (y * 800 + x) * 4 + e, a = d[i] - d[i - 3200], b = d[i + 3200] - d[i]; if (a * b < 0 && Math.min(Math.abs(a), Math.abs(b)) > 25) n++; } return n; };
+      return { vorschau: flimmern(zeig(h.bild)), fertig: flimmern(zeig({ cv, x: -200, y: -200, k: 2 })) };
+    });
+    console.log('Fäden beim Ziehen', JSON.stringify(r)); assert.ok(r.vorschau < 60 + 2 * r.fertig, `${r.vorschau} Sprünge, fertig ${r.fertig}`);
+  }));
 });
 
 // Rechnet viel: für sich allein, damit die Handgriffe der anderen Tests nicht ins Stocken geraten

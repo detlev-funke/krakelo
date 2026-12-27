@@ -115,3 +115,16 @@ test('Krümmungsradius: Stark vergrößert bleibt die Rechenzeit klein', () => {
   const z = rng(9), ops = []; for (let i = 0; i < 24; i++) ops.push([0, z() * 300, z() * 300, 20 + z() * 35, [R, G, B][i % 3]]); for (let i = 0; i < 700; i++) ops.push([1, z() * 300, z() * 300, z() * 12 - 6, z() * 12 - 6, 12]);
   const zeit = (k) => { const t = performance.now(), s = 300 / k; rund(ops, 0.6, [150, 150, 150 + s, 150 + s], k); return performance.now() - t; }; zeit(3); const nah = zeit(3), tief = zeit(200); assert.ok(tief < nah * 1.5 + 100, `${tief} statt ${nah} ms`);
 });
+
+test('Ein spitz zulaufender Spalt endet auch klein gezeigt an einem Stück und zerfällt nicht zu Punkten', () => {
+  const k = 0.15, L = 150 / k, zahl = [];
+  for (const w of [0.02, 0.05, 0.08, 0.12, 0.75, 1.52]) {
+    const c = Math.cos(w), s = Math.sin(w), ops = [[0, 0, 0, 140 / k, '#d23c32']]; for (let i = 0; i <= 360; i++) ops.push([4, (c * (i / 2 - 90)) / k, (s * (i / 2 - 90)) / k, (4 * (1 - i / 360)) / k]);
+    const it = acrylRoh({ t: 'a', m: [1, 0, 0, 1, 0, 0], mi: 0, kr: 0, ops }, [-L, -L, L, L], k); let r; do r = it.next(); while (!r.done);
+    // Zusammenhängende Papierstücke zählen: ringsum eins und der Spalt
+    const { o, w: B, h: H } = r.value, da = new Uint8Array(B * H), frei = (x, y) => x >= 0 && y >= 0 && x < B && y < H && !da[y * B + x] && o[(y * B + x) * 4 + 3] < 128; let n = 0;
+    for (let i = 0; i < B * H; i++) { if (!frei(i % B, (i / B) | 0)) continue; n++; da[i] = 1; const l = [i]; while (l.length) { const j = l.pop(), x = j % B, y = (j / B) | 0; for (let v = y - 1; v <= y + 1; v++) for (let u = x - 1; u <= x + 1; u++) if (frei(u, v)) { da[v * B + u] = 1; l.push(v * B + u); } } }
+    zahl.push(n);
+  }
+  assert.deepEqual(zahl, [2, 2, 2, 2, 2, 2]);
+});

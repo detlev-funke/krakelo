@@ -45,17 +45,26 @@ vec4 lies(vec2 p) {
     vec2 c = floor(q - .5) + .5, t = q - c, a = t * (-.5 + t * (1. - .5 * t)), d = t * t * (-.5 + .5 * t), m = 1. - a - d, h = c + t * (.5 + t * (2. - 1.5 * t)) / m; vec2 A = (c - 1.) / g, M = h / g, D = (c + 2.) / g;
     vec4 r = textureLod(S, M, 0.) * m.x * m.y + textureLod(S, vec2(A.x, M.y), 0.) * a.x * m.y + textureLod(S, vec2(D.x, M.y), 0.) * d.x * m.y + textureLod(S, vec2(M.x, A.y), 0.) * m.x * a.y + textureLod(S, vec2(M.x, D.y), 0.) * m.x * d.y; r /= 1. - (a.x + d.x) * (a.y + d.y); r.a = clamp(r.a, 0., 1.); return vec4(clamp(r.rgb, 0., r.a), r.a); }
   vec2 v = (p - u.xy) * u.z / vec2(textureSize(U, 0)); return u.z > 0. && drin(v) ? textureLod(U, v, 0.) : vec4(0.); }
-void main() { vec2 g = floor(gl_FragCoord.xy), p = b.xy + (g + .5) / b.z; int m = zurueck(p); vec4 c = vec4(0.), e = m == -1 ? lies(p) : vec4(0.);
-  for (int j = 0; j < 4; j++) { vec2 q = b.xy + (g + J[j]) / b.z; int i = zurueck(q); if (i >= 0) c += vec4(f[i], 1.); else if (i == -1) c += m == -1 ? e : lies(q); } aus = c / 4.; }`,
+/** Schlicht gelesen, für viele Proben hintereinander */
+vec4 kurz(vec2 p) { vec2 v = (p - s.xy) * s.z / vec2(textureSize(S, 0)); if (s.z > 0. && drin(v)) return textureLod(S, v, 0.); v = (p - u.xy) * u.z / vec2(textureSize(U, 0)); return u.z > 0. && drin(v) ? textureLod(U, v, 0.) : vec4(0.); }
+void main() { vec2 g = floor(gl_FragCoord.xy), p = b.xy + (g + .5) / b.z; int m = zurueck(p); vec2 q[4]; int i[4]; bool alt = true; for (int j = 0; j < 4; j++) { q[j] = b.xy + (g + J[j]) / b.z; i[j] = zurueck(q[j]); alt = alt && i[j] == -1; }
+  // Stark gezogene Farbe: Der Bildpunkt war vorher ein langer schmaler Streifen. Er wird der Länge nach abgelesen, sonst zerfallen feine Fäden zu Punkten
+  vec2 weit = vec2(0.); int n = 1; if (alt) { vec2 d = q[1] - q[0], e = q[2] - q[0], X = 1.6 * d - .8 * e, Y = .8 * d + 1.6 * e; float a = dot(X, X), c = dot(X, Y), f = dot(Y, Y), w = .5 * atan(2. * c, a - f); weit = X * cos(w) + Y * sin(w); float l = length(weit) * max(s.z, u.z); if (l > 1.5) n = int(clamp(ceil(l * .6), 2., 24.)); }
+  vec4 c = vec4(0.), e = m == -1 && n == 1 ? lies(p) : vec4(0.);
+  for (int j = 0; j < 4; j++) { if (i[j] >= 0) c += vec4(f[i[j]], 1.); else if (n > 1) { vec4 r = vec4(0.); for (int t = 0; t < n; t++) r += kurz(q[j] + weit * .6 * ((float(t) + .5) / float(n) - .5)); c += r / float(n); } else if (i[j] == -1) c += m == -1 ? e : lies(q[j]); } aus = c / 4.; }`,
   // Enge Spalte zulaufen lassen wie freiraum() in acryl.js: erst Platz für einen Papierkreis suchen, dann den Abstand dorthin.
   // Der Abstand ändert sich überall gleich schnell, deshalb endet auch ein flach zulaufender Spalt mit scharfem Rand
   platz: `${KOPF}
 uniform sampler2D S; uniform float R; uniform vec2 gr; out vec4 aus;
-void main() { float m = 0.; int q = int(ceil(R)); for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { vec2 d = vec2(x, y); float w = clamp(R + .5 - length(d), 0., 1.); if (w <= 0.) continue;
-    vec2 v = (gl_FragCoord.xy + d) / gr; if (v.x >= 0. && v.y >= 0. && v.x <= 1. && v.y <= 1.) m = max(m, w * textureLod(S, v, 0.).a); } aus = vec4(1. - m); }`,
+void main() { if (textureLod(S, gl_FragCoord.xy / gr, 0.).a > .999) { aus = vec4(0.); return; } float m = 0.; int q = int(ceil(R)); for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { vec2 d = vec2(x, y); float w = clamp(R + .5 - length(d), 0., 1.); if (w <= 0.) continue;
+    vec2 v = (gl_FragCoord.xy + d) / gr; if (v.x >= 0. && v.y >= 0. && v.x <= 1. && v.y <= 1.) m = max(m, w * clamp((textureLod(S, v, 0.).a - .5) * 3. + .5, 0., 1.)); } aus = vec4(1. - m); }`,
+  // Vereinzelte Punkte am Ende eines Spalts sind kein Platz: Frei bleibt nur, was ringsum weitergeht
+  halt: `${KOPF}
+uniform sampler2D S; uniform vec2 gr; out vec4 aus;
+void main() { ivec2 p = ivec2(gl_FragCoord.xy), g = ivec2(gr) - 1; float c = texelFetch(S, p, 0).r, m = 0.; if (c > 0.) for (int y = -6; y <= 6 && m < 7.; y++) for (int x = -6; x <= 6; x++) { if (x * x + y * y > 40) continue; ivec2 q = p + ivec2(x, y); m += q.x < 0 || q.y < 0 || q.x > g.x || q.y > g.y ? 1. : texelFetch(S, q, 0).r; } aus = vec4(c * clamp((m - 6.) / (7. - 6.), 0., 1.)); }`,
   abstand: `${KOPF}
-uniform sampler2D S; uniform float R; uniform vec2 gr; out vec4 aus;
-void main() { float m = 12.; int q = int(ceil(R + 2.)); for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { vec2 d = vec2(x, y), v = (gl_FragCoord.xy + d) / gr; bool aussen = v.x < 0. || v.y < 0. || v.x > 1. || v.y > 1.; m = min(m, length(d) + (aussen ? 0. : (R + 4.) * (1. - textureLod(S, v, 0.).r))); } aus = vec4(m / 12.); }`,
+uniform sampler2D S, E; uniform float R; uniform vec2 gr; out vec4 aus;
+void main() { vec2 o = gl_FragCoord.xy / gr; if (textureLod(S, o, 0.).r > .999) { aus = vec4(0.); return; } vec2 w = 3. / gr; if (min(min(textureLod(E, o + w, 0.).a, textureLod(E, o - w, 0.).a), min(textureLod(E, o + vec2(w.x, -w.y), 0.).a, textureLod(E, o + vec2(-w.x, w.y), 0.).a)) * textureLod(E, o, 0.).a > .999) { aus = vec4(1.); return; } float m = 12.; int q = int(ceil(R + 2.)); for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { vec2 d = vec2(x, y), v = (gl_FragCoord.xy + d) / gr; bool aussen = v.x < 0. || v.y < 0. || v.x > 1. || v.y > 1.; m = min(m, length(d) + (aussen ? 0. : (R + 4.) * (1. - textureLod(S, v, 0.).r))); } aus = vec4(m / 12.); }`,
   zu: `${KOPF}
 uniform sampler2D S, P; uniform float R, A, g; out vec4 aus;
 void main() { vec2 t = 1. / vec2(textureSize(S, 0)), u = gl_FragCoord.xy * t; vec4 c = texelFetch(S, ivec2(gl_FragCoord.xy), 0); vec2 e = 1. / vec2(textureSize(P, 0)); float D = 0.; for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) D += textureLod(P, u + vec2(x, y) * e * .8, 0.).r * float((3 - abs(x)) * (3 - abs(y))) / 81.;
@@ -116,8 +125,9 @@ function stueck(ops, l, farbe, mx, my) {
 }
 /** Lässt enge Spalte in A zulaufen und legt das Ergebnis nach ziel */
 function schliesse(A, ziel, w, h, k, spalt, fein = 3) {
-  const kb = Math.min(k, fein / spalt), R = Math.max(1.5, spalt * kb), W = Math.max(1, Math.round((w * kb) / k)), H = Math.max(1, Math.round((h * kb) / k)), p = tafel(W, H), q = tafel(W, H);
-  gang('platz', [p], W, H, { S: A }, { R, gr: [W, H] }); gang('abstand', [q], W, H, { S: p }, { R, gr: [W, H] }); gang('zu', [ziel], w, h, { S: A, P: q }, { R: (R * k) / kb, A: R + 1.4, g: Math.max(1, k / kb) }); weg(p, q);
+  const k0 = Math.min(k, fein / spalt), R0 = Math.max(1.5, spalt * k0), dicht = R0 < 2.5 ? 2 : 1, kb = k0 * dicht, R = R0 * dicht, // klein gezeigt doppelt so fein gesucht, sonst zerfiele das Ende eines Spalts zu Punkten
+     W = Math.max(1, Math.round((w * kb) / k)), H = Math.max(1, Math.round((h * kb) / k)); let p = tafel(W, H), q = tafel(W, H);
+  gang('platz', [p], W, H, { S: A }, { R, gr: [W, H] }); if (dicht > 1) { gang('halt', [q], W, H, { S: p }, { gr: [W, H] }); [p, q] = [q, p]; } gang('abstand', [q], W, H, { S: p, E: A }, { R, gr: [W, H] }); gang('zu', [ziel], w, h, { S: A, P: q }, { R: (R * k) / kb, A: R + 1.4, g: Math.max(1, k / kb) }); weg(p, q);
 }
 /** Tafel als Bild, mit Wulst */
 function zeige(t, k, glanz = true, c = document.createElement('canvas'), teil = null) {
