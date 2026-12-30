@@ -410,7 +410,7 @@ export class Tools {
     if (s && Math.hypot(x - s[0], y - s[1]) < R) return 'move'; return b && Math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] - 28)) < Math.min(R, 14) ? 'rot' : null;
   }
   hoverCursor(x, y) {
-    const h = this.handleAt(x, y); this.view.canvas.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h == null ? 'default' : ['nwse', 'ns', 'nesw', 'ew'][h % 4] + '-resize';
+    let h = this.handleAt(x, y); if (h == null && this.app.prefs.selMode === 'rect' && this.topHit(x, y, 6)) h = 'move'; this.view.canvas.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h == null ? 'default' : ['nwse', 'ns', 'nesw', 'ew'][h % 4] + '-resize';
   }
   /** Langes, ruhiges Drücken mit dem Finger öffnet das Kontextmenü, wie der Rechtsklick */
   startPress(e, x, y) {
@@ -424,15 +424,14 @@ export class Tools {
   }
   fass(e, x, y, h) { this.mode = { t: 'xf', id: e.pointerId, h, x, y, box: this.selBox(), M: I, els: this.app.store.selected(), dup: e.altKey && h === 'move', touch: e.pointerType === 'touch' }; }
   startSelect(e, x, y) {
-    const h = this.handleAt(x, y, e.pointerType === 'touch'), { app } = this;
+    const { app } = this, touch = e.pointerType === 'touch', pfeil = app.prefs.selMode === 'rect' && !e.shiftKey; let h = this.handleAt(x, y, touch); const hit = pfeil && (h == null || h === 'move') ? this.topHit(x, y, touch ? 14 : 6) : null;
+    if (h === 'move' && hit && !this.trifftAuswahl(x, y, touch)) h = null; // etwas anderes innerhalb des Rahmens der Auswahl, etwa ein Möbel im markierten Raum
     if (h != null && !(e.shiftKey && h === 'move')) { this.fass(e, x, y, h); return; }
-    // Direkt auf einem Element ansetzen und ziehen verschiebt es sofort
-    if (!e.shiftKey && app.prefs.selMode === 'rect') {
-      const hit = this.topHit(x, y, 6);
-      if (hit) { app.store.select([hit.id]); this.mode = { t: 'xf', id: e.pointerId, h: 'move', x, y, box: this.selBox(), M: I, els: [hit], fresh: true, dup: e.altKey, touch: e.pointerType === 'touch' }; return; }
-    }
+    // Pfeil: Antippen wählt aus, und wer gleich weiterzieht, verschiebt
+    if (hit) { app.store.select([hit.id]); this.fass(e, x, y, 'move'); this.mode.fresh = true; return; }
     this.mode = app.prefs.selMode === 'rect' ? { t: 'rect', id: e.pointerId, x0: x, y0: y, x1: x, y1: y, add: e.shiftKey } : { t: 'lasso', id: e.pointerId, pts: [x, y], add: e.shiftKey };
   }
+  trifftAuswahl(x, y, touch) { const [u, v] = this.view.toWorld(x, y), R = (touch ? 14 : 6) / this.view.cam.z; return this.app.store.selected().some((e) => hitEl(e, u, v, R)); }
   topHit(x, y, r) {
     const [wx, wy] = this.view.toWorld(x, y), R = r / this.view.cam.z, L = this.app.store.layers;
     for (let i = L.length - 1; i >= 0; i--) { if (!L[i].v || L[i].lock) continue; for (let j = L[i].items.length - 1; j >= 0; j--) if (hitEl(L[i].items[j], wx, wy, R)) return L[i].items[j]; }

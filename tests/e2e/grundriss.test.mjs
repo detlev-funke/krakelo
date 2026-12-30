@@ -67,6 +67,16 @@ describe('Grundriss', { concurrency: 3 }, () => {
     const b = await app(() => K.tools.screenBox()), dick = (await letztes()).s; await zug([b[2], (b[1] + b[3]) / 2], [b[2] + 247, (b[1] + b[3]) / 2]); assert.deepEqual(await box(), [300, 527, 650, 587]); assert.equal((await letztes()).s, dick);
     await app(() => { S.undo(); K.set('flucht', false); }); await zug([350, 557], [345, 557]); const f = await box(); assert.equal(f[0], 295, 'ohne Fluchten frei');
   }));
+  test('Pfeil: antippen wählt, ziehen verschiebt sofort, im Leeren entsteht ein Rahmen', () => mit(async ({ app, page, zug }) => {
+    await app(() => { K.set('form', 'rect'); K.set('flucht', false); K.set('tool', 'form'); }); await zug([400, 200], [700, 500]); await zug([500, 300], [560, 340]); await zug([800, 200], [900, 260]);
+    const wahl = () => app(() => S.layer.items.map((e, i) => (S.sel.has(e.id) ? i : '')).join('')), ort = (i) => app((k) => S.layer.items[k].m.slice(4), i); await page.locator('#t-auswahl').click(); assert.equal(await app(() => K.prefs.selMode), 'rect', 'Pfeil ist voreingestellt');
+    await page.mouse.click(400, 350); assert.equal(await wahl(), '0'); await page.mouse.click(850, 202); assert.equal(await wahl(), '2'); await page.mouse.click(1000, 600); assert.equal(await wahl(), '');
+    const [x, y] = await ort(0); await zug([400, 350], [430, 370]); assert.equal(await wahl(), '0'); assert.deepEqual(await ort(0), [x + 30, y + 20], 'ohne vorher auszuwählen'); await app(() => S.undo());
+    // Das kleine Rechteck liegt im markierten großen und lässt sich trotzdem einzeln greifen; die leere Fläche darin zieht das große
+    const [u, v] = await ort(1); await zug([500, 320], [520, 330]); assert.equal(await wahl(), '1'); assert.deepEqual(await ort(1), [u + 20, v + 10]); assert.deepEqual(await ort(0), [x, y]); await page.mouse.click(400, 350); await zug([620, 420], [630, 440]); assert.deepEqual(await ort(0), [x + 10, y + 20]);
+    await page.mouse.click(1000, 600); await zug([380, 180], [950, 560]); assert.equal(await wahl(), '012', 'Rahmen'); await page.mouse.click(1000, 600); await page.mouse.click(850, 202); await page.keyboard.down('Shift'); await page.mouse.click(520, 311); await page.keyboard.up('Shift'); assert.equal(await wahl(), '12', 'Umschalt ergänzt');
+    await page.getByRole('radio', { name: 'Lasso' }).click(); assert.equal(await app(() => K.prefs.selMode), 'lasso'); await page.keyboard.press('Escape');
+  }));
   test('Position eingeben und Nullpunkt setzen', () => mit(async ({ app, page, zug }) => {
     await page.keyboard.press('r'); await zug([600, 300], [700, 380]); await page.keyboard.press('a'); await app(() => { S.setPaper({ ms: 100, me: 'm' }); K.run('masse'); }); const gib = async (id, t) => { await page.locator('#' + id).fill(t); await page.keyboard.press('Enter'); }, wert = (id) => page.locator('#' + id).inputValue(), m = 960 / 25.4;
     await gib('m-x', '2,5'); await gib('m-y', '-1'); const o = await app(() => S.layer.items[0].m.slice(4)); nah(o[0], 2.5 * m); nah(o[1], -m); assert.deepEqual([await wert('m-x'), await wert('m-y')], ['2,5', '-1']); await page.getByRole('button', { name: 'Nullpunkt an Auswahl' }).click(); assert.deepEqual([await wert('m-x'), await wert('m-y')], ['0', '0']); assert.deepEqual(await app(() => S.layer.items[0].m.slice(4)), o, 'das Blatt bleibt, wie es ist');

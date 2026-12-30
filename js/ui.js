@@ -128,7 +128,7 @@ export const ui = {
     return [x0, y0, x1, y1];
   },
   syncHead() { const S = app.store; this.els.name.textContent = S.doc.name; const V = app.preview; this.els.undo.disabled = !V && !S.undoStack.length; this.els.redo.disabled = V ? !V.danach.length : !S.redoStack.length; const l = $('b-letzter'); if (l) l.disabled = !S.zuletzt().length; document.title = S.doc.name + ' – Krakelo'; },
-  syncTools() { for (const t of TOOLS) if (t) $('t-' + t[0]).setAttribute('aria-pressed', String(app.prefs.tool === t[0] || (this.open === t[0] && t[0] !== 'fuellen') || (t[0] === 'ornament' && app.prefs.sym.art !== 'aus'))); $('b-ebenen').setAttribute('aria-pressed', String(this.open === 'ebenen')); },
+  syncTools() { const w = $('t-auswahl'); if (w.dataset.wie !== app.prefs.selMode) { w.dataset.wie = app.prefs.selMode; w.replaceChildren(icon(app.prefs.selMode === 'rect' ? 'pfeil' : 'auswahl')); } for (const t of TOOLS) if (t) $('t-' + t[0]).setAttribute('aria-pressed', String(app.prefs.tool === t[0] || (this.open === t[0] && t[0] !== 'fuellen') || (t[0] === 'ornament' && app.prefs.sym.art !== 'aus'))); $('b-ebenen').setAttribute('aria-pressed', String(this.open === 'ebenen')); },
   /** Tooltips der festen Leisten nennen das Tastenkürzel, das gerade gilt */
   syncKeys() { for (const b of document.querySelectorAll('#ui [data-kurz]')) { const t = app.cmd.hint(b.dataset.kurz); if (!t) continue; b.title = t; if (b.classList.contains('ib')) b.setAttribute('aria-label', t); } },
   syncZoom() {
@@ -147,16 +147,17 @@ export const ui = {
     const cmd = (id, ic, label) => btn(ic, C.hint(id) || label, () => C.run(id), { class: 'bef' });
     const letzter = (t) => btn('letzter', t ? C.hint('letzter').replace('Letzten Strich auswählen', t) : C.hint('letzter'), () => C.run('letzter'), { id: 'b-letzter', class: 'bef', disabled: !S.zuletzt().length });
     const immer = () => btn('letzter', C.hint('autowahl'), () => C.run('autowahl'), { id: 'b-immer', class: 'bef', 'aria-pressed': String(P.autosel) }), lineal = () => btn('lineal', C.hint('masse'), () => this.toggle('masse'), { id: 'b-masse' }), rast = () => btn('rast', 'Einrasten: Linien senkrecht, waagerecht und in 5°-Schritten, auch beim Drehen (wie Strg gedrückt)', () => C.run('rast'), { id: 'b-rast', 'aria-pressed': String(P.rast) });
+    const wie = (dabei) => { const N = { rect: 'Pfeil: antippen, ziehen oder Rahmen aufspannen', lasso: 'Lasso: frei umfahren' }, q = seg('Auswahlart', [['rect', icon('pfeil')], ['lasso', icon('auswahl')]], P.selMode, (v) => app.set('selMode', v)); q.classList.add('arten'); if (dabei) q.classList.add('dabei'); for (const b of q.children) b.title = N[b.dataset.v], b.setAttribute('aria-label', N[b.dataset.v].split(':')[0]); return q; };
     if (app.preview?.pick) { const p = app.preview.pick; fill(D, h('span', { class: 'dot', style: `background:${p.c}` }), h('p', { class: 'note', style: 'padding:0 10px' }, `${p.name}: Farbe antippen`), tbtn('Abbrechen', () => app.preview.nimm(null))); return; }
     if (app.preview) { fill(D, app.preview.ziel() && btn('pipette', C.hint('pipette'), () => C.run('pipette'), { id: 'b-pipette' }), tbtn(app.preview.edit ? 'Übernehmen' : 'Einfügen', () => app.preview.done(), { icon: 'ok', class: 'pri' }), tbtn('Abbrechen', () => app.preview.cancel())); return; }
     if (sel) {
       const s = this.selStroke(), n = S.sel.size;
-      fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe der Auswahl', title: 'Farbe', style: `background:${this.selColor()}`, onclick: () => this.toggle('farbe') }), s && !s.fo && this.glattBtn(s.l, s.g), btn('fuellen', app.tools.fuellen.gewaehlt().length ? 'Inhalt der Fläche' : 'Als Füllmotiv nehmen', () => this.toggle('fuellen'), { class: 'bef' }), h('span', { class: 'sep bef' }),
+      fill(D, P.tool === 'auswahl' && wie(true), h('button', { class: 'dot', 'aria-label': 'Farbe der Auswahl', title: 'Farbe', style: `background:${this.selColor()}`, onclick: () => this.toggle('farbe') }), s && !s.fo && this.glattBtn(s.l, s.g), btn('fuellen', app.tools.fuellen.gewaehlt().length ? 'Inhalt der Fläche' : 'Als Füllmotiv nehmen', () => this.toggle('fuellen'), { class: 'bef' }), h('span', { class: 'sep bef' }),
         n === 1 && letzter('Vorigen Strich auswählen'), n > 1 && cmd('gruppieren', 'gruppe'), S.selected().some((e) => e.t === 'g') && cmd('aufloesen', 'loesen'), cmd('duplizieren', 'doppelt'), cmd('kopieren', 'kopie'), cmd('einfuegen', 'einf'), lineal(), rast(), cmd('vorn', 'vorn'), cmd('hinten', 'hinten'), h('span', { class: 'sep bef' }),
         s && !s.fo && cmd('formen', 'formen'), s && !s.fo && cmd('transkribieren', 'schrift'), S.selected().some((e) => e.t === 'i') && cmd('vektorisieren', 'vektor'), cmd('loeschen', 'weg'));
       return;
     }
-    if (P.tool === 'auswahl') { fill(D, seg('Auswahlart', [['lasso', 'Lasso'], ['rect', 'Rahmen']], P.selMode, (v) => app.set('selMode', v)), letzter(), rast(), cmd('alles', 'gruppe'), cmd('einfuegen', 'einf')); return; }
+    if (P.tool === 'auswahl') { fill(D, wie(), letzter(), rast(), cmd('alles', 'gruppe'), cmd('einfuegen', 'einf')); return; }
     if (P.tool === 'radierer') { fill(D, seg('Radierer', [['spur', 'Spur'], ['teil', 'Trennen'], ['objekt', 'Ganz']], P.eraser, (v) => app.set('eraser', v)), slider('Größe', { min: 4, max: 200, value: P.eraserSize, log: true, fmt: Math.round, on: (v) => { P.eraserSize = v; app.save(); app.view.request(); } })); return; }
     if (P.tool === 'acryl') {
       const A = P.acryl, g = A.art === 'giessen';
