@@ -2,7 +2,7 @@
 // Bei 100 % sind 96 Einheiten des Blatts ein Zoll auf Papier, wie in jedem Browser. Der Maßstab 1 : ms rechnet das in Wirklichkeit um.
 // paper.me: Einheit, paper.mo: Bemaßung ohne Einheit, wie in Bauplänen üblich.
 import { mul, inv, apply, boxOf, union, emptyBox, isEmpty, scaleOf, scaling, rotation, translate, I } from './geom.js';
-import { strokeGeo, kernBox } from './scene.js';
+import { strokeGeo, kernBox, kernWelt } from './scene.js';
 import { bewegt, formPunkte } from './form.js';
 import { leaves } from './model.js';
 
@@ -17,7 +17,7 @@ export const laenge = (l, paper, mit = true) => { const { e } = masstab(paper); 
 /** Wert für ein Eingabefeld, genauer als die Bemaßung */
 export const feldwert = (l, paper) => de(wirklich(l, paper), [0, 4]);
 /** Eingabe wie „4,2“, „420 cm“ -> Blatteinheiten, sonst NaN */
-export function lies(t, paper) { const m = /^\s*(\d*[.,]?\d+|\d+[.,])\s*(mm|cm|m)?\s*$/i.exec(t); return m ? blatt(+m[1].replace(',', '.'), paper, m[2]?.toLowerCase()) : NaN; }
+export function lies(t, paper, minus) { const m = /^\s*([-−]?)\s*(\d*[.,]?\d+|\d+[.,])\s*(mm|cm|m)?\s*$/i.exec(t); return m && (minus || !m[1]) ? blatt(+m[2].replace(',', '.'), paper, m[3]?.toLowerCase()) * (m[1] ? -1 : 1) : NaN; }
 export const grad = (a, halb) => { let g = (a * 180) / Math.PI; const q = halb ? 180 : 360; g = ((g % q) + q) % q; if (g > q / 2 + 1e-9) g -= q; return Math.abs(g) < 1e-7 ? 0 : g; };
 
 /** Eine erkannte Linie, ein Rechteck oder Oval als exakte Form, sonst null */
@@ -54,6 +54,10 @@ export function massMatrix(m, neu, gleich) {
   return mul(mul(m.F, gleich ? scaling(k, k, m.b[0], m.b[1]) : scaling(kx, ky, m.b[0], m.b[1])), inv(m.F));
 }
 export const setzeMass = (S, neu, gleich) => { const els = S.selected(), m = massVon(els), M = m && massMatrix(m, neu, gleich); if (!M) return false; return S.editSel('Maße ändern', (e) => (els.length === 1 ? bewegt(alsForm(e) || e, M) : { ...e, m: mul(M, e.m) })); };
+
+/** Linke obere Ecke der Auswahl, gemessen vom Nullpunkt des Blatts. y zeigt nach unten */
+export function ortVon(els, paper) { let b = emptyBox(); for (const e of els) b = union(b, kernWelt(e)); return isEmpty(b) ? null : [b[0] - (paper.nx || 0), b[1] - (paper.ny || 0)]; }
+export function setzeOrt(S, neu) { const o = ortVon(S.selected(), S.doc.paper); if (!o) return false; S.transformSel(translate((neu.x ?? o[0]) - o[0], (neu.y ?? o[1]) - o[1]), 'Position ändern'); return true; }
 
 // ---------- Bemaßung ----------
 /** Lässt sich entlang dieses Elements messen? */

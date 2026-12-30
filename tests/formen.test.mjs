@@ -2,11 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formPunkte, einrasten, bewegt } from '../js/form.js';
-import { massVon, massMatrix, alsForm, strecken, massBox, laenge, lies, blatt, wirklich, grad, MM, setzeMass } from '../js/mass.js';
+import { massVon, massMatrix, alsForm, strecken, massBox, laenge, lies, blatt, wirklich, grad, MM, setzeMass, ortVon, setzeOrt } from '../js/mass.js';
 import { strokeGeo, kernBox, localBox, eraseAt, hitEl } from '../js/scene.js';
 import { rotation, scaling, translate, mul, apply } from '../js/geom.js';
 import { Store, newDoc } from '../js/model.js';
 import { stringify, parse } from '../js/format.js';
+import { punkte, ziele, fang, linien, eigene } from '../js/flucht.js';
 import { toSVG } from '../js/export.js';
 import { planDruck } from '../js/druck.js';
 
@@ -39,6 +40,16 @@ test('Breite, Höhe, Länge und Winkel lassen sich genau setzen, auch gedreht', 
   assert.ok(setzeMass(S, { w: 250 })); nah(m().w, 250); nah(m().h, 60); nah(m().winkel, 0.5); setzeMass(S, { h: 30 }, true); nah(m().h, 30); nah(m().w, 125); const mitte = m().mitte; setzeMass(S, { winkel: Math.PI / 6 }); nah(m().winkel, Math.PI / 6); m().mitte.forEach((v, i) => nah(v, mitte[i])); assert.equal(S.undoStack.length, 3); S.undo(); nah(m().winkel, 0.5);
   const L = new Store(mit(form('linie', 10, 10, 10, 70))); L.select([L.layer.items[0].id]); setzeMass(L, { w: 200 }); const l = massVon(L.selected()); nah(l.w, 200); assert.deepEqual(l.von, [10, 10]); nah(grad(l.winkel, true), 90); assert.equal(massMatrix(l, { w: 0 }), null);
   const V = new Store(mit(form('rect', 0, 0, 10, 10), form('rect', 90, 0, 100, 40))); V.select(V.layer.items.map((e) => e.id)); assert.equal(massVon(V.selected()).winkel, null); setzeMass(V, { w: 300 }); nah(massVon(V.selected()).w, 300); nah(massVon(V.selected()).h, 40);
+});
+test('Absolute Position: Ecke der Auswahl zum Nullpunkt, auch negativ, gedreht und für mehrere Elemente', () => {
+  const S = new Store(mit(form('rect', 10, 20, 60, 50), form('oval', -30, -10, 30, 10, { m: rotation(0.7, 0, 0) }))), [r, o] = S.layer.items, ort = () => ortVon(S.selected(), S.doc.paper); S.select([r.id]); assert.deepEqual(ort(), [10, 20]); setzeOrt(S, { x: -5 }); assert.deepEqual(ort(), [-5, 20]); setzeOrt(S, { y: 0 }); assert.deepEqual(ort(), [-5, 0]);
+  S.setPaper({ nx: -5, ny: -40 }); assert.deepEqual(ort(), [0, 40]); setzeOrt(S, { x: 100, y: 100 }); S.setPaper({ nx: 0, ny: 0 }); assert.deepEqual(ort(), [95, 60]); S.select([o.id]); nah(ort()[0], -Math.hypot(30 * Math.cos(0.7), 10 * Math.sin(0.7)), 0.02); S.select([r.id, o.id]); nah(ort()[1], -Math.hypot(30 * Math.sin(0.7), 10 * Math.cos(0.7)), 0.02); setzeOrt(S, { x: 0 }); nah(ort()[0], 0);
+  const p = { ms: 50, me: 'm' }; nah(lies('-1,5', p, true), -blatt(1.5, p)); nah(lies('− 150 cm', p, true), -blatt(1.5, p)); assert.ok(Number.isNaN(lies('-1,5', p))); const d = mit(); d.paper = { ...d.paper, nx: 12, ny: -7 }; const f = parse(stringify([d]))[0].paper; assert.deepEqual([f.nx, f.ny], [12, -7]);
+});
+test('Fluchten: Ecken, Kanten und Mitten, mit Hilfslinie durch alle, die fluchten', () => {
+  assert.deepEqual(punkte(form('rect', 0, 0, 100, 60)), [[0, 0], [100, 0], [100, 60], [0, 60], [50, 30]]); assert.deepEqual(punkte(form('linie', 0, 0, 40, 20)), [[0, 0], [40, 20], [20, 10]]); punkte(form('oval', 0, 0, 100, 60)).forEach((p, i) => p.forEach((v, k) => nah(v, [[0, 30], [100, 30], [50, 0], [50, 60], [50, 30]][i][k]))); assert.equal(punkte({ ...form('rect', 0, 0, 9, 9), fo: undefined, l: 2 }).length, 0, 'Gekritzel hat keine Fluchten');
+  const a = form('rect', 0, 0, 100, 60), b = form('rect', 200, 0, 260, 90), L = mit(a, b).layers, Z = ziele(L, [-500, -500, 500, 500]); assert.equal(Z.length, 10); assert.equal(ziele(L, [-500, -500, 500, 500], new Set([a.id])).length, 5); assert.equal(ziele(L, [150, -10, 500, 500]).length, 5, 'nur Sichtbares');
+  assert.equal(fang(Z, 0, [96, 203], 5), -3); assert.equal(fang(Z, 0, [96], 3), null); assert.equal(fang(Z, 1, [62], 5), -2); const l = linien(Z, [[300, 0], [300, 77]], 1e-6); assert.deepEqual(l, [[1, 0, 0, 300]]); assert.equal(eigene([a, b]).length, 5); assert.deepEqual(eigene([a, b])[4], [130, 45]);
 });
 test('Von Hand gezeichnete und erkannte Formen werden beim Messen exakt', () => {
   const zug = (P) => { const p = []; for (let i = 0; i + 1 < P.length; i++) for (let k = 0; k < 24; k++) p.push(P[i][0] + ((P[i + 1][0] - P[i][0]) * k) / 24, P[i][1] + ((P[i + 1][1] - P[i][1]) * k) / 24, 0.5); p.push(...P.at(-1), 0.5); return p; }, el = (p) => ({ id: 'h' + nr++, t: 's', m: rotation(0.2), p, b: 'fine', c: '#000000', s: 3, l: 5, g: 0.3 });

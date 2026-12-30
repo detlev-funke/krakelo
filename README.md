@@ -14,12 +14,12 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - **Umgebung fortsetzen:** eine Lücke umfahren, und Krakelo ergänzt darin die Muster, Linien und Farbflächen ringsum, auch Aquarell und Acryl. Rein vektorbasiert, bei mehreren Lösungen wählbar
 - **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
 - **Auswahl** mit Lasso oder Rahmen, Gruppen, Skalieren, Drehen, Kopieren und Einfügen
-- **Zoom** von 10⁻⁵ bis 10¹² Prozent
-- **Grundrisse:** Linien rasten mit Strg senkrecht, waagerecht oder in 5°-Schritten ein, ebenso das Drehen. Eigenes Werkzeug für Rechteck, Oval, Kreis und Linie. Breite, Höhe, Länge und Winkel lassen sich als Zahl eingeben, umgerechnet mit einem Maßstab in m, cm oder mm. Bemaßung entlang der Formen, mit oder ohne Einheit, auch in PNG, SVG und Druck
+- **Zoom** von 10⁻⁵ bis 10¹² Prozent mit zwei Fingern oder Strg + Mausrad. Das Mausrad allein scrollt senkrecht, mit Umschalt waagerecht
+- **Grundrisse:** Linien rasten mit Strg senkrecht, waagerecht oder in 5°-Schritten ein, ebenso das Drehen. Eigenes Werkzeug für Rechteck, Oval, Kreis und Linie. Beim Zeichnen, Verschieben und Skalieren rasten sie an den Fluchten vorhandener Formen ein. Breite, Höhe, Länge, Winkel und Position zu einem wählbaren Nullpunkt lassen sich als Zahl eingeben, umgerechnet mit einem Maßstab in m, cm oder mm. Bemaßung entlang der Formen, mit oder ohne Einheit, auch in PNG, SVG und Druck
 - **Ornamente:** Symmetriemodi, Spirograph (auch von Hand gekurbelt, auch mit Acryl: Fäden gießen mit einstellbarer Ausflussrate, mit dem Stäbchen ziehen oder beides, nachträglich verstellbar), L-Systeme, Fraktale aus eigenen Motiven, Rosetten, Friese
 - **Bilder** einfügen und als Farbflächen oder Linien vektorisieren
 - **Handschrift in Text** auf dem Gerät: für Druckschrift, eigene Zeichen lassen sich anlernen
-- **Letzten Strich auswählen** mit der Taste A, noch einmal für den davor. Auf Wunsch bleibt das zuletzt Gezeichnete immer ausgewählt (Taste Q)
+- **Letzten Strich auswählen** mit der Taste A, noch einmal für den davor. Auf Wunsch bleibt das zuletzt Gezeichnete immer ausgewählt (Taste Q) und lässt sich am Griff verschieben
 - **Befehlspalette** (Strg/⌘+K) mit frei belegbaren Tastenkürzeln
 - **Teilen** als PNG, SVG, `.krakelo` oder als Link, der die ganze Zeichnung enthält
 - **Druck:** PNG von A5 bis A0 in eigener Breite oder maßstabsgetreu mit 150, 300 oder 600 dpi. Striche, Körnung, Aquarell und Acryl werden dafür in voller Druckauflösung gerechnet, nicht hochskaliert
@@ -45,6 +45,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/livestrich.js` | Der entstehende Strich: nur die Spitze rechnen und malen |
 | `js/brushes.js`, `js/scene.js` | Pinselgeometrie, Zeichnen, Treffertest, Radieren |
 | `js/form.js`, `js/mass.js` | Exakte Formen, Einrasten, Maßstab, Maßeingabe und Bemaßung |
+| `js/flucht.js` | Fluchten vorhandener Formen, Fang und Hilfslinien |
 | `js/model.js` | unveränderliches Dokumentmodell |
 | `js/verlauf.js` | Rückgängig: Schritte als Unterschiede, Ablage, andere Fassungen |
 | `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |

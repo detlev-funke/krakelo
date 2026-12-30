@@ -89,6 +89,15 @@ export function kernBox(el) {
   else for (const s of subsOf(el)) if (s.pts) for (let i = 0; i < s.pts.length; i += 2) addPt(b, s.pts[i], s.pts[i + 1]); else addCurves(b, s.curves);
   kerne.set(el, b); return b;
 }
+const kernW = new WeakMap();
+/** Genauer Rahmen in Weltkoordinaten ohne Linienbreite, auch bei gedrehten Rundungen */
+export function kernWelt(el, T) {
+  if (!T) { let b = kernW.get(el); if (!b) kernW.set(el, (b = kernWelt(el, el.m))); return b; }
+  if (el.t === 'g') { let b = emptyBox(); for (const c of el.c) b = union(b, kernWelt(c, mul(T, c.m))); return b; }
+  const teile = el.t === 's' ? [strokeGeo(el)] : ['p', 'f'].includes(el.t) ? subsOf(el) : null; if (!teile) return boxOf(T, localBox(el)); const b = emptyBox();
+  for (const { pts, curves } of teile) { const q = pts || curves, n = q.length, w = new Float64Array(n); for (let i = 0; i < n; i += 2) { const [x, y] = apply(T, q[i], q[i + 1]); w[i] = x; w[i + 1] = y; if (pts) addPt(b, x, y); } if (!pts) addCurves(b, w); }
+  return b;
+}
 const grobe = new WeakMap();
 /**
  * Rahmen, der sicher groß genug ist, ohne das Element auszurechnen. So kostet von vielen Elementen nur das etwas, was zu sehen ist.

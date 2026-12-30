@@ -252,6 +252,7 @@ function commands() {
   C.add('w-form', 'Formen zeichnen', 'Werkzeug', 'R', tool('form'), { words: 'rechteck oval ellipse kreis linie gerade grundriss' });
   for (const [f, n] of Object.entries(FORMEN)) C.add('form-' + f, n + ' zeichnen', 'Werkzeug', null, () => { app.prefs.form = f; tool('form')(); }, { words: 'form grundriss gerade' });
   C.add('rast', 'Einrasten ein- oder ausschalten', 'Werkzeug', null, () => app.set('rast', !app.prefs.rast), { words: 'gerade senkrecht waagerecht winkel 5 grad drehen' });
+  C.add('flucht', 'An Fluchten einrasten ein- oder ausschalten', 'Werkzeug', null, () => { app.set('flucht', !app.prefs.flucht); app.toast(app.prefs.flucht ? 'Formen rasten an Fluchten ein.' : 'Fluchten sind aus.'); }, { words: 'hilfslinien ausrichten ecken kanten mitte snap fang' });
   C.add('masse', 'Maße und Maßstab', 'Ansicht', 'Shift+M', () => ui.toggle('masse'), { words: 'breite höhe länge winkel grundriss bemaßung meter lineal' });
   C.add('bemassung', 'Bemaßung ein- oder ausblenden', 'Ansicht', 'Shift+D', () => { const l = S.sel.size ? S.selected() : S.layers.flatMap((l) => (l.v && !l.lock ? l.items : [])).filter((e) => [...leaves(e)].some(([x]) => messbar(x) || x.bm)); if (!l.length) { app.toast('Hier ist noch keine Form zum Bemaßen.'); return; } app.bemasse(new Set(l.map((e) => e.id)), !l.some((e) => [...leaves(e)].some(([x]) => x.bm))); }, { words: 'maße anzeigen länge breite grundriss' });
   C.add('nichts', 'Auswahl aufheben', 'Auswahl', 'Escape', () => { if (app.preview?.pick) app.preview.nimm(null); else if (app.preview) app.preview.cancel(); else if (app.tools.mode) app.tools.cancel(); else if (S.sel.size) S.select([]); else if (ui.open) ui.close(); });
@@ -333,7 +334,7 @@ async function boot() {
   los(); await links;
   if (q.has('geteilt')) try { const c = await caches.open('krakelo-geteilt'), f = []; for (const r of await c.keys()) { const x = await c.match(r); f.push(new File([await x.blob()], decodeURIComponent(x.headers.get('X-Name') || 'datei'), { type: x.headers.get('Content-Type') })); await c.delete(r); } await app.openFiles(f); } catch (e) { app.cmd.fail(e); }
   window.launchQueue?.setConsumer(async (p) => { if (!p.files?.length) return; try { await app.openFiles(await Promise.all(p.files.map((x) => x.getFile()))); } catch (e) { app.cmd.fail(e); } });
-  if (greet) app.toast('Einfach loskritzeln. Zwei Finger oder Mausrad zoomen.');
+  if (greet) app.toast('Einfach loskritzeln. Zoomen geht mit zwei Fingern oder Strg und Mausrad.');
   app.debug.add('start', VERSION); if (app.prefs.debug) app.debug.start(); navigator.storage?.persist?.().catch(() => {}); app.updater.init(); document.documentElement.dataset.bereit = '1'; warm();
 }
 if (VERSION === 'dev') window.krakelo = app;

@@ -124,6 +124,14 @@ describe('Zeichnen', { concurrency: 4 }, () => {
     assert.deepEqual(r, { zurueck: 1, vor: 2, zoom: true, mitte: true, nachZoom: 2, lang: 3, radierTipp: 'u' });
   }));
 
+  test('Mausrad scrollt senkrecht, mit Umschalt waagerecht, mit Strg zoomt es auf den Zeiger', () => mit(async ({ app, page }) => {
+    const rad = async (taste, dx, dy) => { await app(() => V.setCam({ x: 0, y: 0, z: 2 }, false)); await page.mouse.move(900, 300); if (taste) await page.keyboard.down(taste); const vor = await app(() => V.toWorld(900, 300)); await page.mouse.wheel(dx, dy); await page.waitForFunction(() => V.cam.x || V.cam.y || V.cam.z !== 2); if (taste) await page.keyboard.up(taste); return app((v) => { const w = V.toWorld(900, 300); return { x: V.cam.x, y: V.cam.y, z: V.cam.z, fest: Math.hypot(w[0] - v[0], w[1] - v[1]) < 1e-6 }; }, vor); };
+    const nur = ({ x, y, z }) => [x, y, z]; assert.deepEqual(nur(await rad(null, 0, 120)), [0, 60, 2], 'runter'); assert.deepEqual(nur(await rad(null, 0, -120)), [0, -60, 2], 'hoch'); assert.deepEqual(nur(await rad('Shift', 0, 120)), [60, 0, 2], 'Umschalt'); assert.deepEqual(nur(await rad(null, 30, 40)), [15, 20, 2], 'Trackpad');
+    for (const t of ['Control', 'Meta']) { const rein = await rad(t, 0, -120), raus = await rad(t, 0, 120); assert.ok(rein.z > 2.3 && rein.z < 3 && rein.fest, t); assert.ok(raus.z < 1.7 && raus.z > 1.3 && raus.fest, t); }
+    // Manche Browser melden Zeilen statt Pixel, andere tauschen die Richtung bei Umschalt schon selbst
+    const roh = (o) => app((q) => { V.setCam({ x: 0, y: 0, z: 1 }, false); V.canvas.dispatchEvent(new WheelEvent('wheel', { clientX: 640, clientY: 400, cancelable: true, ...q })); return [V.cam.x, V.cam.y, V.cam.z]; }, o); assert.deepEqual(await roh({ deltaMode: 1, deltaY: 3 }), [0, 96, 1]); assert.deepEqual(await roh({ deltaX: 120, shiftKey: true }), [120, 0, 1]);
+  }));
+
   test('Halten rastet eine Form ein, Mausrad stört den laufenden Strich nicht', () => mit(async ({ app, page }) => {
     await app(() => { leer(); K.set('level', 'auto'); K.set('brush', 'fine'); zeig('down', 740, 400); for (let i = 1; i <= 60; i++) zeig('move', 640 + 100 * Math.cos(i / 9.55) + (i % 2), 400 + 100 * Math.sin(i / 9.55)); V.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: 10, clientY: 10, cancelable: true })); });
     await page.waitForTimeout(700);

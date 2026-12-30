@@ -20,7 +20,7 @@ import { Radzeug, radNeu, radIn, radAus } from './radzeug.js';
 import { RADARTEN, rateFuer } from './radwerk.js';
 import { kopf, zweige } from './verlauf.js';
 import { FORMEN } from './form.js';
-import { massVon, setzeMass, masstab, feldwert, lies, grad, messbar, laenge, blatt, EINHEITEN } from './mass.js';
+import { massVon, setzeMass, masstab, feldwert, lies, grad, messbar, laenge, blatt, ortVon, setzeOrt, EINHEITEN } from './mass.js';
 
 const $ = (id) => document.getElementById(id);
 export const SWATCHES = ['#1f2a6b', '#000000', '#5b6275', '#ffffff', '#d23c32', '#f08a24', '#f6cf2d', '#5fa83b', '#0f7f6d', '#2f8fd6', '#2f55d4', '#7a45c2', '#cf3f8f', '#f4a6b7', '#a8dcc6', '#8a5a33'];
@@ -106,7 +106,7 @@ export const ui = {
     S.addEventListener('layers', () => neu('ebenen'));
     S.addEventListener('load', () => { this.syncHead(); this.dock(); if (this.open) this.panel(this.open, true); });
     S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette', 'fuellen', 'masse'); });
-    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'], acryl: ['color'], ornament: ['sym'], fuellen: ['color', 'tool', 'fuellen'], masse: ['rast', 'bemass'] };
+    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'], acryl: ['color'], ornament: ['sym'], fuellen: ['color', 'tool', 'fuellen'], masse: ['rast', 'bemass', 'flucht'] };
     app.addEventListener('pref', (e) => { if (!this.lock) { this.dock(); if (zeigt[this.open]?.includes(e.detail)) this.panel(this.open, true); } if (e.detail === 'tool') { this.syncTools(); app.tools.updateCursor(); app.view.request(); } if (e.detail === 'keys') this.syncKeys(); });
     app.view.addEventListener('cam', () => this.syncZoom());
     app.addEventListener('live', (e) => document.body.classList.toggle('malt', !!e.detail));
@@ -187,15 +187,17 @@ export const ui = {
   },
 
   // ---------- Tafeln ----------
+  /** Der Nullpunkt ist nur zu sehen, solange die Tafel mit den Maßen offen ist */
+  nullpunkt() { const an = this.open === 'masse'; if (!!app.zeigNull !== an) { app.zeigNull = an; app.view.request(); } },
   toggle(id) { if (this.open === id) this.close(); else this.panel(id); },
   close() {
-    if (app.preview) app.preview.cancel(); const p = $('panel'), drin = p.contains(document.activeElement); this.open = null; p.hidden = true; document.body.classList.remove('tafel', 'teller'); this.syncTools();
+    if (app.preview) app.preview.cancel(); const p = $('panel'), drin = p.contains(document.activeElement); this.open = null; this.nullpunkt(); p.hidden = true; document.body.classList.remove('tafel', 'teller'); this.syncTools();
     if (drin) [...document.querySelectorAll('#ui button')].find((b) => (b.id && b.id === this.von?.id) || b.getAttribute('aria-label') === (this.von?.name || ''))?.focus({ preventScroll: true });
   },
   panel(id, keep) {
     const p = $('panel'), titles = { pinsel: 'Stifte und Pinsel', farbe: 'Farbe', glaette: 'Vektorstufe und Glätte', ebenen: 'Ebenen', ornament: 'Ornamente und Fraktale', teller: 'Aquarell-Mischteller', acryl: 'Acryl gießen und mischen', papier: 'Papier', fuellen: 'Flächen füllen', verlauf: 'Verlauf', masse: 'Maße und Maßstab' };
     if (app.preview && id !== 'ornament') app.preview.cancel();
-    const top = keep ? p.querySelector('.body')?.scrollTop : 0, a = document.activeElement; if (!keep && !p.contains(a)) this.von = { id: a?.id, name: a?.getAttribute?.('aria-label') }; this.open = id; document.body.classList.add('tafel'); document.body.classList.toggle('teller', id === 'teller'); p.hidden = false; p.className = id === 'teller' ? 'halb' : '';
+    const top = keep ? p.querySelector('.body')?.scrollTop : 0, a = document.activeElement; if (!keep && !p.contains(a)) this.von = { id: a?.id, name: a?.getAttribute?.('aria-label') }; this.open = id; this.nullpunkt(); document.body.classList.add('tafel'); document.body.classList.toggle('teller', id === 'teller'); p.hidden = false; p.className = id === 'teller' ? 'halb' : '';
     const body = h('div', { class: 'body' }); p.setAttribute('aria-label', titles[id]);
     const bau = () => { add(body, this['p_' + id]()); fill(p, h('header', {}, h('h2', {}, titles[id]), btn('zu', 'Tafel schließen', () => this.close())), body); if (top) body.scrollTop = top; };
     if (keep) halteFokus(p, bau); else { bau(); p.focus({ preventScroll: true }); } this.syncTools();
@@ -237,7 +239,7 @@ export const ui = {
     const feld = (name, wert, nach, pruef, id) => {
       let alt = wert; const i = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', maxlength: '16', value: wert, id, 'aria-label': `${name} ${nach}`.trim() });
       const los = () => { if (i.value === alt) return; const vor = alt; alt = i.value; // zuerst merken: Der Neuaufbau der Tafel meldet dieselbe Änderung noch einmal
-        if (pruef(i.value) === false) { app.toast(id === 'm-winkel' ? 'Bitte einen Winkel als Zahl eingeben.' : 'Bitte eine Zahl größer als 0 eingeben.'); i.value = alt = vor; } };
+        if (pruef(i.value) === false) { app.toast(['m-winkel', 'm-x', 'm-y'].includes(id) ? 'Bitte eine Zahl eingeben.' : 'Bitte eine Zahl größer als 0 eingeben.'); i.value = alt = vor; } };
       i.addEventListener('change', los); i.addEventListener('focus', () => i.select()); i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); los(); i.select(); } });
       return h('label', { class: 'fld' }, h('span', {}, name, nach && h('small', {}, ' ' + nach)), i);
     };
@@ -246,6 +248,7 @@ export const ui = {
       const linie = m.art === 'linie';
       o.push(m.w > 1e-9 && feld(linie ? 'Länge' : 'Breite', feldwert(m.w, paper), K, mass('w'), 'm-w'), !linie && m.h > 1e-9 && feld('Höhe', feldwert(m.h, paper), K, mass('h'), 'm-h'),
         m.winkel != null && feld('Winkel', (Math.round(grad(m.winkel, linie) * 100) / 100).toLocaleString('de'), 'in °', (t) => { const w = parseFloat(t.replace(',', '.')); return Number.isFinite(w) && setzeMass(S, { winkel: (w * Math.PI) / 180 }); }, 'm-winkel'),
+        ...(() => { const ort = ortVon(els, paper), f = (k) => (t) => { const v = lies(t, paper, true); return Number.isFinite(v) && setzeOrt(S, { [k]: v }); }; return ort ? [feld('Position X', feldwert(ort[0], paper), K, f('x'), 'm-x'), feld('Position Y', feldwert(ort[1], paper), K, f('y'), 'm-y')] : []; })(),
         !linie && toggle('Seitenverhältnis behalten', this.gleich, (v) => { this.gleich = v; }),
         toggle('Bemaßung zeigen', els.some((x) => [...leaves(x)].some(([l]) => l.bm)), (v) => app.bemasse(new Set(els.map((x) => x.id)), v), els.length > 1 ? 'An allen ausgewählten Elementen' : null),
         tbtn('Auf Prozent skalieren …', () => app.run('skalieren'), { icon: 'masse' }), h('hr'));
@@ -254,9 +257,11 @@ export const ui = {
     const einheit = select('Einheit', { m: 'Meter', cm: 'Zentimeter', mm: 'Millimeter' }, e, (v) => setze({ me: v }));
     o.push(feld('Maßstab', n.toLocaleString('de', { maximumFractionDigits: 4, useGrouping: false }), '1 :', (t) => { const v = +t.replace(',', '.').replace(/^\s*1\s*:/, ''); if (!(v >= 1e-6 && v <= 1e9)) return false; setze({ ms: v }); }, 'm-stab'), einheit);
     if (m && m.w > 1e-9) o.push(feld(m.art === 'linie' ? 'Länge in Wirklichkeit' : 'Breite in Wirklichkeit', '', K, (t) => { const q = lies(t, { ms: 1, me: e }); if (!(q > 0)) return false; setze({ ms: +(q / m.w).toPrecision(8) }); }, 'm-echt'), h('p', { class: 'note' }, 'Setzt den Maßstab so, dass die Auswahl dieses Maß hat. Praktisch, wenn ein eingefügter Plan darunterliegt.'));
+    const null0 = paper.nx || paper.ny; o.push(h('p', { class: 'note' }, 'Die Position zählt vom Nullpunkt (rosa Pfeile) zur linken oberen Ecke, X nach rechts und Y nach unten.'));
+    if (m || null0) o.push(h('div', { class: 'row' }, m && tbtn('Nullpunkt an Auswahl', () => { const q = ortVon(S.selected(), {}); if (q) setze({ nx: q[0], ny: q[1] }); }, { title: 'Legt den Nullpunkt auf die linke obere Ecke der Auswahl' }), null0 && tbtn('Nullpunkt zurücksetzen', () => setze({ nx: 0, ny: 0 }))));
     o.push(h('hr'), toggle('Neue Formen bemaßen', P.bemass, (v) => app.set('bemass', v)), toggle('Maßeinheit anzeigen', !paper.mo, (v) => setze({ mo: !v }), `Aus: ${laenge(blatt(4200 / EINHEITEN[e], paper), paper, false)} statt ${laenge(blatt(4200 / EINHEITEN[e], paper), paper)}`), h('div', { class: 'row' }, tbtn('Alle bemaßen', () => app.bemasse(new Set(mit.map((x) => x.id)), true), { disabled: !mit.length }), tbtn('Alle ausblenden', () => app.bemasse(new Set(mit.map((x) => x.id)), false), { disabled: !hat.length })));
     if (hat.length) { const g = Math.max(...hat), z = app.view.cam.z, f = (v) => +(v / z).toPrecision(4); o.push(slider('Schriftgröße', { min: 4, max: 80, value: Math.min(80, Math.max(4, g * z)), log: true, fmt: (v) => Math.round(v), on: (v) => this.still(() => S.edit('Schriftgröße', (x) => mapLeaves(x, (l) => (l.bm ? { ...l, bm: f(v) } : l)), 'bemassung')) })); }
-    o.push(toggle('Einrasten', P.rast, (v) => app.set('rast', v), 'Linien senkrecht, waagerecht und in 5°-Schritten, Drehen in 5°-Schritten. Am Rechner genügt es, Strg gedrückt zu halten')); return o;
+    o.push(toggle('Einrasten', P.rast, (v) => app.set('rast', v), 'Linien senkrecht, waagerecht und in 5°-Schritten, Drehen in 5°-Schritten. Am Rechner genügt es, Strg gedrückt zu halten'), toggle('An Fluchten einrasten', P.flucht, (v) => app.set('flucht', v), 'Beim Zeichnen, Verschieben und Skalieren an Ecken, Kanten und Mitten vorhandener Formen')); return o;
   },
 
   // ---------- Verlauf ----------

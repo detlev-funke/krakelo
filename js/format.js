@@ -43,7 +43,7 @@ const str = (v, d, n = 200) => (typeof v === 'string' ? v.slice(0, n) : d);
 const col = (v, d) => (isHex(v) ? v.toLowerCase() : d);
 const PAPERS = ['blank', 'kariert', 'liniert', 'punkte', 'aquarell'], BL = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'];
 const KEY = /^[\w-]{1,40}$/;
-const papier = (p) => ({ k: PAPERS.includes(p?.k) ? p.k : 'blank', c: col(p?.c, '#ffffff'), ...(p?.ms > 0 && { ms: num(p.ms, 100, 1e-6, 1e9) }), ...(['m', 'cm', 'mm'].includes(p?.me) && { me: p.me }), ...(p?.mo === true && { mo: true }) });
+const papier = (p) => ({ k: PAPERS.includes(p?.k) ? p.k : 'blank', c: col(p?.c, '#ffffff'), ...(p?.ms > 0 && { ms: num(p.ms, 100, 1e-6, 1e9) }), ...(['m', 'cm', 'mm'].includes(p?.me) && { me: p.me }), ...(p?.mo === true && { mo: true }), ...(Number.isFinite(p?.nx) && Number.isFinite(p?.ny) && { nx: num(p.nx, 0), ny: num(p.ny, 0) }) });
 /** Prüft Elemente aus fremden Daten. g: Liste der geteilten Geometrien, assets: vorhandene Bilder */
 export function leser(g, assets) {
   const rawGeo = Array.isArray(g) ? g : [], cache = new Map();

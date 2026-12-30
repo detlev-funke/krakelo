@@ -3,7 +3,7 @@ import { drin } from './flaeche.js';
 import { mul, inv, apply, boxOf, scaleOf, clamp, scaling, rotation, translate, uid, I, inPoly, isEmpty, hits, union } from './geom.js';
 import { brushOf } from './brushes.js';
 import { recognizeShape, lengthOf } from './vectorize.js';
-import { hitEl, eraseAt, eraseWhole, eraseSpur, ohneReste, probe, boxOfAll, worldBox, zuSehen, kennt, feinheit } from './scene.js';
+import { hitEl, eraseAt, eraseWhole, eraseSpur, ohneReste, probe, boxOfAll, worldBox, kernWelt, zuSehen, kennt, feinheit } from './scene.js';
 import { drawLayers } from './view.js';
 import { leaves } from './model.js';
 import { LiveStrich } from './livestrich.js';
@@ -14,7 +14,8 @@ import { verbindeWerk } from './werk.js';
 import { Fuellen } from './fuellen.js';
 import { Pinselzug, pfuetze, verbinde } from './aquarell.js';
 import { formPunkte, einrasten, bewegt } from './form.js';
-import { laenge, grad, massVon } from './mass.js';
+import { laenge, grad, massVon, ortVon } from './mass.js';
+import { ziele, eigene, fang, linien } from './flucht.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
 /** Ist am Stift ein Knopf gedrückt oder sein Radierende unten? Browser melden den Knopf verschieden, als rechte, mittlere oder eigene Taste */
@@ -59,13 +60,14 @@ export class Tools {
     }
     if (this.mode) return;
     const knopf = stiftknopf(e), tool = knopf ? 'radierer' : this.tool;
+    const griff = !knopf && !this.space && e.button === 0 && this.griffAt(x, y, e.pointerType === 'touch'); if (griff) { this.fass(e, x, y, griff); this.mode.griff = true; return; }
     const pan = this.space || (!knopf && (e.button === 1 || this.tool === 'hand')) || (e.pointerType === 'touch' && !this.fingerDraws() && !['auswahl', 'text', 'pipette', 'fuellen'].includes(this.tool) && !this.app.preview);
     if (pan) { this.mode = { t: 'pan', id: e.pointerId }; view.canvas.style.cursor = 'grabbing'; return; }
     if (e.button === 2 && e.pointerType !== 'pen') { app.dispatchEvent(new CustomEvent('menu', { detail: { x: e.clientX, y: e.clientY, world: view.toWorld(x, y) } })); return; }
     if (app.preview?.pick) { this.mode = { t: 'pick', id: e.pointerId }; this.pick(x, y); return; }
     if (app.preview?.crank) { this.mode = { t: 'crank', id: e.pointerId, a: this.crankAngle(x, y) }; return; }
     if (app.preview) { this.mode = { t: 'movegen', id: e.pointerId, x, y }; return; }
-    if (tool === 'stift') this.startStroke(e, x, y); else if (tool === 'form') { if (app.store.sel.size && this.handleAt(x, y, e.pointerType === 'touch') === 'rot') this.startSelect(e, x, y); else this.startStroke(e, x, y, app.prefs.form); }
+    if (tool === 'stift') this.startStroke(e, x, y); else if (tool === 'form') this.startStroke(e, x, y, app.prefs.form);
     else if (tool === 'acryl') this.startAcryl(e, x, y);
     else if (tool === 'radierer') this.startErase(e, x, y);
     else if (tool === 'auswahl') { this.startSelect(e, x, y); if (e.pointerType === 'touch') this.startPress(e, x, y); }
@@ -78,7 +80,7 @@ export class Tools {
     const [x, y] = this.pos(e), p = this.ptr.get(e.pointerId), m = this.mode, { view } = this;
     if (e.pointerType !== 'touch') { const war = this.knopf; this.knopf = stiftknopf(e); if (this.radiert() || war) this.ring(this.cursor); this.cursor = [x, y]; if (this.tool === 'acryl') view.request(); else if (this.radiert()) this.ring([x, y]); }
     if (e.pointerType === 'pen') this.lastPen = e.timeStamp;
-    if (!p) { if (this.tool === 'auswahl' && !m) this.hoverCursor(x, y); return; }
+    if (!p) { if (this.tool === 'auswahl' && !m) this.hoverCursor(x, y); else if (!m && this.app.store.sel.size && !this.space && ['stift', 'form'].includes(this.tool)) { const g = this.griffAt(x, y); if (g) view.canvas.style.cursor = g === 'rot' ? 'grab' : 'move'; else this.updateCursor(); } return; }
     const ox = p.x, oy = p.y; p.x = x; p.y = y;
     if (Math.hypot(x - p.sx, y - p.sy) >= RUHE) clearTimeout(this.press);
     if (!m) return;
@@ -149,9 +151,9 @@ export class Tools {
   wheel(e) {
     e.preventDefault(); if (this.mode && !['pan', 'pinch'].includes(this.mode.t)) return; // sonst verrutscht, was gerade gezeichnet wird
     const [x, y] = this.pos(e), k = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
-    // Mausrad (grobe, rein senkrechte Schritte) zoomt, Trackpad verschiebt, Strg/Pinch zoomt immer
+    // Scrollen verschiebt senkrecht, mit Umschalt waagerecht. Strg oder ⌘ zoomt, ebenso Spreizen auf dem Trackpad. Ein Mausrad macht gröbere Schritte
     const mouse = !e.deltaX && (e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 100 && Number.isInteger(e.deltaY)));
-    if (e.ctrlKey || e.metaKey || (mouse && !e.shiftKey)) this.view.zoomAt(Math.exp(-clamp(e.deltaY * k, -240, 240) * (mouse ? 0.0022 : 0.01)), x, y);
+    if (e.ctrlKey || e.metaKey) this.view.zoomAt(Math.exp(-clamp(e.deltaY * k, -240, 240) * (mouse ? 0.0022 : 0.01)), x, y);
     else if (e.shiftKey && !e.deltaX) this.view.pan(-e.deltaY * k, 0); else this.view.pan(-e.deltaX * k, -e.deltaY * k);
   }
   pinchBase() {
@@ -177,6 +179,7 @@ export class Tools {
   startStroke(e, x, y, form = null) {
     const { app, view } = this, P = app.prefs, z = view.cam.z, L = app.store.layer;
     if (L.lock || !L.v) { app.toast(L.lock ? 'Diese Ebene ist gesperrt.' : 'Diese Ebene ist ausgeblendet.'); return; }
+    const Z = form && P.flucht ? this.fluchten() : null; if (Z) [x, y] = this.fangPunkt(Z, x, y, e.pointerType === 'touch');
     const [wx, wy] = view.toWorld(x, y), br = brushOf(P.brush);
     const el = { id: uid(), t: 's', m: [1 / z, 0, 0, 1 / z, wx, wy], p: [], b: P.brush, c: P.color, s: app.size, l: P.level, g: P.smooth };
     if (P.opacity < 1) el.o = P.opacity;
@@ -186,7 +189,7 @@ export class Tools {
       if (P.wetMix) { const u = this.pigment(x, y); if (u) { const c = mixPigments([[P.color, 1], [u[0], (0.06 + P.wet * 0.3) * u[1]]]); if (c !== P.color) el.c2 = c; } }
     }
     const zug = br.kind === 'wash' ? new Pinselzug(L, P.wetMix && P.sym.art === 'aus') : null; if (zug && P.nei > 0) el.nei = P.nei;
-    this.mode = { t: 'draw', form, zug, id: e.pointerId, el, x0: x, y0: y, at: e.timeStamp, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
+    this.mode = { t: 'draw', form, Z, touch: e.pointerType === 'touch', zug, id: e.pointerId, el, x0: x, y0: y, at: e.timeStamp, sym: P.sym.art === 'aus' ? null : symmetry(P.sym, P.sym.x, P.sym.y), press: 0.45, v: 0, last: null, pen: e.pointerType === 'pen' };
     if (P.bemass) el.bm = this.schrift();
     this.point(e, x, y); if (form) return;
     if (zug && el.c2 && zug.inNass(el)) delete el.c2; // in nasser Farbe mischt sich der Strich von selbst
@@ -209,7 +212,7 @@ export class Tools {
   }
   extend(e) {
     const m = this.mode; if (m.snap) return; const strg = e.ctrlKey || e.metaKey, [X, Y] = this.pos(e);
-    if (m.form || m.gerade || (strg && Math.hypot(X - m.x0, Y - m.y0) > 3)) { clearTimeout(this.hold); if (!m.form) m.gerade = true; this.zugForm(X, Y, strg || m.gerade, e.shiftKey, e.altKey); return; }
+    if (m.form || m.gerade || (strg && Math.hypot(X - m.x0, Y - m.y0) > 3)) { clearTimeout(this.hold); if (!m.form && !m.gerade) { m.gerade = true; if (this.app.prefs.flucht) { m.Z = this.fluchten(); [m.x0, m.y0] = this.fangPunkt(m.Z, m.x0, m.y0, m.touch); const [u, v] = this.view.toWorld(m.x0, m.y0); m.el.m = [...m.el.m.slice(0, 4), u, v]; } } this.zugForm(X, Y, strg || m.gerade, e.shiftKey, e.altKey); return; }
     const ev = e.getCoalescedEvents?.(); for (const c of ev?.length ? ev : [e]) this.point(c, ...this.pos(c));
     const p = m.el.p, n = p.length;
     if (this.app.prefs.holdShape) {
@@ -225,10 +228,23 @@ export class Tools {
   }
   /** Schriftgröße neuer Bemaßungen: wie die letzte im Scribble, sonst gut lesbar bei der jetzigen Vergrößerung */
   schrift() { for (const l of this.app.store.layers) for (const el of l.items) for (const [e] of leaves(el)) if (e.bm > 0) return e.bm; return +(13 / this.view.cam.z).toPrecision(3); }
+  /** Fluchten aller Formen im Bild, ohne die Elemente in weg */
+  fluchten(weg) { const { view, app } = this, [a, b] = view.toWorld(0, 0), [c, d] = view.toWorld(view.W, view.H); return ziele(app.store.layers, [a, b, c, d], weg); }
+  fangWeite(touch) { return (touch ? 10 : 7) / this.view.cam.z; }
+  /** Bildschirmpunkt, auf nahe Fluchten gezogen */
+  fangPunkt(Z, x, y, touch) { const w = this.view.toWorld(x, y), t = this.fangWeite(touch); return this.view.toScreen(w[0] + (fang(Z, 0, [w[0]], t) || 0), w[1] + (fang(Z, 1, [w[1]], t) || 0)); }
+  /** Zieht das Ende dx, dy (Bildschirm) auf Fluchten. art: 'frei', 'winkel' (Richtung bleibt), 'gleich' (Quadrat bleibt) */
+  fangEnde(m, dx, dy, art) {
+    const z = this.view.cam.z, t = this.fangWeite(m.touch), [ox, oy] = [m.el.m[4], m.el.m[5]], ex = ox + dx / z, ey = oy + dy / z, fx = fang(m.Z, 0, [ex], art === 'winkel' ? t * 3 : t), fy = fang(m.Z, 1, [ey], art === 'winkel' ? t * 3 : t);
+    if (art === 'frei') { const a = dx + (fx || 0) * z, b = dy + (fy || 0) * z; return m.el.fo !== 'linie' && (Math.abs(a) < 1 || Math.abs(b) < 1) ? [dx, dy] : [a, b]; }
+    // Nur die Länge darf sich ändern: der näher liegende Schnitt mit einer Flucht gewinnt
+    const l = Math.hypot(dx, dy) / z, k = [[fx, dx / z], [fy, dy / z]].filter(([f, d]) => f !== null && Math.abs(d) > 1e-9).map(([f, d]) => 1 + f / d).filter((q) => q > 0 && Math.abs(q - 1) * l <= t * (art === 'gleich' ? 1.5 : 1)).sort((a, b) => Math.abs(a - 1) - Math.abs(b - 1))[0] ?? 1; return [dx * k, dy * k];
+  }
   /** Form vom Ansatz bis zum Zeiger. Strg gedrückt: Linien rasten ein, Rechteck und Oval werden Quadrat und Kreis. Alt: von der Mitte aus */
   zugForm(x, y, strg, umschalt, alt) {
     const m = this.mode, P = this.app.prefs, { paper } = this.app.store.doc, z = this.view.cam.z, art = m.form === 'kreis' ? 'oval' : m.form || 'linie'; let dx = x - m.x0, dy = y - m.y0;
     if (art === 'linie') { if (strg || umschalt || P.rast) [dx, dy] = einrasten(dx, dy); } else if (m.form === 'kreis' || strg || umschalt) { const q = Math.max(Math.abs(dx), Math.abs(dy)); dx = q * (dx < 0 ? -1 : 1); dy = q * (dy < 0 ? -1 : 1); }
+    m.el.fo = art; if (m.Z) { [dx, dy] = this.fangEnde(m, dx, dy, art === 'linie' ? (strg || umschalt || P.rast ? 'winkel' : 'frei') : m.form === 'kreis' || strg || umschalt ? 'gleich' : 'frei'); const [ox, oy] = m.el.m.slice(4), X = ox + dx / z, Y = oy + dy / z; m.hilfen = linien(m.Z, [[ox, oy], [X, Y]], 1e-3 / z); }
     const e = m.el; delete e.c2; Object.assign(e, { fo: art, l: 0, g: 0, p: formPunkte(art, alt ? -dx : 0, alt ? -dy : 0, dx, dy) }); m.weit = Math.hypot(dx, dy); const k = alt ? 2 : 1, L = (v, mit) => laenge((Math.abs(v) * k) / z, paper, mit);
     m.label = art === 'linie' ? `${L(m.weit)} · ${gradText(grad(Math.atan2(dy, dx), true))}` : art === 'oval' && Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-6 ? `Ø ${L(dx)}` : `${L(dx, false)} × ${L(dy)}`;
     m.offen = true; this.view.request();
@@ -380,7 +396,18 @@ export class Tools {
     const small = b[2] - b[0] < 50 || b[3] - b[1] < 50, inside = x > b[0] && x < b[2] && y > b[1] && y < b[3];
     if (small && inside) return 'move'; // sonst ließen sich kleine Elemente nur skalieren
     for (let i = 0; i < 8; i++) { if (small && i % 2) continue; const [u, v] = HANDLES[i]; if (Math.hypot(x - (b[0] + (b[2] - b[0]) * u), y - (b[1] + (b[3] - b[1]) * v)) < R) return i; }
-    return inside ? 'move' : null;
+    if (inside) return 'move'; if (!small) return null; // dünne Linien und Kleines auch knapp daneben greifen
+    const q = touch ? 14 : 6; return x > b[0] - q && x < b[2] + q && y > b[1] - q && y < b[3] + q ? 'move' : null;
+  }
+  /** Ort des Griffs zum Verschieben, mit dem sich Markiertes beim Zeichnen bewegen lässt. Er bleibt neben den Leisten sichtbar, auch wenn die Auswahl aus dem Bild ragt */
+  schiebOrt() {
+    const b = this.screenBox(), { W, H } = this.view; if (!b || b[2] < 0 || b[3] < 0 || b[0] > W || b[1] > H) return null; const eng = W < 600, l = eng ? 24 : 92, mx = (b[0] + b[2]) / 2;
+    return [mx - 40 < l ? Math.max(mx + 40, l) : Math.min(mx - 40, W - 24), clamp(b[1] - 28, eng ? 134 : 92, Math.max(140, H - 170))];
+  }
+  /** Beim Zeichnen gibt es nur Griffe außerhalb der Form: Auf und in ihr beginnt immer ein neuer Strich */
+  griffAt(x, y, touch) {
+    if (!this.app.store.sel.size || this.app.preview || !['stift', 'form'].includes(this.tool)) return null; const R = touch ? 20 : 13, s = this.schiebOrt(), b = this.screenBox();
+    if (s && Math.hypot(x - s[0], y - s[1]) < R) return 'move'; return b && Math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] - 28)) < Math.min(R, 14) ? 'rot' : null;
   }
   hoverCursor(x, y) {
     const h = this.handleAt(x, y); this.view.canvas.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h == null ? 'default' : ['nwse', 'ns', 'nesw', 'ew'][h % 4] + '-resize';
@@ -395,11 +422,10 @@ export class Tools {
       app.dispatchEvent(new CustomEvent('menu', { detail: { x: e.clientX, y: e.clientY, world: view.toWorld(x, y) } }));
     }, 500);
   }
+  fass(e, x, y, h) { this.mode = { t: 'xf', id: e.pointerId, h, x, y, box: this.selBox(), M: I, els: this.app.store.selected(), dup: e.altKey && h === 'move', touch: e.pointerType === 'touch' }; }
   startSelect(e, x, y) {
     const h = this.handleAt(x, y, e.pointerType === 'touch'), { app } = this;
-    if (h != null && !(e.shiftKey && h === 'move')) {
-      this.mode = { t: 'xf', id: e.pointerId, h, x, y, box: this.selBox(), M: I, els: app.store.selected(), dup: e.altKey && h === 'move', touch: e.pointerType === 'touch' }; return;
-    }
+    if (h != null && !(e.shiftKey && h === 'move')) { this.fass(e, x, y, h); return; }
     // Direkt auf einem Element ansetzen und ziehen verschiebt es sofort
     if (!e.shiftKey && app.prefs.selMode === 'rect') {
       const hit = this.topHit(x, y, 6);
@@ -432,10 +458,11 @@ export class Tools {
     S.select(cur);
   }
   dragTransform(x, y, e) {
-    const m = this.mode, b = m.box, z = this.view.cam.z; let M;
+    // Eine einzelne Form behält ihre Strichstärke, darum steht bei ihr die Mitte der Linie fest, nicht der äußere Rand
+    const m = this.mode, b = typeof m.h === 'number' && m.els.length === 1 && m.els[0].fo ? kernWelt(m.els[0]) : m.box, z = this.view.cam.z; let M;
     if (!m.on) { if (Math.hypot(x - m.x, y - m.y) < (m.touch ? RUHE : 4)) return; m.on = true; }
-    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-    if (m.h === 'move') { let dx = x - m.x, dy = y - m.y; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } M = translate(dx / z, dy / z); }
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, fl = this.app.prefs.flucht && m.h !== 'rot', t = this.fangWeite(m.touch); if (fl && !m.Z) { m.Z = this.fluchten(m.dup ? null : new Set(m.els.map((q) => q.id))); m.eig = eigene(m.els); }
+    if (m.h === 'move') { let dx = x - m.x, dy = y - m.y; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } dx /= z; dy /= z; if (fl) { const s = e.shiftKey, w = Math.abs(dx) > Math.abs(dy); if (!s || w) dx += fang(m.Z, 0, m.eig.map((p) => p[0] + dx), t) || 0; if (!s || !w) dy += fang(m.Z, 1, m.eig.map((p) => p[1] + dy), t) || 0; } M = translate(dx, dy); const { paper } = this.app.store.doc, o = m.els.length === 1 && m.els[0].fo && ortVon(m.els, paper); if (o) m.label = `x ${laenge(o[0] + dx, paper, false)} · y ${laenge(o[1] + dy, paper)}`; }
     else if (m.h === 'rot') {
       const [sx, sy] = this.view.toScreen(cx, cy); let a = Math.atan2(y - sy, x - sx) - Math.atan2(m.y - sy, m.x - sx);
       const s = Math.PI / 12, q = Math.round(a / s) * s; const f = Math.PI / 36; if (e.ctrlKey || e.metaKey || this.app.prefs.rast) a = Math.round(a / f) * f; else if (e.shiftKey || Math.abs(a - q) < 0.03) a = q;
@@ -443,21 +470,26 @@ export class Tools {
     } else {
       const [u, v] = HANDLES[m.h], ax = e.altKey ? cx : b[0] + (b[2] - b[0]) * (1 - u), ay = e.altKey ? cy : b[1] + (b[3] - b[1]) * (1 - v);
       const px = b[0] + (b[2] - b[0]) * u, py = b[1] + (b[3] - b[1]) * v, dx = (x - m.x) / z, dy = (y - m.y) / z;
-      let kx = u === 0.5 ? 1 : (px + dx - ax) / (px - ax || 1e-9), ky = v === 0.5 ? 1 : (py + dy - ay) / (py - ay || 1e-9);
+      let kx = u === 0.5 ? 1 : (px + dx - ax) / (px - ax), ky = v === 0.5 ? 1 : (py + dy - ay) / (py - ay); if (Math.abs(px - ax) * z < 1e-6) kx = 1; if (Math.abs(py - ay) * z < 1e-6) ky = 1; // waagerechte und senkrechte Linien haben nur eine Ausdehnung
       if (m.h % 2 === 0 && !e.shiftKey) { // Ecken: proportional, Umschalt = frei
         const vx = px - ax, vy = py - ay; kx = ky = ((px + dx - ax) * vx + (py + dy - ay) * vy) / (vx * vx + vy * vy || 1);
+      }
+      if (fl && m.eig.length) { // die gezogene Kante auf eine Flucht legen
+        const zieh = (q, k0, a, k) => { const r = m.eig.map((p) => p[k]), ke = q ? Math.max(...r) : Math.min(...r); if (q === 0.5 || Math.abs(ke - a) * z < 8) return null; const d = fang(m.Z, k, [a + k0 * (ke - a)], t); return d === null ? null : [k0 + d / (ke - a), Math.abs(d)]; }, X = zieh(u, kx, ax, 0), Y = zieh(v, ky, ay, 1);
+        if (kx === ky && m.h % 2 === 0) { const g = X && (!Y || X[1] <= Y[1]) ? X : Y; if (g) kx = ky = g[0]; } else { if (X) kx = X[0]; if (Y) ky = Y[0]; }
       }
       const f = (k) => (Math.abs(k) < 0.01 ? 0.01 * (Math.sign(k) || 1) : k); kx = f(kx); ky = f(ky);
       m.label = kx === ky ? Math.round(kx * 100) + ' %' : `${Math.round(kx * 100)} × ${Math.round(ky * 100)} %`;
       M = scaling(kx, ky, ax, ay);
     }
     if (typeof m.h === 'number' && m.els.length === 1) { const q = massVon([bewegt(m.els[0], M)]), { paper } = this.app.store.doc; if (q && m.els[0].fo) m.label = q.art === 'linie' ? laenge(q.w, paper) : `${laenge(q.w, paper, false)} × ${laenge(q.h, paper)}`; }
+    if (fl) m.hilfen = linien(m.Z, m.eig.map((p) => apply(M, ...p)), 1e-3 / z);
     m.M = M; this.view.drag(m.els, M, m.dup);
   }
   endTransform(m) {
     const { app, view } = this;
     if (!m.on) { // Tippen auf die Auswahl: anderes Element darunter wählen
-      if (!m.fresh && m.h === 'move') { const h = this.topHit(m.x, m.y, m.touch ? 14 : 6); app.store.select(h ? [h.id] : []); }
+      if (!m.fresh && !m.griff && m.h === 'move') { const h = this.topHit(m.x, m.y, m.touch ? 14 : 6); app.store.select(h ? [h.id] : []); }
       return;
     }
     if (m.dup) app.duplicate(m.M); else app.store.transformSel(m.M);
@@ -477,6 +509,8 @@ export class Tools {
     app.preview?.overlay?.(x, view);
     if (m?.t === 'lasso' && m.pts.length > 4) { x.beginPath(); x.moveTo(m.pts[0], m.pts[1]); for (let i = 2; i < m.pts.length; i += 2) x.lineTo(m.pts[i], m.pts[i + 1]); x.closePath(); x.fillStyle = 'rgba(47,85,212,.09)'; x.fill(); x.setLineDash([5, 4]); x.strokeStyle = blue; x.lineWidth = 1.5; x.stroke(); x.setLineDash([]); }
     if (m?.t === 'rect') { x.fillStyle = 'rgba(47,85,212,.09)'; x.fillRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); x.strokeStyle = blue; x.strokeRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); }
+    if (m?.hilfen?.length && (m.t === 'xf' ? m.on : m.weit >= 3)) { x.lineWidth = 1.2; x.strokeStyle = '#d3268f'; x.beginPath(); for (const [k, v, a, c] of m.hilfen) { const p = view.toScreen(...(k ? [a, v] : [v, a])), q = view.toScreen(...(k ? [c, v] : [v, c])); x.moveTo(p[0] - (k ? 12 : 0), p[1] - (k ? 0 : 12)); x.lineTo(q[0] + (k ? 12 : 0), q[1] + (k ? 0 : 12)); } x.stroke(); }
+    if (app.zeigNull) { const { nx = 0, ny = 0 } = app.store.doc.paper, [X, Y] = view.toScreen(nx, ny); both(() => { x.beginPath(); x.moveTo(X, Y); x.lineTo(X + 34, Y); x.lineTo(X + 28, Y - 4); x.moveTo(X + 34, Y); x.lineTo(X + 28, Y + 4); x.moveTo(X, Y); x.lineTo(X, Y + 34); x.lineTo(X - 4, Y + 28); x.moveTo(X, Y + 34); x.lineTo(X + 4, Y + 28); x.moveTo(X + 3.5, Y); x.arc(X, Y, 3.5, 0, 7); }, '#d3268f'); }
     if (m?.t === 'draw' && m.label && m.weit >= 3) this.tag(x, m.label);
     if (app.store.sel.size) {
       const b = this.screenBox();
@@ -485,10 +519,12 @@ export class Tools {
         if (m?.t === 'xf' && m.on) { const V = view.matrix(), M = mul(mul(V, m.M), inv(V)); x.transform(...M); x.beginPath(); x.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); x.restore(); x.save(); x.strokeStyle = blue; x.lineWidth = 1.5; x.stroke(); if (m.label) this.tag(x, m.label); }
         else {
           both(() => { x.beginPath(); x.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); });
-          if (this.tool === 'auswahl' || this.tool === 'form') {
+          if (['auswahl', 'stift', 'form'].includes(this.tool)) {
             const small = b[2] - b[0] < 50 || b[3] - b[1] < 50, mx = (b[0] + b[2]) / 2;
             both(() => { x.beginPath(); x.moveTo(mx, b[1]); x.lineTo(mx, b[1] - 21); });
             x.fillStyle = '#fff'; both(() => { x.beginPath(); x.arc(mx, b[1] - 28, 7, 0, 7); x.fill(); });
+            const s = this.tool !== 'auswahl' && !m && !app.preview && this.schiebOrt();
+            if (s) { const [X, Y] = s; both(() => { x.beginPath(); x.arc(X, Y, 11, 0, 7); x.fill(); }); x.lineWidth = 1.5; x.beginPath(); for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { x.moveTo(X, Y); x.lineTo(X + u * 7, Y + v * 7); x.moveTo(X + u * 4.6 - v * 2.4, Y + v * 4.6 - u * 2.4); x.lineTo(X + u * 7, Y + v * 7); x.lineTo(X + u * 4.6 + v * 2.4, Y + v * 4.6 + u * 2.4); } x.stroke(); }
             if (this.tool === 'auswahl') HANDLES.forEach(([u, v], i) => { if (small && i % 2) return; const X = b[0] + (b[2] - b[0]) * u, Y = b[1] + (b[3] - b[1]) * v, r = i % 2 ? 4 : 5.5; both(() => { x.beginPath(); x.rect(X - r, Y - r, 2 * r, 2 * r); x.fillStyle = '#fff'; x.fill(); }); });
           }
         }
@@ -500,8 +536,8 @@ export class Tools {
     if (this.radiert() && c && c[0] != null && !this.space) both(() => { x.beginPath(); x.arc(c[0], c[1], P.eraserSize / 2, 0, 7); }, '#444');
   }
   tag(x, t) {
-    const p = this.ptr.get(this.mode.id); if (!p) return; x.font = '600 13px system-ui,sans-serif'; const w = x.measureText(t).width + 16;
-    x.fillStyle = '#1c2340'; x.beginPath(); x.roundRect ? x.roundRect(p.x + 16, p.y - 34, w, 24, 6) : x.rect(p.x + 16, p.y - 34, w, 24); x.fill(); x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(t, p.x + 24, p.y - 21.5);
+    const p = this.ptr.get(this.mode.id); if (!p) return; x.font = '600 13px system-ui,sans-serif'; const w = x.measureText(t).width + 16, X = Math.max(8, Math.min(p.x + 16, this.view.W - w - 8)), Y = Math.max(8, p.y - 34);
+    x.fillStyle = '#1c2340'; x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, 24, 6) : x.rect(X, Y, w, 24); x.fill(); x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(t, X + 8, Y + 12.5);
   }
   symGuide(x) {
     const s = this.app.prefs.sym, [cx, cy] = this.view.toScreen(s.x, s.y), L = this.view.W + this.view.H, z = this.view.cam.z;
