@@ -4,6 +4,7 @@ import { mul, inv, apply, scaleOf, uid, I } from './geom.js';
 import { flickenFuer } from './aquarell.js';
 import { Verlauf } from './verlauf.js';
 import { bilderIn } from './format.js';
+import { bewegt } from './form.js';
 
 export const newLayer = (n = 'Ebene 1') => ({ id: uid(), n, v: true, o: 1, lock: false, b: 'normal', items: [] });
 export const newDoc = (name = 'Neues Gekrakel') => ({
@@ -120,7 +121,7 @@ export class Store extends EventTarget {
     const live = new Set(this.selected().map((e) => e.id));
     if (live.size !== this.sel.size) { this.sel = live; this.emit('select'); }
   }
-  transformSel(M, label = 'Transformieren', key) { return this.editSel(label, (el) => ({ ...el, m: mul(M, el.m) }), key); }
+  transformSel(M, label = 'Transformieren', key) { const eine = this.sel.size === 1; return this.editSel(label, (el) => (eine ? bewegt(el, M) : { ...el, m: mul(M, el.m) }), key); }
   removeSel() { return this.editSel('Löschen', () => null); }
   group() {
     const s = this.selected(); if (s.length < 2) return false;

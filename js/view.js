@@ -6,6 +6,8 @@ import { gilt } from './standbild.js';
 import { bildAnfang, bildEnde } from './werk.js';
 import { brushOf } from './brushes.js';
 import { leaves } from './model.js';
+import { bewegt } from './form.js';
+import { strecken, maleMasse } from './mass.js';
 import { lum, rgba } from './color.js';
 import { stufe, papierFein } from './korn.js';
 
@@ -76,9 +78,9 @@ const clear = (c, q) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(q[0], q[
 const copy = (ctx, src, q) => { const w = q[2] - q[0], h = q[3] - q[1]; if (w > 0 && h > 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(src, q[0], q[1], w, h, q[0], q[1], w, h); } };
 /** Elemente einer Ebene. xf: {ids, M, dup} verschiebt Ausgewähltes an Ort und Stelle (beim Ziehen) */
 function drawItems(c, l, S, env, skip, xf) {
-  const r = env.clip || [0, 0, env.w, env.h], put = (el, T) => { if (zuSehen(el, T, r) && (!env.clip || hits(boxOf(T, worldBox(el)), r))) drawEl(c, el, T, env); }, X = xf && mul(S, xf.M);
-  for (const el of l.items) { if (skip?.has(el.id)) continue; put(el, xf && !xf.dup && xf.ids.has(el.id) ? X : S); }
-  if (xf?.dup) for (const el of l.items) if (xf.ids.has(el.id)) put(el, X);
+  const r = env.clip || [0, 0, env.w, env.h], put = (el, T) => { if (zuSehen(el, T, r) && (!env.clip || hits(boxOf(T, worldBox(el)), r))) drawEl(c, el, T, env); }, X = xf && mul(S, xf.M), lage = (el) => (xf.els.length === 1 && el.fo ? [bewegt(el, xf.M), S] : [el, X]);
+  for (const el of l.items) { if (skip?.has(el.id)) continue; if (xf && !xf.dup && xf.ids.has(el.id)) put(...lage(el)); else put(el, S); }
+  if (xf?.dup) for (const el of l.items) if (xf.ids.has(el.id)) put(...lage(el));
 }
 /** Zeichnet Ebenen auf ctx. */
 export function drawLayers(ctx, layers, S, env, skip, tmp, xf = null) {
@@ -201,7 +203,7 @@ export class View extends EventTarget {
   }
   /** Beginnt, ändert oder beendet (null) das Ziehen ausgewählter Elemente. Exakt an Ort und Stelle; nur wenn das zu langsam ist, als angehobenes Bild. */
   drag(els, M, dup = false) {
-    const box = (m) => boxOf(m, this.dragBox);
+    const form = (this.xf?.els || els || [])[0], box = (m) => (form.fo && this.xf.els.length === 1 ? worldBox(bewegt(form, m)) : boxOf(m, this.dragBox));
     if (!els) { const d = this.xf; this.xf = null; clearTimeout(this.settleXf); if (d) { delete this.extra.lift; this.redraw(); } return; }
     if (!this.xf) { this.dragBox = boxOfAll(els); this.xf = { ids: new Set(els.map((e) => e.id)), els, M, dup, lift: null, slow: 0 }; this.redrawBox(this.dragBox); this.redrawBox(box(M)); return; }
     const old = this.xf.M; this.xf.M = M;
@@ -213,7 +215,7 @@ export class View extends EventTarget {
   }
   lift(M) {
     const c = this.layerCanvas('lift').getContext('2d'), env = this.env(), S = mul(this.matrix(this.dpr), M); clear(c, [0, 0, env.w, env.h]);
-    for (const el of this.xf.els) drawEl(c, el, S, env);
+    const { els } = this.xf; if (els.length === 1 && els[0].fo) drawEl(c, bewegt(els[0], M), this.matrix(this.dpr), env); else for (const el of els) drawEl(c, el, S, env);
   }
   /** Zeigt den Live-Strich. anders: geänderter Bereich in Strichkoordinaten, null = alles */
   zeige(items, anders) {
@@ -236,8 +238,17 @@ export class View extends EventTarget {
     if (this.pure && !this.split && !this.steht && !(this.live && same && !this.dirty)) put(this.extra.above);
     if (this.xf?.lift && this.extra.lift) { const S = this.matrix(d), T = mul(mul(S, mul(this.xf.M, inv(this.xf.lift))), inv(S)); ctx.setTransform(...T); ctx.drawImage(this.extra.lift, 0, 0); }
     if (this.live) this.live.offen = false;
-    if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); ctx.save(); this.overlay(ctx); ctx.restore(); }
+    if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); this.masse(ctx); ctx.save(); this.overlay(ctx); ctx.restore(); }
     this.dispatchEvent(new Event('frame'));
+  }
+  /** Bemaßung über allem Gezeichneten, auch während etwas entsteht oder gezogen wird. ctx rechnet in Bildschirmpunkten */
+  masse(ctx) {
+    const { xf, app: { store: { layers, layer, doc: { paper } } } } = this, S = this.matrix(), o = { w: this.W, h: this.H, dunkel: lum(paper.c) < 0.4 }, weg = xf && !xf.dup ? xf.ids : null;
+    for (const l of layers) {
+      if (!l.v || !(l.o > 0)) continue; let s = strecken(l.items); if (s.length && (weg || this.hidden)) s = s.filter((q) => !weg?.has(q.id) && !this.hidden?.has(q.id));
+      if (xf) { const hier = xf.els.filter((e) => l.items.some((x) => x.id === e.id)); if (hier.length) s = s.concat(strecken(hier.map((e) => (xf.els.length === 1 ? bewegt(e, xf.M) : { ...e, m: mul(xf.M, e.m) })))); }
+      if (l === layer && this.live) s = s.concat(strecken(this.live.items.map(([e, M]) => (M ? { ...e, m: mul(M, e.m) } : e)))); maleMasse(ctx, s, S, paper, { ...o, alpha: l.o });
+    }
   }
   /** Erneuert nur die Stellen, an denen sich etwas geändert hat; alles andere steht noch vom vorigen Bild da */
   stueck(stelle) {
@@ -248,7 +259,7 @@ export class View extends EventTarget {
     ctx.save(); ctx.beginPath(); for (const r of nur) ctx.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]); ctx.clip();
     const spur = this.sprueh(S); for (const r of nur) copy(ctx, spur ? this.extra.spur : this.split ? this.extra.whole : this.below, r);
     if (live) this.drawLive(ctx, [0, 0, w, h], true, nur, spur && { orte: [spur] }); else if (this.pure && !this.split) for (const r of nur) copy(ctx, this.extra.above, r);
-    if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); ctx.save(); this.overlay(ctx); ctx.restore(); }
+    if (this.overlay) { ctx.setTransform(d, 0, 0, d, 0, 0); this.masse(ctx); ctx.save(); this.overlay(ctx); ctx.restore(); }
     ctx.restore();
   }
   /** Airbrush: Hunderte Sprühpunkte liegen übereinander. Was feststeht, kommt auf eine Kopie des Untergrunds. Ergebnis: Zahl der Punkte dort */

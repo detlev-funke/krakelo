@@ -7,6 +7,7 @@ import { FORMAT, parse, stringify, toLink } from './format.js';
 import { ablegen, fuerDatei } from './verlauf.js';
 import { KINDS, makeFile, makeDruck, toPNG, shareable, download, fileName } from './export.js';
 import { BLAETTER, planDruck, abgebrochen } from './druck.js';
+import { masstab } from './mass.js';
 import { leaves, mapLeaves } from './model.js';
 import { mul, apply, uid, scaling, I, scaleOf } from './geom.js';
 import { recognize, recognizeNative, makeSample } from './recognize.js';
@@ -62,10 +63,10 @@ export function share() {
   const info = h('p', { class: 'note', role: 'status' }), img = h('img', { class: 'vorschau', alt: 'Vorschau', style: 'max-height:34dvh;background:none' }), sys = tbtn('Teilen …', go, { icon: 'teilen', class: 'pri' }), cop = tbtn('Kopieren', copy, { icon: 'kopie' }), dl = tbtn('Herunterladen', () => file && download(file), { icon: 'datei' });
   const layers = () => { if (!only) return app.store.layers; const s = app.store.sel; return app.store.layers.map((l) => ({ ...l, items: l.items.filter((e) => s.has(e.id)) })); };
   // Druckgrößen entstehen erst auf Knopfdruck, denn das dauert. Bis dahin stehen hier die Maße und eine kleine Vorschau des Blatts
-  const druck = () => kind === 'png' && format !== 'schirm', mass = () => ({ ...(format === 'frei' ? { breite } : { blatt: format }), dpi });
+  const druck = () => kind === 'png' && format !== 'schirm', mass = () => ({ ...(format === 'frei' ? { breite } : format === 'wahr' ? { wahr: true } : { blatt: format }), dpi });
   const bar = h('progress', { max: '1', 'aria-label': 'Fortschritt' }), wieweit = h('span', { class: 'prozent' }), mach = tbtn('Druckbild erstellen', erstelle, { icon: 'papier', class: 'pri' }), lauf = h('div', { class: 'lauf' }, bar, wieweit, tbtn('Abbrechen', () => prep()));
   const weite = h('input', { type: 'text', inputmode: 'decimal', value: String(breite), maxlength: '6', 'aria-label': 'Breite in cm', oninput: () => { breite = +weite.value.replace(',', '.') || 0; prep(300); } }), weiteZeile = h('label', { class: 'fld' }, h('span', {}, 'Breite in cm'), weite);
-  const wahl = select('Größe', { schirm: 'Bildschirm (schnell)', ...Object.fromEntries(Object.entries(BLAETTER).map(([k, [a, b]]) => [k, `Druck ${k.toUpperCase()} · ${komma(a / 10)} × ${komma(b / 10)} cm`])), frei: 'Druck mit eigener Breite' }, format, (v) => { format = v; prep(); });
+  const wahl = select('Größe', { schirm: 'Bildschirm (schnell)', ...Object.fromEntries(Object.entries(BLAETTER).map(([k, [a, b]]) => [k, `Druck ${k.toUpperCase()} · ${komma(a / 10)} × ${komma(b / 10)} cm`])), frei: 'Druck mit eigener Breite', wahr: `Druck maßstabsgetreu 1 : ${masstab(app.store.doc.paper).n.toLocaleString('de', { maximumFractionDigits: 2 })}` }, format, (v) => { format = v; prep(); });
   const fein = h('div', { class: 'fld' }, h('span', {}, 'Auflösung'), seg('Auflösung', [[150, '150 dpi'], [300, '300 dpi'], [600, '600 dpi']], dpi, (v) => { dpi = v; prep(); }));
   const zeige = (f) => { URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(f); vis(img, true); };
   const da = (f) => { file = f; const s = shareable(f); vis(sys, s); sys.file = s; vis(dl, true); dl.className = 'tb' + (s ? '' : ' pri'); vis(cop, kind !== 'krakelo' && !druck()); sys.disabled = cop.disabled = dl.disabled = false; return s; };

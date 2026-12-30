@@ -23,6 +23,8 @@ import { GENERATORS, defaults } from './generators.js';
 import { VERSION } from './version.js';
 import { faerbe } from './fuellen.js';
 import { radIn } from './radzeug.js';
+import { FORMEN } from './form.js';
+import { messbar } from './mass.js';
 
 // ---------- Meldungen ----------
 app.toast = (text, action) => {
@@ -200,6 +202,8 @@ app.duplicate = (M) => {
   const S = app.store, o = 22 / app.view.cam.z; M ||= translate(o, o); const ids = [], src = new Set(S.sel);
   const layers = S.layers.map((l) => (l.lock || !l.v ? l : { ...l, items: l.items.concat(l.items.filter((e) => src.has(e.id)).map((e) => { const n = reId({ ...e, m: mul(M, e.m) }); ids.push(n.id); return n; })) })); S.commit('Duplizieren', { layers }); S.select(ids);
 };
+/** Zeigt Bemaßungen an den Elementen ids oder nimmt sie weg. In Gruppen gilt das für die Formen darin, sonst für das Element selbst */
+app.bemasse = (ids, an) => { const g = app.tools.schrift(); app.store.edit(an ? 'Bemaßung' : 'Bemaßung ausblenden', (e) => (!ids.has(e.id) ? e : mapLeaves(e, (x) => { if (!an) { if (!x.bm) return x; const { bm, ...r } = x; return r; } return x.bm || (e.t === 'g' && !messbar(x)) ? x : { ...x, bm: g }; }))); };
 app.recolor = (c, key) => app.store.editSel('Farbe', (e) => faerbe(e, c), key);
 /** Neu laden erst, wenn alles gespeichert ist. Beim Scheitern bietet save() schon „Sichern“ an. */
 app.applyUpdate = async () => { try { await settled(); } catch { app.toast('Die neue Version wird erst geladen, wenn das Scribble gespeichert ist.'); return; } app.flush(); app.updater.apply(); };
@@ -244,6 +248,12 @@ function commands() {
     const id = l[app.prefs.tool === 'auswahl' && S.sel.size === 1 ? (l.indexOf([...S.sel][0]) + 1) % l.length : 0]; app.set('tool', 'auswahl'); S.select([id]);
     const b = boxOfAll(S.selected()), [x0, y0] = v.toScreen(b[0], b[1]), [x1, y1] = v.toScreen(b[2], b[3]); if (x1 < 0 || y1 < 0 || x0 > v.W || y0 > v.H) v.setCam({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 });
   }, { words: 'zuletzt gezeichnet voriger strich markieren', repeat: true });
+  C.add('autowahl', 'Zuletzt Gezeichnetes immer auswählen', 'Auswahl', 'Q', () => { const an = !app.prefs.autosel; app.set('autosel', an); if (an) app.tools.markiere(); else if (app.prefs.tool !== 'auswahl') S.select([]); }, { words: 'letzten strich automatisch markieren selektieren' });
+  C.add('w-form', 'Formen zeichnen', 'Werkzeug', 'R', tool('form'), { words: 'rechteck oval ellipse kreis linie gerade grundriss' });
+  for (const [f, n] of Object.entries(FORMEN)) C.add('form-' + f, n + ' zeichnen', 'Werkzeug', null, () => { app.prefs.form = f; tool('form')(); }, { words: 'form grundriss gerade' });
+  C.add('rast', 'Einrasten ein- oder ausschalten', 'Werkzeug', null, () => app.set('rast', !app.prefs.rast), { words: 'gerade senkrecht waagerecht winkel 5 grad drehen' });
+  C.add('masse', 'Maße und Maßstab', 'Ansicht', 'Shift+M', () => ui.toggle('masse'), { words: 'breite höhe länge winkel grundriss bemaßung meter lineal' });
+  C.add('bemassung', 'Bemaßung ein- oder ausblenden', 'Ansicht', 'Shift+D', () => { const l = S.sel.size ? S.selected() : S.layers.flatMap((l) => (l.v && !l.lock ? l.items : [])).filter((e) => [...leaves(e)].some(([x]) => messbar(x) || x.bm)); if (!l.length) { app.toast('Hier ist noch keine Form zum Bemaßen.'); return; } app.bemasse(new Set(l.map((e) => e.id)), !l.some((e) => [...leaves(e)].some(([x]) => x.bm))); }, { words: 'maße anzeigen länge breite grundriss' });
   C.add('nichts', 'Auswahl aufheben', 'Auswahl', 'Escape', () => { if (app.preview?.pick) app.preview.nimm(null); else if (app.preview) app.preview.cancel(); else if (app.tools.mode) app.tools.cancel(); else if (S.sel.size) S.select([]); else if (ui.open) ui.close(); });
   C.add('kopieren', 'Kopieren', 'Bearbeiten', 'Mod+C', () => { app.copy(); app.toast('Kopiert.'); }, has); C.add('ausschneiden', 'Ausschneiden', 'Bearbeiten', 'Mod+X', () => { app.copy(true); S.removeSel(); }, has);
   C.add('einfuegen', 'Einfügen', 'Bearbeiten', 'Mod+V', async (at) => {
@@ -297,7 +307,7 @@ async function boot() {
   S.addEventListener('kaputt', (e) => { app.debug.add('FEHLER', 'Verlauf: ' + e.detail); app.toast('Weiter zurück geht es nicht, der ältere Verlauf ist beschädigt.'); });
   S.addEventListener('change', ({ detail: d }) => { if (d.added) app.view.append(d.added); else if (!app.quiet) app.view.redraw(); app.debug.add('änderung', d.label); later(); });
   S.addEventListener('layers', () => app.view.redraw()); S.addEventListener('select', () => app.view.request()); app.view.addEventListener('cam', later);
-  app.addEventListener('pref', ({ detail: k }) => { if (k === 'theme') { theme(); ui.dock(); } if (k === 'debug') app.prefs.debug ? app.debug.start() : app.debug.stop(); if (k === 'tool') { warm(); app.debug.add('werkzeug', app.prefs.tool); if (app.prefs.tool !== 'auswahl' && S.sel.size) S.select([]); } });
+  app.addEventListener('pref', ({ detail: k }) => { if (k === 'theme') { theme(); ui.dock(); } if (k === 'debug') app.prefs.debug ? app.debug.start() : app.debug.stop(); if (k === 'tool') { warm(); app.debug.add('werkzeug', app.prefs.tool); if (app.prefs.tool !== 'auswahl' && S.sel.size && !(app.prefs.autosel && ['stift', 'form'].includes(app.prefs.tool))) S.select([]); } });
   app.addEventListener('text', (e) => D.textDialog(e.detail.world));
   app.addEventListener('editel', (e) => { const el = e.detail; if (el.t === 't') D.textDialog(null, el); else if (el.t === 'f' || radIn(el) >= 0) ui.startGen(null, el); });
   app.addEventListener('menu', (e) => { const { x, y } = e.detail, t = app.tools, v = app.view; if (app.prefs.tool === 'auswahl' && !S.sel.size) { const q = t.topHit(x - v.left, y - v.top, 6); if (q) S.select([q.id]); } ui.contextMenu(x, y); });

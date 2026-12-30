@@ -7,6 +7,7 @@ import { HOECHSTENS, KR } from './acryl.js';
 import { reinRad, loese, RADGRENZE } from './radwerk.js';
 import { reinGuss } from './gussfuell.js';
 import { FLICKEN, FLICKZAHLEN } from './flicken.js';
+import { istForm } from './form.js';
 import { istMuster, INHALTE, MOTIVTIEFE } from './muster.js';
 
 export const FORMAT = 1;
@@ -42,7 +43,7 @@ const str = (v, d, n = 200) => (typeof v === 'string' ? v.slice(0, n) : d);
 const col = (v, d) => (isHex(v) ? v.toLowerCase() : d);
 const PAPERS = ['blank', 'kariert', 'liniert', 'punkte', 'aquarell'], BL = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'];
 const KEY = /^[\w-]{1,40}$/;
-const papier = (p) => ({ k: PAPERS.includes(p?.k) ? p.k : 'blank', c: col(p?.c, '#ffffff') });
+const papier = (p) => ({ k: PAPERS.includes(p?.k) ? p.k : 'blank', c: col(p?.c, '#ffffff'), ...(p?.ms > 0 && { ms: num(p.ms, 100, 1e-6, 1e9) }), ...(['m', 'cm', 'mm'].includes(p?.me) && { me: p.me }), ...(p?.mo === true && { mo: true }) });
 /** Prüft Elemente aus fremden Daten. g: Liste der geteilten Geometrien, assets: vorhandene Bilder */
 export function leser(g, assets) {
   const rawGeo = Array.isArray(g) ? g : [], cache = new Map();
@@ -76,9 +77,9 @@ export function leser(g, assets) {
   };
   const el = (e, depth = 0, tief = 0) => {
     if (!e || typeof e !== 'object' || depth > DEEP) return null;
-    const o = { id: uid(), t: e.t, m: mat(e.m) }; if (Number.isFinite(e.o) && e.o < 1) o.o = Math.max(0, e.o); if (e.t !== 'g') spuren(o, e);
+    const o = { id: uid(), t: e.t, m: mat(e.m) }; if (Number.isFinite(e.o) && e.o < 1) o.o = Math.max(0, e.o); if (e.t !== 'g') { spuren(o, e); if (e.bm > 0) o.bm = num(e.bm, 13, 1e-12, 1e12); }
     switch (e.t) {
-      case 's': { const p = geo(e.p, pts); if (!p) return null; Object.assign(o, { p, b: brushOf(e.b).id, c: col(e.c, '#1f2a6b'), s: thick(p, num(e.s, 3, 0.01, 1e5)), l: e.l === 'auto' || [0, 1, 2, 3, 4, 5].includes(e.l) ? e.l : 'auto', g: num(e.g, 0.35, 0, 1) }); if (Number.isFinite(e.w)) o.w = num(e.w, 0.5, 0, 1); if (isHex(e.c2)) o.c2 = col(e.c2); if (o.b === 'aqua' && e.n > 0 && !tief) { nass(o, e); flicken(o, e); } return o; }
+      case 's': { const p = geo(e.p, pts); if (!p) return null; Object.assign(o, { p, b: brushOf(e.b).id, c: col(e.c, '#1f2a6b'), s: thick(p, num(e.s, 3, 0.01, 1e5)), l: e.l === 'auto' || [0, 1, 2, 3, 4, 5].includes(e.l) ? e.l : 'auto', g: num(e.g, 0.35, 0, 1) }); if (Number.isFinite(e.w)) o.w = num(e.w, 0.5, 0, 1); if (isHex(e.c2)) o.c2 = col(e.c2); if (istForm(e.fo, p)) o.fo = e.fo; if (o.b === 'aqua' && e.n > 0 && !tief) { nass(o, e); flicken(o, e); } return o; }
       case 'p': { const q = geo(e.subs, subs); if (!q) return null; return inhalt(Object.assign(o, { subs: q, f: col(e.f, null), k: col(e.k, null), s: num(e.s, 1, 0, 1e5) }), e, depth, tief); }
       case 'f': { const g = cleanGen(e.gen); if (!g) return null; return inhalt(Object.assign(o, { gen: g, f: col(e.f, null), k: col(e.k, e.f ? null : '#1f2a6b'), s: num(e.s, 1, 0, 1e5) }), e, depth, tief); }
       case 'i': return Object.hasOwn(assets, e.a) ? Object.assign(o, { a: e.a, w: num(e.w, 100, 0.01, 1e6), h: num(e.h, 100, 0.01, 1e6) }) : null;

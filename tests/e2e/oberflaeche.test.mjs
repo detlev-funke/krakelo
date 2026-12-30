@@ -5,8 +5,8 @@ import { mitApp } from './helfer.mjs';
 import { GENERATORS, LSYS, SYMMETRIES, defaults, generate, cleanGen, spiroAt, symmetry } from '../../js/generators.js';
 
 const GROESSEN = { Schreibtisch: [1280, 800], iPhone: [390, 844], quer: [844, 390], Tablet: [820, 1180], klein: [360, 640], winzig: [320, 568] };
-const TAFELN = ['pinsel', 'farbe', 'glaette', 'ebenen', 'papier', 'verlauf', 'w-ornament', 'w-teller', 'gen-spiro'];
-const DOCKS = ['stift', 'radierer', 'auswahl', 'alles', 'hand', 'text', 'pipette', 'symmetrie'];
+const TAFELN = ['pinsel', 'farbe', 'glaette', 'ebenen', 'papier', 'verlauf', 'masse', 'w-ornament', 'w-teller', 'gen-spiro'];
+const DOCKS = ['stift', 'form', 'radierer', 'auswahl', 'alles', 'hand', 'text', 'pipette', 'symmetrie'];
 const befehl = (app, id) => app((q) => window.krakelo.run(q), id);
 
 /** Prüft im Browser, ob sich feste Teile überdecken, herausragen oder Knöpfe verdeckt sind */
@@ -172,7 +172,7 @@ describe('Oberfläche', { concurrency: 4 }, () => {
     assert.notEqual(await app(() => getComputedStyle(document.activeElement).outlineStyle), 'none', 'Fokus ist sichtbar');
     await page.focus('.lay [aria-label=Sperren]'); await page.keyboard.press('Enter'); assert.equal(await wo(), 'Entsperren'); await page.keyboard.press('Escape');
     await page.focus('#t-auswahl'); await page.keyboard.press('Enter'); await page.focus('#dock [role=radio][aria-checked=true]'); await page.keyboard.press('ArrowRight'); assert.equal(await app(() => window.krakelo.prefs.selMode), 'rect'); assert.equal(await wo(), 'Rahmen');
-    await page.focus('#t-stift'); await page.keyboard.press('ArrowDown'); assert.equal(await app(() => document.activeElement.id), 't-radierer');
+    await page.focus('#t-stift'); await page.keyboard.press('ArrowDown'); assert.equal(await app(() => document.activeElement.id), 't-form');
     const M = '#aktion [aria-label=Menü]'; await page.focus(M); await page.keyboard.press('Enter'); assert.equal(await page.getAttribute(M, 'aria-expanded'), 'true'); await page.keyboard.press('ArrowUp'); assert.match(await wo(), /Fehler melden/); await page.keyboard.press('Tab'); assert.equal(await page.locator('.menu').count(), 0); assert.equal(await wo(), 'Menü'); assert.equal(await zen(), false);
     await page.click(M); assert.equal(await page.locator('.menu').count(), 1); await page.click(M); assert.equal(await page.locator('.menu').count(), 0, 'Zweiter Klick schließt');
     // Namen aller Bedienelemente und verständliche Ansage logarithmischer Regler

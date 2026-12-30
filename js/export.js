@@ -10,6 +10,7 @@ import { acrylBild } from './acryl.js';
 import { stringify } from './format.js';
 import { fuellSvg } from './muster.js';
 import { ringe } from './flaeche.js';
+import { massSvg, masstab } from './mass.js';
 
 // Steuerzeichen und halbe Ersatzzeichenpaare sind in XML verboten und machten die ganze Datei unlesbar
 const esc = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -82,7 +83,7 @@ export function toSVG(doc, layers = doc.layers, { bg = true } = {}) {
   // Auf handliche Maße bringen, damit auch winzige oder riesige Zeichnungen exakt bleiben
   const { b, s, z } = frame(layers), k = s < 50 || s > 8000 ? 1000 / s : 1, w = +((b[2] - b[0]) * k).toFixed(2), h = +((b[3] - b[1]) * k).toFixed(2), G = [k, 0, 0, k, -b[0] * k, -b[1] * k], env = { doc, dark: bg && lum(doc.paper.c) < 0.4, defs: new Map() };
   const body = layers.filter((l) => l.v && l.o > 0).map((l) => `<g${l.o < 1 ? ` opacity="${+l.o.toFixed(3)}"` : ''}${l.b !== 'normal' ? ` style="mix-blend-mode:${l.b}"` : ''} data-ebene="${esc(l.n)}">${l.items.map((e) => elSvg(e, G, env)).join('')}</g>`).join('\n');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><title>${esc(doc.name)}</title>${env.defs.size ? `<defs>${[...env.defs.values()].join('')}</defs>` : ''}${bg ? paperSvg(doc.paper, b, z, k) : ''}\n${body}\n</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><title>${esc(doc.name)}</title>${env.defs.size ? `<defs>${[...env.defs.values()].join('')}</defs>` : ''}${bg ? paperSvg(doc.paper, b, z, k) : ''}\n${body}${massSvg(layers, G, doc.paper, { dunkel: env.dark, leer: !bg })}\n</svg>`;
 }
 /** Bild in Bildschirmgröße, längste Seite px */
 export async function toPNG(app, layers = app.store.layers, { bg = true, px, signal, plan = planBild(layers, px) } = {}) {
@@ -100,7 +101,7 @@ export async function makeFile(app, kind, { layers, bg = true, signal, verlauf =
 }
 /** Druckdatei. mass: {blatt} oder {breite} in cm, dazu dpi. opt: {bg, signal, fort} */
 export async function makeDruck(app, mass, { layers = app.store.layers, ...opt } = {}) {
-  const n = `${fileName(app.store.doc.name)} ${mass.blatt ? mass.blatt.toUpperCase() : `${String(mass.breite).replace('.', ',')} cm`} ${mass.dpi} dpi.png`;
+  const n = `${fileName(app.store.doc.name)} ${mass.blatt ? mass.blatt.toUpperCase() : mass.wahr ? `1-${Math.round(masstab(app.store.doc.paper).n)}` : `${String(mass.breite).replace('.', ',')} cm`} ${mass.dpi} dpi.png`;
   return new File([await druckPNG(app, planDruck(layers, mass), layers, opt)], n, { type: 'image/png' });
 }
 /** Systemmenüs lassen unbekannte Endungen oft nicht zu – dann als .krakelo.txt teilen (Krakelo öffnet beides). */

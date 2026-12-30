@@ -10,6 +10,7 @@ import { gussBox, acrylFarbe, zeichneAcryl } from './acryl.js';
 import { ringe, drin } from './flaeche.js';
 import { istNass, rechenbar, nassBox, zeichneNass, herkunft } from './aquarell.js';
 import { fuelle } from './muster.js';
+import { formGeo } from './form.js';
 
 const geoCache = new WeakMap(), pathCache = new WeakMap(), subCache = new WeakMap(), boxCache = new WeakMap();
 const keep = (map, obj, key, make, max = 5) => {
@@ -18,11 +19,12 @@ const keep = (map, obj, key, make, max = 5) => {
   if (v === undefined) { v = make(); if (m.size >= max) m.delete(m.keys().next().value); m.set(key, v); }
   return v;
 };
-export const strokeGeo = (el) => keep(geoCache, el.p, el.l + '|' + el.g, () => vectorize(el.p, el.l, el.g));
+const geoArt = (el) => el.fo || el.l + '|' + el.g;
+export const strokeGeo = (el) => keep(geoCache, el.p, geoArt(el), () => (el.fo ? formGeo(el) : vectorize(el.p, el.l, el.g)));
 /** Feinheitsstufe, mit der ein Element unter der Abbildung S gezeichnet wird */
 export const feinheit = (S) => 2 ** Math.ceil(Math.log2(stretch(S)));
 /** Geometrie eines Strichs hinterlegen, die beim Zeichnen schon entstanden ist */
-export const kennt = (el, geo) => { keep(geoCache, el.p, el.l + '|' + el.g, () => geo); return el; };
+export const kennt = (el, geo) => { keep(geoCache, el.p, geoArt(el), () => geo); return el; };
 
 /** Pfad-Unterzüge als {curves,cum,press,closed} – für Pfade und Generatoren gleich. */
 export function subsOf(el) {
@@ -78,6 +80,14 @@ export function localBox(el) {
   else if (el.t === 'a') b = gussBox(el);
   else if (el.t === 'g') for (const c of el.c) b = union(b, boxOf(c.m, localBox(c)));
   boxCache.set(el, b); return b;
+}
+const kerne = new WeakMap();
+/** Wie localBox, aber ohne die Breite der Linien: danach wird gemessen */
+export function kernBox(el) {
+  if (!['s', 'p', 'f', 'g'].includes(el.t)) return localBox(el); let b = kerne.get(el); if (b) return b; b = emptyBox();
+  if (el.t === 'g') for (const c of el.c) b = union(b, boxOf(c.m, kernBox(c))); else if (el.t === 's') addCurves(b, strokeGeo(el).curves);
+  else for (const s of subsOf(el)) if (s.pts) for (let i = 0; i < s.pts.length; i += 2) addPt(b, s.pts[i], s.pts[i + 1]); else addCurves(b, s.curves);
+  kerne.set(el, b); return b;
 }
 const grobe = new WeakMap();
 /**
@@ -479,7 +489,8 @@ export function eraseAt(el, x, y, r, m) {
   let p = el.p, base = el;
   // Geschnitten wird, was man sieht: geglättete Striche und Formen zuerst in ihre sichtbare Kurve umwandeln.
   // Sonst träfe der Radierer die unsichtbaren Rohpunkte und die Reste sprängen beim erneuten Glätten.
-  if (el.l !== 0 && !(el.l === 1 && !el.g)) { p = keep(pathCache, el.p, 'sichtbar|' + el.l + '|' + el.g, () => sample(strokeGeo(el), 0.05, null, 4).flat().map((v) => Math.round(v * 1000) / 1000)); base = { ...el, l: 1, g: 0 }; }
+  if (el.fo) { const { fo, bm, ...rest } = el; base = rest; } // ein angeschnittenes Rechteck ist keines mehr
+  if (el.fo ? el.fo === 'oval' : el.l !== 0 && !(el.l === 1 && !el.g)) { p = keep(pathCache, el.p, 'sichtbar|' + geoArt(el), () => sample(strokeGeo(el), 0.05, null, 4).flat().map((v) => Math.round(v * 1000) / 1000)); base = { ...base, l: 1, g: 0 }; }
   const br = brushOf(el.b), half = (i, d) => (br.kind === 'stamp' ? 0.5 : br.w(p[i + 2], ...d)) * (el.s / 2);
   // Berührt der Radierer wirklich Farbe? Bloßes Streifen der Kante zählt noch nicht.
   let hit = p.length === 3 && gap(M, x, y, p[0], p[1], p[0], p[1], half(0, [1, 0])) < r;

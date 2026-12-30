@@ -1,6 +1,6 @@
 // Ausgabe als Bild in jeder Größe: Das Blatt entsteht in Kacheln, jede davon gleich in der vollen Auflösung. Alles hängt an der
 // Zeichnung und nicht an der Kachel, und Kacheln beginnen auf ganzen Bildpunkten. Deshalb sieht man ihnen nicht an, wo sie aneinanderstoßen.
-import { mul, isEmpty, grow, clamp, boxOf, hits } from './geom.js';
+import { mul, isEmpty, grow, clamp, boxOf, hits, union } from './geom.js';
 import { drawEl, kornVor, localBox, worldBox, zuSehen, formVon } from './scene.js';
 import { drawPaper, docBox, blendOf, isPlain, visible } from './view.js';
 import { lum } from './color.js';
@@ -10,6 +10,7 @@ import { streiche, kannThreads } from './werk.js';
 import { vergissKorn } from './korn.js';
 import { bilderIn } from './format.js';
 import { pngSchreiber } from './png.js';
+import { MM, massBox, strecken, maleMasse } from './mass.js';
 
 /** Blattformate in Millimetern, Hochformat */
 export const BLAETTER = { a5: [148, 210], a4: [210, 297], a3: [297, 420], a2: [420, 594], a1: [594, 841], a0: [841, 1189] };
@@ -20,7 +21,7 @@ export const GRENZE = 2.9e8, LAENGSTE = 32767;
 
 /** Zeichnungsrahmen mit Rand; z: Zoomstufe, in der das Papiermuster zur Größe der Zeichnung passt (sonst 100 %) */
 export function frame(layers) {
-  let b = docBox(layers); if (isEmpty(b)) b = [-100, -100, 100, 100];
+  let b = docBox(layers); if (isEmpty(b)) b = [-100, -100, 100, 100]; b = union(b, massBox(layers));
   const s = Math.max(b[2] - b[0], b[3] - b[1], 1e-9); return { b: grow(b, s * 0.03), s, z: clamp(1, 300 / s, 2500 / s) };
 }
 /** Zeichnung mittig auf w × h Bildpunkten. S: Welt -> Bildpunkt, d: Bildpunkte je Einheit des Papiermusters, mass: Vergrößerung gegenüber der Bildschirmgröße. ganz: auf ganze Bildpunkte gelegt, damit in Kacheln nichts verschieden rundet */
@@ -32,10 +33,10 @@ function einpassen({ b, s, z }, w, h, ganz) {
 export function planBild(layers, px = SCHIRM) { const f = frame(layers), { b, s } = f, k = px / (s * 1.06); return einpassen(f, Math.max(1, Math.round((b[2] - b[0]) * k)), Math.max(1, Math.round((b[3] - b[1]) * k))); }
 /**
  * Maße für den Druck. blatt: Name aus BLAETTER, das Blatt dreht sich passend zur Zeichnung und wird mit Papier aufgefüllt.
- * Ohne blatt zählt breite in cm, und das Bild behält das Seitenverhältnis der Zeichnung. px > 0: dasselbe Blatt klein, für die Vorschau
+ * wahr: maßstabsgetreu, eine Einheit des Blatts wird 1/96 Zoll. Ohne blatt zählt sonst breite in cm, und das Bild behält das Seitenverhältnis der Zeichnung. px > 0: dasselbe Blatt klein, für die Vorschau
  */
-export function planDruck(layers, { blatt, breite, dpi = 300, px = 0 }) {
-  const f = frame(layers), { b } = f, B = b[2] - b[0], H = b[3] - b[1]; let cm;
+export function planDruck(layers, { blatt, breite, wahr, dpi = 300, px = 0 }) {
+  const f = frame(layers), { b } = f, B = b[2] - b[0], H = b[3] - b[1]; let cm; if (wahr) breite = (B * MM) / 10;
   if (blatt) { cm = BLAETTER[blatt].map((v) => v / 10); if (B > H) cm.reverse(); } else cm = [breite, (breite * H) / B];
   const j = px ? px / Math.max(...cm) : dpi / 2.54, w = Math.max(1, Math.round(cm[0] * j)), h = Math.max(1, Math.round(cm[1] * j));
   return { ...einpassen(f, w, h, true), cm, dpi: px ? 0 : dpi, fehler: !(breite > 0 || blatt) ? 'Bitte eine Breite in Zentimetern eingeben.' : !px && (w * h > GRENZE || Math.max(w, h) > LAENGSTE) ? `Das wären ${Math.round((w * h) / 1e6).toLocaleString('de')} Millionen Bildpunkte, mehr als ein Browser verlässlich schafft (höchstens ${GRENZE / 1e6}, je Seite ${LAENGSTE.toLocaleString('de')}). Bitte weniger dpi oder ein kleineres Format wählen. Großes betrachtet man aus der Ferne, da genügen 150 dpi.` : '' };
@@ -97,6 +98,7 @@ class Maler {
       }
       if (!plain) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = l.o; ctx.globalCompositeOperation = blendOf(l.b); ctx.drawImage(c.canvas, 0, 0, w, h, 0, 0, w, h); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
     }
+    ctx.setTransform(1, 0, 0, 1, 0, 0); for (const l of this.layers) maleMasse(ctx, strecken(l.items), S, this.paper, { w, h, dunkel: E.dark, leer: E.leer, alpha: l.o });
   }
   ende() { this.takt.ende(); this.pfuetzen.clear(); if (this.neben) this.neben.width = 0; if (!--maler) { streiche('druck'); vergissKorn(); } }
 }

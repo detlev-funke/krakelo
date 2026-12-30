@@ -7,7 +7,7 @@ import { LEVELS, vectorize } from './vectorize.js';
 import { PIGMENTS, isHex, lum } from './color.js';
 import { Plate } from './plate.js';
 import { drawEl, localBox } from './scene.js';
-import { leaves } from './model.js';
+import { leaves, mapLeaves } from './model.js';
 import { renderTo, docBox } from './view.js';
 import { grow, isEmpty, uid, mul, translate, rng } from './geom.js';
 import { GENERATORS, genOf, defaults, cleanGen, spiroAt, strichFuer, umlaeufe, SYMMETRIES, mitAchse } from './generators.js';
@@ -19,12 +19,14 @@ import { GUSSARTEN, rezeptIn } from './gussfuell.js';
 import { Radzeug, radNeu, radIn, radAus } from './radzeug.js';
 import { RADARTEN, rateFuer } from './radwerk.js';
 import { kopf, zweige } from './verlauf.js';
+import { FORMEN } from './form.js';
+import { massVon, setzeMass, masstab, feldwert, lies, grad, messbar, laenge, blatt, EINHEITEN } from './mass.js';
 
 const $ = (id) => document.getElementById(id);
 export const SWATCHES = ['#1f2a6b', '#000000', '#5b6275', '#ffffff', '#d23c32', '#f08a24', '#f6cf2d', '#5fa83b', '#0f7f6d', '#2f8fd6', '#2f55d4', '#7a45c2', '#cf3f8f', '#f4a6b7', '#a8dcc6', '#8a5a33'];
 const NAMEN = Object.fromEntries(SWATCHES.map((c, i) => [c, ['Tintenblau', 'Schwarz', 'Schiefergrau', 'Weiß', 'Rot', 'Orange', 'Gelb', 'Grün', 'Petrol', 'Himmelblau', 'Königsblau', 'Violett', 'Pink', 'Rosa', 'Mint', 'Braun'][i]]));
 const FARBTOEPFE = [...PIGMENTS.map((p) => [p[1], p[0]]), ['#ffffff', 'Titanweiß'], ['#14161c', 'Schwarz']];
-export const TOOLS = [['stift', 'Zeichnen'], ['radierer', 'Radieren'], ['fuellen', 'Fläche füllen'], ['auswahl', 'Auswählen'], ['hand', 'Verschieben'], null, ['text', 'Text setzen'], ['bild', 'Bild einfügen'], ['ornament', 'Ornamente'], ['teller', 'Mischteller'], ['acryl', 'Acryl gießen']];
+export const TOOLS = [['stift', 'Zeichnen'], ['form', 'Formen zeichnen'], ['radierer', 'Radieren'], ['fuellen', 'Fläche füllen'], ['auswahl', 'Auswählen'], ['hand', 'Verschieben'], null, ['text', 'Text setzen'], ['bild', 'Bild einfügen'], ['ornament', 'Ornamente'], ['teller', 'Mischteller'], ['acryl', 'Acryl gießen']];
 
 /** Wortmarke aus den Buchstabenvorlagen der Handschrifterkennung */
 export function wordmark() {
@@ -100,11 +102,11 @@ export const ui = {
     ]);
     const S = app.store;
     const neu = (...ids) => { if (!this.lock && ids.includes(this.open)) this.panel(this.open, true); };
-    S.addEventListener('change', () => { this.syncHead(); neu('ebenen', 'farbe', 'glaette', 'papier', 'verlauf'); if (app.prefs.tool === 'fuellen' && app.prefs.fuellen.inhalt === 'umgebung') this.dock(); if (S.sel.size && !this.lock) { neu('fuellen'); this.dock(); } });
+    S.addEventListener('change', () => { this.syncHead(); neu('ebenen', 'farbe', 'glaette', 'papier', 'verlauf', 'masse'); if (app.prefs.tool === 'fuellen' && app.prefs.fuellen.inhalt === 'umgebung') this.dock(); if (S.sel.size && !this.lock) { neu('fuellen'); this.dock(); } });
     S.addEventListener('layers', () => neu('ebenen'));
     S.addEventListener('load', () => { this.syncHead(); this.dock(); if (this.open) this.panel(this.open, true); });
-    S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette', 'fuellen'); });
-    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'], acryl: ['color'], ornament: ['sym'], fuellen: ['color', 'tool', 'fuellen'] };
+    S.addEventListener('select', () => { this.dock(); neu('ebenen', 'farbe', 'glaette', 'fuellen', 'masse'); });
+    const zeigt = { pinsel: ['brush', 'color', 'size'], farbe: ['color', 'opacity', 'tool', 'keys'], ebenen: ['keys'], glaette: ['level', 'smooth', 'tool'], acryl: ['color'], ornament: ['sym'], fuellen: ['color', 'tool', 'fuellen'], masse: ['rast', 'bemass'] };
     app.addEventListener('pref', (e) => { if (!this.lock) { this.dock(); if (zeigt[this.open]?.includes(e.detail)) this.panel(this.open, true); } if (e.detail === 'tool') { this.syncTools(); app.tools.updateCursor(); app.view.request(); } if (e.detail === 'keys') this.syncKeys(); });
     app.view.addEventListener('cam', () => this.syncZoom());
     app.addEventListener('live', (e) => document.body.classList.toggle('malt', !!e.detail));
@@ -144,16 +146,17 @@ export const ui = {
     const D = $('dock'), P = app.prefs, C = app.cmd, S = app.store, sel = S.sel.size && P.tool === 'auswahl';
     const cmd = (id, ic, label) => btn(ic, C.hint(id) || label, () => C.run(id), { class: 'bef' });
     const letzter = (t) => btn('letzter', t ? C.hint('letzter').replace('Letzten Strich auswählen', t) : C.hint('letzter'), () => C.run('letzter'), { id: 'b-letzter', class: 'bef', disabled: !S.zuletzt().length });
+    const immer = () => btn('letzter', C.hint('autowahl'), () => C.run('autowahl'), { id: 'b-immer', class: 'bef', 'aria-pressed': String(P.autosel) }), lineal = () => btn('lineal', C.hint('masse'), () => this.toggle('masse'), { id: 'b-masse' }), rast = () => btn('rast', 'Einrasten: Linien senkrecht, waagerecht und in 5°-Schritten, auch beim Drehen (wie Strg gedrückt)', () => C.run('rast'), { id: 'b-rast', 'aria-pressed': String(P.rast) });
     if (app.preview?.pick) { const p = app.preview.pick; fill(D, h('span', { class: 'dot', style: `background:${p.c}` }), h('p', { class: 'note', style: 'padding:0 10px' }, `${p.name}: Farbe antippen`), tbtn('Abbrechen', () => app.preview.nimm(null))); return; }
     if (app.preview) { fill(D, app.preview.ziel() && btn('pipette', C.hint('pipette'), () => C.run('pipette'), { id: 'b-pipette' }), tbtn(app.preview.edit ? 'Übernehmen' : 'Einfügen', () => app.preview.done(), { icon: 'ok', class: 'pri' }), tbtn('Abbrechen', () => app.preview.cancel())); return; }
     if (sel) {
       const s = this.selStroke(), n = S.sel.size;
-      fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe der Auswahl', title: 'Farbe', style: `background:${this.selColor()}`, onclick: () => this.toggle('farbe') }), s && this.glattBtn(s.l, s.g), btn('fuellen', app.tools.fuellen.gewaehlt().length ? 'Inhalt der Fläche' : 'Als Füllmotiv nehmen', () => this.toggle('fuellen'), { class: 'bef' }), h('span', { class: 'sep bef' }),
-        n === 1 && letzter('Vorigen Strich auswählen'), n > 1 && cmd('gruppieren', 'gruppe'), S.selected().some((e) => e.t === 'g') && cmd('aufloesen', 'loesen'), cmd('duplizieren', 'doppelt'), cmd('kopieren', 'kopie'), cmd('einfuegen', 'einf'), cmd('skalieren', 'masse'), cmd('vorn', 'vorn'), cmd('hinten', 'hinten'), h('span', { class: 'sep bef' }),
-        s && cmd('formen', 'formen'), s && cmd('transkribieren', 'schrift'), S.selected().some((e) => e.t === 'i') && cmd('vektorisieren', 'vektor'), cmd('loeschen', 'weg'));
+      fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe der Auswahl', title: 'Farbe', style: `background:${this.selColor()}`, onclick: () => this.toggle('farbe') }), s && !s.fo && this.glattBtn(s.l, s.g), btn('fuellen', app.tools.fuellen.gewaehlt().length ? 'Inhalt der Fläche' : 'Als Füllmotiv nehmen', () => this.toggle('fuellen'), { class: 'bef' }), h('span', { class: 'sep bef' }),
+        n === 1 && letzter('Vorigen Strich auswählen'), n > 1 && cmd('gruppieren', 'gruppe'), S.selected().some((e) => e.t === 'g') && cmd('aufloesen', 'loesen'), cmd('duplizieren', 'doppelt'), cmd('kopieren', 'kopie'), cmd('einfuegen', 'einf'), lineal(), rast(), cmd('vorn', 'vorn'), cmd('hinten', 'hinten'), h('span', { class: 'sep bef' }),
+        s && !s.fo && cmd('formen', 'formen'), s && !s.fo && cmd('transkribieren', 'schrift'), S.selected().some((e) => e.t === 'i') && cmd('vektorisieren', 'vektor'), cmd('loeschen', 'weg'));
       return;
     }
-    if (P.tool === 'auswahl') { fill(D, seg('Auswahlart', [['lasso', 'Lasso'], ['rect', 'Rahmen']], P.selMode, (v) => app.set('selMode', v)), letzter(), cmd('alles', 'gruppe'), cmd('einfuegen', 'einf')); return; }
+    if (P.tool === 'auswahl') { fill(D, seg('Auswahlart', [['lasso', 'Lasso'], ['rect', 'Rahmen']], P.selMode, (v) => app.set('selMode', v)), letzter(), rast(), cmd('alles', 'gruppe'), cmd('einfuegen', 'einf')); return; }
     if (P.tool === 'radierer') { fill(D, seg('Radierer', [['spur', 'Spur'], ['teil', 'Trennen'], ['objekt', 'Ganz']], P.eraser, (v) => app.set('eraser', v)), slider('Größe', { min: 4, max: 200, value: P.eraserSize, log: true, fmt: Math.round, on: (v) => { P.eraserSize = v; app.save(); app.view.request(); } })); return; }
     if (P.tool === 'acryl') {
       const A = P.acryl, g = A.art === 'giessen';
@@ -169,12 +172,14 @@ export const ui = {
     if (P.tool === 'pipette') { fill(D, h('span', { class: 'dot', style: `background:${P.color}` }), h('p', { class: 'note', style: 'padding:0 10px' }, 'Farbe vom Blatt aufnehmen')); return; }
     if (P.tool === 'text') { fill(D, h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }), h('p', { class: 'note', style: 'padding:0 8px' }, 'Tippe auf das Blatt, um Text zu setzen.')); return; }
     if (P.tool === 'hand') { fill(D, tbtn('Alles zeigen', () => C.run('zoomalles')), tbtn('100 %', () => C.run('zoom100'))); return; }
-    const c = h('canvas'), br = brushOf(P.brush), max = br.kind === 'wash' || br.kind === 'spray' ? 300 : 160;
+    const formen = P.tool === 'form', c = h('canvas'), br = brushOf(P.brush), max = br.kind === 'wash' || br.kind === 'spray' ? 300 : 160;
     const paint = () => probeStroke(c, 104, 42, { b: P.brush, c: inkOf(P.color), s: Math.min(app.size, br.max > 3 ? 7 : 26), o: P.opacity, w: P.wet }); paint();
-    fill(D, h('button', { class: 'pinselbtn', 'aria-label': `Stift: ${br.name}`, title: br.name + ' – Stift wählen', onclick: () => this.toggle('pinsel') }, c),
+    // Symbole statt Wörter, damit alle vier Formen auch auf dem Handy nebeneinander passen
+    const arten = formen && seg('Form', Object.keys(FORMEN).map((f) => [f, icon(f)]), P.form, (f) => { P.form = f; app.save(); }); if (arten) { arten.classList.add('arten'); for (const b of arten.children) b.title = FORMEN[b.dataset.v], b.setAttribute('aria-label', FORMEN[b.dataset.v]); }
+    fill(D, arten, h('button', { class: 'pinselbtn' + (formen ? ' bef schmal' : ''), 'aria-label': `Stift: ${br.name}`, title: br.name + ' – Stift wählen', onclick: () => this.toggle('pinsel') }, c),
       h('button', { class: 'dot', 'aria-label': 'Farbe', title: C.hint('farbe'), style: `background:${P.color}`, onclick: () => this.toggle('farbe') }),
       slider('Dicke', { min: 0.5, max, value: app.size, log: true, on: (v) => { this.still(() => app.setSize(v)); paint(); if (this.open === 'pinsel') this.panel('pinsel', true); } }),
-      this.glattBtn(P.level, P.smooth), letzter(), P.sym.art !== 'aus' && btn('ornament', 'Symmetrie: ' + SYMMETRIES[P.sym.art], (e) => { const r = e.currentTarget.getBoundingClientRect(); this.menu(r.right, r.top - 212, [['zu', 'symaus'], ['auswahl', 'symachse', mitAchse(P.sym.art) ? 'Spiegelachse setzen' : 'Mitte setzen'], ['ornament', () => this.panel('ornament'), 'Einstellen']], e.currentTarget); }, { 'aria-pressed': 'true', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }));
+      formen ? [rast(), lineal()] : this.glattBtn(P.level, P.smooth), immer(), P.sym.art !== 'aus' && btn('ornament', 'Symmetrie: ' + SYMMETRIES[P.sym.art], (e) => { const r = e.currentTarget.getBoundingClientRect(); this.menu(r.right, r.top - 212, [['zu', 'symaus'], ['auswahl', 'symachse', mitAchse(P.sym.art) ? 'Spiegelachse setzen' : 'Mitte setzen'], ['ornament', () => this.panel('ornament'), 'Einstellen']], e.currentTarget); }, { 'aria-pressed': 'true', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }));
   },
   glattBtn(l, g) {
     const c = h('canvas'); probeLevel(c, 62, 38, l, g); const name = LEVELS.find((x) => x.id === l)?.name, wert = Math.round(g * 100);
@@ -188,7 +193,7 @@ export const ui = {
     if (drin) [...document.querySelectorAll('#ui button')].find((b) => (b.id && b.id === this.von?.id) || b.getAttribute('aria-label') === (this.von?.name || ''))?.focus({ preventScroll: true });
   },
   panel(id, keep) {
-    const p = $('panel'), titles = { pinsel: 'Stifte und Pinsel', farbe: 'Farbe', glaette: 'Vektorstufe und Glätte', ebenen: 'Ebenen', ornament: 'Ornamente und Fraktale', teller: 'Aquarell-Mischteller', acryl: 'Acryl gießen und mischen', papier: 'Papier', fuellen: 'Flächen füllen', verlauf: 'Verlauf' };
+    const p = $('panel'), titles = { pinsel: 'Stifte und Pinsel', farbe: 'Farbe', glaette: 'Vektorstufe und Glätte', ebenen: 'Ebenen', ornament: 'Ornamente und Fraktale', teller: 'Aquarell-Mischteller', acryl: 'Acryl gießen und mischen', papier: 'Papier', fuellen: 'Flächen füllen', verlauf: 'Verlauf', masse: 'Maße und Maßstab' };
     if (app.preview && id !== 'ornament') app.preview.cancel();
     const top = keep ? p.querySelector('.body')?.scrollTop : 0, a = document.activeElement; if (!keep && !p.contains(a)) this.von = { id: a?.id, name: a?.getAttribute?.('aria-label') }; this.open = id; document.body.classList.add('tafel'); document.body.classList.toggle('teller', id === 'teller'); p.hidden = false; p.className = id === 'teller' ? 'halb' : '';
     const body = h('div', { class: 'body' }); p.setAttribute('aria-label', titles[id]);
@@ -223,6 +228,35 @@ export const ui = {
   p_papier() {
     const p = app.store.doc.paper; const i = h('input', { type: 'color', value: p.c, 'aria-label': 'Papierfarbe' }); i.addEventListener('input', () => this.still(() => app.store.setPaper({ c: i.value }, 'papier')));
     return [seg('Muster', [['kariert', 'Kariert'], ['liniert', 'Liniert'], ['punkte', 'Punkte'], ['blank', 'Blanko'], ['aquarell', 'Aquarell']], p.k, (k) => app.store.setPaper({ k })), h('div', { class: 'sw' }, [['#ffffff', 'Weiß'], ['#fbf7ea', 'Creme'], ['#f0f4fa', 'Hellblau'], ['#e9f3ea', 'Hellgrün'], ['#f7e6e6', 'Rosé'], ['#d9c7a3', 'Packpapier'], ['#26304a', 'Nachtblau'], ['#14161d', 'Tafelschwarz']].map(([c, n]) => h('button', { type: 'button', style: `background-color:${c}`, 'aria-label': 'Papier ' + n, title: n, 'aria-pressed': String(c === p.c), onclick: () => app.store.setPaper({ c }) }))), h('div', { class: 'farbe' }, i, h('span', { class: 'note' }, 'Eigene Papierfarbe'))];
+  },
+
+  // ---------- Maße ----------
+  p_masse() {
+    const S = app.store, P = app.prefs, { paper } = S.doc, els = S.selected(), m = massVon(els), { n, e } = masstab(paper), K = `in ${e}`;
+    // Zahl eingeben, mit Eingabetaste oder beim Verlassen des Felds übernehmen. pruef liefert false, wenn die Eingabe nicht taugt
+    const feld = (name, wert, nach, pruef, id) => {
+      let alt = wert; const i = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', maxlength: '16', value: wert, id, 'aria-label': `${name} ${nach}`.trim() });
+      const los = () => { if (i.value === alt) return; const vor = alt; alt = i.value; // zuerst merken: Der Neuaufbau der Tafel meldet dieselbe Änderung noch einmal
+        if (pruef(i.value) === false) { app.toast(id === 'm-winkel' ? 'Bitte einen Winkel als Zahl eingeben.' : 'Bitte eine Zahl größer als 0 eingeben.'); i.value = alt = vor; } };
+      i.addEventListener('change', los); i.addEventListener('focus', () => i.select()); i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); los(); i.select(); } });
+      return h('label', { class: 'fld' }, h('span', {}, name, nach && h('small', {}, ' ' + nach)), i);
+    };
+    const mass = (k) => (t) => { const v = lies(t, paper); return v > 0 && setzeMass(S, { [k]: v }, this.gleich); }, o = [];
+    if (m) {
+      const linie = m.art === 'linie';
+      o.push(m.w > 1e-9 && feld(linie ? 'Länge' : 'Breite', feldwert(m.w, paper), K, mass('w'), 'm-w'), !linie && m.h > 1e-9 && feld('Höhe', feldwert(m.h, paper), K, mass('h'), 'm-h'),
+        m.winkel != null && feld('Winkel', (Math.round(grad(m.winkel, linie) * 100) / 100).toLocaleString('de'), 'in °', (t) => { const w = parseFloat(t.replace(',', '.')); return Number.isFinite(w) && setzeMass(S, { winkel: (w * Math.PI) / 180 }); }, 'm-winkel'),
+        !linie && toggle('Seitenverhältnis behalten', this.gleich, (v) => { this.gleich = v; }),
+        toggle('Bemaßung zeigen', els.some((x) => [...leaves(x)].some(([l]) => l.bm)), (v) => app.bemasse(new Set(els.map((x) => x.id)), v), els.length > 1 ? 'An allen ausgewählten Elementen' : null),
+        tbtn('Auf Prozent skalieren …', () => app.run('skalieren'), { icon: 'masse' }), h('hr'));
+    } else o.push(h('p', { class: 'note' }, 'Wähle eine Form aus, um Breite, Höhe und Winkel genau einzugeben.'));
+    const setze = (k) => S.setPaper(k), alle = S.layers.filter((l) => l.v && !l.lock).flatMap((l) => l.items), mit = alle.filter((x) => [...leaves(x)].some(([l]) => messbar(l) || l.bm)), hat = mit.flatMap((x) => [...leaves(x)].map(([l]) => l.bm)).filter(Boolean);
+    const einheit = select('Einheit', { m: 'Meter', cm: 'Zentimeter', mm: 'Millimeter' }, e, (v) => setze({ me: v }));
+    o.push(feld('Maßstab', n.toLocaleString('de', { maximumFractionDigits: 4, useGrouping: false }), '1 :', (t) => { const v = +t.replace(',', '.').replace(/^\s*1\s*:/, ''); if (!(v >= 1e-6 && v <= 1e9)) return false; setze({ ms: v }); }, 'm-stab'), einheit);
+    if (m && m.w > 1e-9) o.push(feld(m.art === 'linie' ? 'Länge in Wirklichkeit' : 'Breite in Wirklichkeit', '', K, (t) => { const q = lies(t, { ms: 1, me: e }); if (!(q > 0)) return false; setze({ ms: +(q / m.w).toPrecision(8) }); }, 'm-echt'), h('p', { class: 'note' }, 'Setzt den Maßstab so, dass die Auswahl dieses Maß hat. Praktisch, wenn ein eingefügter Plan darunterliegt.'));
+    o.push(h('hr'), toggle('Neue Formen bemaßen', P.bemass, (v) => app.set('bemass', v)), toggle('Maßeinheit anzeigen', !paper.mo, (v) => setze({ mo: !v }), `Aus: ${laenge(blatt(4200 / EINHEITEN[e], paper), paper, false)} statt ${laenge(blatt(4200 / EINHEITEN[e], paper), paper)}`), h('div', { class: 'row' }, tbtn('Alle bemaßen', () => app.bemasse(new Set(mit.map((x) => x.id)), true), { disabled: !mit.length }), tbtn('Alle ausblenden', () => app.bemasse(new Set(mit.map((x) => x.id)), false), { disabled: !hat.length })));
+    if (hat.length) { const g = Math.max(...hat), z = app.view.cam.z, f = (v) => +(v / z).toPrecision(4); o.push(slider('Schriftgröße', { min: 4, max: 80, value: Math.min(80, Math.max(4, g * z)), log: true, fmt: (v) => Math.round(v), on: (v) => this.still(() => S.edit('Schriftgröße', (x) => mapLeaves(x, (l) => (l.bm ? { ...l, bm: f(v) } : l)), 'bemassung')) })); }
+    o.push(toggle('Einrasten', P.rast, (v) => app.set('rast', v), 'Linien senkrecht, waagerecht und in 5°-Schritten, Drehen in 5°-Schritten. Am Rechner genügt es, Strg gedrückt zu halten')); return o;
   },
 
   // ---------- Verlauf ----------
@@ -484,7 +518,7 @@ export const ui = {
   },
   mainMenu(b) {
     if (this.menuZu) { this.menuZu(); return; } const r = b.getBoundingClientRect(); b.focus({ preventScroll: true });
-    this.menu(r.right, r.bottom + 6, [['plus', 'neu'], ['stift', 'umbenennen'], ['galerie', 'galerie'], ['ordner', 'oeffnen'], ['datei', 'speichern'], null, ['verlauf', 'verlauf'], ['papier', 'papier'], ['vektor', 'vektorisieren'], ['schrift', 'transkribieren'], ['auge', 'zen'], null, ['zahnrad', 'einstellungen'], ['buch', 'theorie'], ['aktual', 'update'], ['plus', 'installieren'], ['kaefer', 'fehlerbericht']], b);
+    this.menu(r.right, r.bottom + 6, [['plus', 'neu'], ['stift', 'umbenennen'], ['galerie', 'galerie'], ['ordner', 'oeffnen'], ['datei', 'speichern'], null, ['verlauf', 'verlauf'], ['lineal', 'masse'], ['papier', 'papier'], ['vektor', 'vektorisieren'], ['schrift', 'transkribieren'], ['auge', 'zen'], null, ['zahnrad', 'einstellungen'], ['buch', 'theorie'], ['aktual', 'update'], ['plus', 'installieren'], ['kaefer', 'fehlerbericht']], b);
   },
-  contextMenu(x, y) { this.menu(x, y, app.store.sel.size ? [['kopie', 'kopieren'], ['zu', 'ausschneiden'], ['einf', 'einfuegen'], ['doppelt', 'duplizieren'], null, ['gruppe', 'gruppieren'], ['loesen', 'aufloesen'], ['fuellen', 'fuellmotiv'], ['vorn', 'vorn'], ['hinten', 'hinten'], null, ['formen', 'formen'], ['schrift', 'transkribieren'], ['vektor', 'instriche'], null, ['weg', 'loeschen', null, 'red']] : [['letzter', 'letzter'], ['einf', 'einfuegen'], ['auswahl', 'alles'], ['undo', 'undo'], ['redo', 'redo'], ['verlauf', 'verlauf'], null, ['bild', 'w-bild'], ['papier', 'papier'], ['suche', 'palette']]); },
+  contextMenu(x, y) { this.menu(x, y, app.store.sel.size ? [['kopie', 'kopieren'], ['zu', 'ausschneiden'], ['einf', 'einfuegen'], ['doppelt', 'duplizieren'], null, ['gruppe', 'gruppieren'], ['loesen', 'aufloesen'], ['fuellen', 'fuellmotiv'], ['vorn', 'vorn'], ['hinten', 'hinten'], null, ['lineal', 'masse'], ['lineal', 'bemassung'], ['formen', 'formen'], ['schrift', 'transkribieren'], ['vektor', 'instriche'], null, ['weg', 'loeschen', null, 'red']] : [['letzter', 'letzter'], ['einf', 'einfuegen'], ['auswahl', 'alles'], ['undo', 'undo'], ['redo', 'redo'], ['verlauf', 'verlauf'], null, ['bild', 'w-bild'], ['papier', 'papier'], ['suche', 'palette']]); },
 };

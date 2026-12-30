@@ -33,7 +33,7 @@ button { cursor: pointer; }
 #werkzeug { left: calc(10px + var(--sl)); top: 50%; transform: translateY(-50%); flex-direction: column; }
 #werkzeug hr { width: 26px; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 #dock { bottom: calc(12px + var(--sb)); left: calc(10px + var(--sl)); right: calc(10px + var(--sr)); margin-inline: auto; width: fit-content; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px 8px; }
-#dock > * { flex: none; } #dock > .note { flex: 0 1 auto; } #dock .sep { width: 1px; height: 28px; background: var(--line); }
+#dock > * { flex: none; } #dock > .note { flex: 0 1 auto; } .arten button { width: 40px; padding: 0; display: grid; place-items: center; } #panel hr { border: 0; border-top: 1px solid var(--line); width: 100%; margin: 2px 0; } .fld small { color: var(--muted); font-size: 13px; } #dock .sep { width: 1px; height: 28px; background: var(--line); }
 #zoom { right: calc(10px + var(--sr)); bottom: calc(12px + var(--sb)); padding: 2px; } #zoom button { border: 0; background: none; height: 34px; min-width: 34px; border-radius: 8px; font-variant-numeric: tabular-nums; font-size: 13px; } #zoom button:hover { background: var(--raise); }
 .zen .bar, .zen #panel { display: none; } .zen #zenaus { display: flex; } #zenaus { display: none; top: calc(10px + var(--st)); right: calc(10px + var(--sr)); opacity: .55; }
 .malt .bar, .malt #panel { pointer-events: none; }
@@ -129,7 +129,8 @@ progress { width: 100%; accent-color: var(--accent); }
   #titel { display: none; } #kopf { max-width: none; } #kopf .marke { padding: 0 5px; } .ib { width: 40px; } #aktion .ib { width: min(40px, calc((100vw - 130px) / 6)); } .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .pal .gr { display: none; }
   #dock { gap: 4px; padding: 5px 6px; } #dock .pinselbtn { width: 76px; } #dock .pinselbtn canvas { margin-left: -14px; } #dock .sl { width: 92px; } #dock .glatt { padding-right: 6px; } #dock .glatt canvas { width: 48px; height: 30px; } #dock .glatt span { display: grid; line-height: 1.15; text-align: left; } #dock .glatt i { display: none; }
 }
-@media (max-width: 345px) { #t-hand { display: none; } } /* Platz für elf Werkzeuge; verschieben geht mit zwei Fingern */
+@media (max-width: 480px) { #werkzeug { gap: 0; padding-left: calc(2px + var(--sl)); padding-right: calc(2px + var(--sr)); } } /* alle elf Werkzeuge nebeneinander */
+@media (max-width: 345px) { #t-hand { display: none; } } /* hier reicht der Platz nur für zehn; verschieben geht mit zwei Fingern */
 @media (max-width: 380px) { #dock .pinselbtn { width: 56px; } #dock .pinselbtn canvas { margin-left: -24px; } #dock .sl { width: 76px; } }
 /* Wenig Höhe: neben einer offenen Tafel zeigt das Dock der Auswahl nur Farbe und Stufe */
 @media (max-width: 560px) and (max-height: 700px) { .tafel #dock .bef { display: none; } }

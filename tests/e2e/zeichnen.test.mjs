@@ -150,12 +150,12 @@ describe('Zeichnen', { concurrency: 4 }, () => {
     assert.deepEqual(await fall(() => { neu(); K.set('tool', 'stift'); zeig('down', 640, 650, F()); }, ende).then((r) => [r[0], r[3]]), [0, 2], 'Zeichnen');
   }));
 
-  test('Letzter Strich ist mit einem Tipp ausgewählt, jeder weitere geht einen zurück', () => mit(async ({ app, page }) => {
+  test('Letzter Strich ist mit einer Taste ausgewählt, jeder weitere geht einen zurück', () => mit(async ({ app, page }) => {
     const wahl = () => app(() => [K.prefs.tool, [...S.sel].map((i) => namen[i] || i).join()]), knopf = page.locator('#b-letzter'), taste = () => page.keyboard.press('a');
     await app(() => { document.body.classList.remove('zen'); leer(); window.namen = {}; window.neu = (n, y) => { zieh(weg(300, y, 700, y)); namen[S.layer.items.at(-1).id] = n; }; });
-    assert.equal(await knopf.isDisabled(), true, 'leeres Blatt'); await taste(); assert.deepEqual(await wahl(), ['stift', '']);
-    await app(() => { neu('a', 250); neu('b', 350); neu('c', 450); }); assert.equal(await knopf.isEnabled(), true);
-    await knopf.click(); assert.deepEqual(await wahl(), ['auswahl', 'c']); await knopf.click(); assert.deepEqual(await wahl(), ['auswahl', 'b']); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'a']); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'c']);
+    await app(() => K.set('tool', 'auswahl')); assert.equal(await knopf.isDisabled(), true, 'leeres Blatt'); await app(() => K.set('tool', 'stift')); await taste(); assert.deepEqual(await wahl(), ['stift', '']);
+    await app(() => { neu('a', 250); neu('b', 350); neu('c', 450); });
+    await taste(); assert.equal(await knopf.isEnabled(), true); assert.deepEqual(await wahl(), ['auswahl', 'c']); await knopf.click(); assert.deepEqual(await wahl(), ['auswahl', 'b']); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'a']); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'c']);
     // Direkt verschieben, dann weiterzeichnen: der neue ist der letzte
     await app(() => { const m = S.selected()[0].m[5]; zieh(weg(500, 450, 500, 500)); window.weit = S.selected()[0].m[5] - m; }); assert.equal(await app(() => weit), 50);
     await app(() => { K.set('tool', 'stift'); neu('d', 550); }); await taste(); assert.deepEqual(await wahl(), ['auswahl', 'd']);

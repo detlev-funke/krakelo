@@ -15,13 +15,14 @@ Freie PWA zum Scribbeln, Kritzeln und Transkribieren mit Stift, Finger und Maus.
 - **Ebenen** mit Reihenfolge, Deckkraft, Mischmodus, Sperre, Ein- und Ausblenden
 - **Auswahl** mit Lasso oder Rahmen, Gruppen, Skalieren, Drehen, Kopieren und Einfügen
 - **Zoom** von 10⁻⁵ bis 10¹² Prozent
+- **Grundrisse:** Linien rasten mit Strg senkrecht, waagerecht oder in 5°-Schritten ein, ebenso das Drehen. Eigenes Werkzeug für Rechteck, Oval, Kreis und Linie. Breite, Höhe, Länge und Winkel lassen sich als Zahl eingeben, umgerechnet mit einem Maßstab in m, cm oder mm. Bemaßung entlang der Formen, mit oder ohne Einheit, auch in PNG, SVG und Druck
 - **Ornamente:** Symmetriemodi, Spirograph (auch von Hand gekurbelt, auch mit Acryl: Fäden gießen mit einstellbarer Ausflussrate, mit dem Stäbchen ziehen oder beides, nachträglich verstellbar), L-Systeme, Fraktale aus eigenen Motiven, Rosetten, Friese
 - **Bilder** einfügen und als Farbflächen oder Linien vektorisieren
 - **Handschrift in Text** auf dem Gerät: für Druckschrift, eigene Zeichen lassen sich anlernen
-- **Letzten Strich auswählen** mit einem Tipp oder der Taste A, noch einmal für den davor
+- **Letzten Strich auswählen** mit der Taste A, noch einmal für den davor. Auf Wunsch bleibt das zuletzt Gezeichnete immer ausgewählt (Taste Q)
 - **Befehlspalette** (Strg/⌘+K) mit frei belegbaren Tastenkürzeln
 - **Teilen** als PNG, SVG, `.krakelo` oder als Link, der die ganze Zeichnung enthält
-- **Druck:** PNG von A5 bis A0 oder in eigener Breite mit 150, 300 oder 600 dpi. Striche, Körnung, Aquarell und Acryl werden dafür in voller Druckauflösung gerechnet, nicht hochskaliert
+- **Druck:** PNG von A5 bis A0 in eigener Breite oder maßstabsgetreu mit 150, 300 oder 600 dpi. Striche, Körnung, Aquarell und Acryl werden dafür in voller Druckauflösung gerechnet, nicht hochskaliert
 - **Fehlerbericht** in einer Datei, mit Ausgangszustand und Aktionsliste mindestens der letzten 20 Sekunden, nur lokal gespeichert
 
 ## Entwickeln
@@ -43,6 +44,7 @@ Jeder Push auf `main` testet, baut und veröffentlicht über GitHub Actions. Ein
 | `js/vectorize.js` | Glätten, Kurven einpassen, Formen erkennen |
 | `js/livestrich.js` | Der entstehende Strich: nur die Spitze rechnen und malen |
 | `js/brushes.js`, `js/scene.js` | Pinselgeometrie, Zeichnen, Treffertest, Radieren |
+| `js/form.js`, `js/mass.js` | Exakte Formen, Einrasten, Maßstab, Maßeingabe und Bemaßung |
 | `js/model.js` | unveränderliches Dokumentmodell |
 | `js/verlauf.js` | Rückgängig: Schritte als Unterschiede, Ablage, andere Fassungen |
 | `js/view.js`, `js/tools.js` | Kamera, Bildaufbau, Eingabe |
